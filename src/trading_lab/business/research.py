@@ -78,20 +78,22 @@ class CurveRecorder:
 
 
 def max_affordable_qty(cash: Decimal, price: Decimal,
-                       cost: CostModel | None = None) -> int:
-    """Whole shares affordable under the engine cost model (commission +
-    spread + slippage estimate) with the preregistered buffer.
+                       cost: CostModel) -> int:
+    """Whole shares affordable under ``cost`` (commission + spread +
+    slippage) with the preregistered buffer.
 
-    ``cost`` defaults to the BASE engine cost model: sizing must be
-    IDENTICAL across cost-stress factors (stress scales costs, never the
-    number of shares) — sizing from a stressed fee rate would silently
-    change the strategy's exposure and contaminate the comparison (R2
-    x2-run bug found and fixed before reporting)."""
-    rate_model = DEFAULT_COST if cost is None else cost
+    Sizing uses the ENGINE'S ACTUAL cost model per run: under cost stress
+    the same decisions can afford fewer shares — that is the real
+    economics being measured. Decisions (when to buy/sell) never depend
+    on sizing; rejections for insufficient funds must not occur because
+    the buffer covers the stressed overhead (R2 x2 lesson, twice: with a
+    base-rate estimate the stressed fills starve; with both 50/50 legs
+    sized from pre-fill cash the second leg starves — per-side half
+    budgets fix the latter)."""
     if price <= 0 or cash <= 0:
         return 0
-    fee_rate = (rate_model.spread_pct + rate_model.slippage_pct) * SIZING_BUFFER
-    budget = (cash - rate_model.commission_per_trade) * (Decimal("1") / (Decimal("1") + fee_rate))
+    fee_rate = (cost.spread_pct + cost.slippage_pct) * SIZING_BUFFER
+    budget = (cash - cost.commission_per_trade) * (Decimal("1") / (Decimal("1") + fee_rate))
     return int((budget / price).to_integral_value(rounding=ROUND_DOWN))
 
 
