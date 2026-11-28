@@ -383,7 +383,9 @@ class TestLoadSupplyFromConfig:
                 dt.date(2026, 12, 25),
             }
         )
-        assert supply.half_days == frozenset({dt.date(2026, 12, 24)})
+        assert supply.half_days == frozenset(
+            {dt.date(2026, 11, 27), dt.date(2026, 12, 24)}
+        )
         assert "LICENSE_UNVERIFIED" in supply.source  # stated placeholder
         assert supply.source_url.startswith("https://")
 

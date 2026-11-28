@@ -46,6 +46,7 @@ holidays:
   - "2026-12-25" # Christmas Day (Friday)
 
 half_days:
+  - "2026-11-27" # Day after Thanksgiving — 13:00 ET early close (Friday; NYSE 2026 calendar)
   - "2026-12-24" # Christmas Eve — 13:00 ET early close (Thursday)
 
 license_note: "LICENSE_UNVERIFIED — placeholder: the calendar source's license for dataset use is NOT yet verified by the operator; verify before operational use"

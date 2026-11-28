@@ -29,6 +29,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))   # the ``apps`` gateway namespace
 
 from trading_lab.business.config import BusinessConfig, load_config  # noqa: E402
 from trading_lab.business.daily import (  # noqa: E402
@@ -69,6 +71,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--info-file", default=None,
                         help="local timestamped information events file "
                              "(JSONL/JSON/CSV; optional)")
+    parser.add_argument("--llm-activation", default=None,
+                        help="attested provider-activation YAML: routes "
+                             "the LLM analyzer to the REAL gated client "
+                             "(e.g. DeepSeek; budget + call cap enforced; "
+                             "API key read value-blind from the env). "
+                             "Absent = offline MOCK/RULE (never claims "
+                             "real AI)")
+    parser.add_argument("--llm-call-log", default=None,
+                        help="JSONL path for real LLM call/cost records "
+                             "(default: <output-dir>/llm_calls.jsonl when "
+                             "--llm-activation is given)")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG),
                         help="pinned business config YAML")
     parser.add_argument("--protocol", default=str(DEFAULT_PROTOCOL),
@@ -115,7 +128,8 @@ def _cycle_to_report_shape(record: dict[str, object]) -> dict[str, object]:
 
 def _write_daily_outputs(output_dir: Path, workflow: DailyWorkflow,
                          record: dict[str, object], replayed: bool,
-                         asof: dt.datetime, command: str) -> Path:
+                         asof: dt.datetime, command: str,
+                         ai_provider: str = "MOCK/RULE") -> Path:
     """summary.json + full cycle JSONL + self-contained daily HTML."""
     output_dir.mkdir(parents=True, exist_ok=True)
     data_block = record.get("data") or {}
@@ -131,7 +145,7 @@ def _write_daily_outputs(output_dir: Path, workflow: DailyWorkflow,
         "honesty_labels": {
             "EXECUTION_BACKEND": "FAKE_BROKER",
             "BROKER_BEHAVIOR": "MOCK_ONLY",
-            "AI_PROVIDER": "MOCK/RULE",
+            "AI_PROVIDER": ai_provider,
             "data": "OFFLINE_LOCAL_SNAPSHOT_ONLY",
             "performance": "MOCK_ACCOUNT_ONLY — never backtest equity, "
                            "never strategy effectiveness",
@@ -152,6 +166,7 @@ def _write_daily_outputs(output_dir: Path, workflow: DailyWorkflow,
     run_meta = {
         "run_id": record.get("cycle_id"),
         "data_source": "OFFLINE",
+        "ai_provider": ai_provider,
         "admission_level": (data_block.get("admission", {})
                             .get("status", "NOT_RESEARCH_ADMITTED")
                             if isinstance(data_block, dict) else "—"),
@@ -190,10 +205,33 @@ def _run_daily(args: argparse.Namespace, config: BusinessConfig) -> int:
     if asof is None:
         return _fail(f"--asof {args.asof!r} is not a timezone-aware "
                      "ISO-8601 instant (naive/unparsable refused).")
+    llm_client = None
+    llm_version = "mock:v1"
+    ai_provider = "MOCK/RULE"
+    if args.llm_activation:
+        if not args.info_file:
+            return _fail("--llm-activation requires --info-file "
+                         "(the LLM analyzes information events).")
+        from apps.llm_gateway.deepseek_client import (
+            ActivationRefused, CostedDeepSeekClient, load_activation)
+
+        try:
+            activation = load_activation(Path(args.llm_activation))
+        except ActivationRefused as exc:
+            return _fail(f"LLM activation refused: {exc}")
+        call_log = (Path(args.llm_call_log) if args.llm_call_log
+                    else Path(args.output_dir) / "llm_calls.jsonl")
+        llm_client = CostedDeepSeekClient(activation,
+                                          call_log_path=call_log)
+        llm_version = f"deepseek:{activation.model}:v1"
+        ai_provider = (f"REAL:DEEPSEEK:{activation.model} "
+                       f"(budget=${activation.budget_usd}, "
+                       f"cap={activation.max_calls} calls)")
     workflow = DailyWorkflow.open(
         config=config, snapshot_dir=Path(args.snapshot_dir),
         state_dir=Path(args.state_dir),
-        info_file=Path(args.info_file) if args.info_file else None)
+        info_file=Path(args.info_file) if args.info_file else None,
+        llm_client=llm_client, llm_version=llm_version)
     try:
         result = workflow.run_daily_cycle(asof=asof)
     except DailyWorkflowHalt as exc:
@@ -207,7 +245,8 @@ def _run_daily(args: argparse.Namespace, config: BusinessConfig) -> int:
                f"--asof {args.asof} --snapshot-dir {args.snapshot_dir} "
                f"--state-dir {args.state_dir} --output-dir {output_dir}")
     summary_path = _write_daily_outputs(
-        output_dir, workflow, result.record, result.replayed, asof, command)
+        output_dir, workflow, result.record, result.replayed, asof, command,
+        ai_provider=ai_provider)
     record = result.record
     print(f"[{DAILY_WORKFLOW_VERSION}] daily cycle complete "
           f"({'replayed' if result.replayed else 'applied'})")
@@ -218,8 +257,15 @@ def _run_daily(args: argparse.Namespace, config: BusinessConfig) -> int:
           f"info={record.get('info_status')}")
     print(f"  summary  : {summary_path}")
     print(f"  cycles   : {output_dir / 'cycles.jsonl'}")
-    print("  labels   : SYNTHETIC_OFFLINE_ONLY / EXPLORATORY · "
-          "AI_PROVIDER=MOCK/RULE · EXECUTION_BACKEND=FAKE_BROKER/MOCK_ONLY")
+    if llm_client is not None:
+        ledger = llm_client.ledger
+        print(f"  llm      : {llm_client.calls_made} call(s), "
+              f"spent ${ledger.spent_usd} of "
+              f"${ledger.budget_usd} (remaining "
+              f"${ledger.remaining_usd}); log: {llm_client.call_log_path}")
+    print(f"  labels   : SYNTHETIC_OFFLINE_ONLY / EXPLORATORY · "
+          f"AI_PROVIDER={ai_provider} · "
+          "EXECUTION_BACKEND=FAKE_BROKER/MOCK_ONLY")
     print("  honesty  : BUSINESS_DEMO_ONLY — mock account PnL is not "
           "strategy effectiveness; real provider and real forward days "
           "remain UNVERIFIED")
