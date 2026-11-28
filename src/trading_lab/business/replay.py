@@ -56,7 +56,7 @@ from trading_lab.business.regime import (
     RegimeClassifierSession,
     RuleRegimeClassifier,
 )
-from trading_lab.business.report import ReportBuilder, json_safe
+from trading_lab.business.report import LABELS, ReportBuilder, json_safe
 from trading_lab.business.router import VirtualPerformanceTracker
 from trading_lab.business.types import (
     STATUS_OK,
@@ -377,11 +377,19 @@ def run_replay(
         "execution_backend": "FAKE_BROKER",
     }
 
+    # per-run honesty labels: a historical-snapshot replay runs on REAL
+    # collected data — the synthetic-only default label would misstate the
+    # deliverable (R1 honesty fix)
+    labels = dict(LABELS)
+    if view.source_mode == "historical":
+        labels["data_mode"] = (
+            f"REAL_DATA_LOCAL_SNAPSHOT ({view.data_quality}; offline "
+            "replay, not forward observation)")
     builder = ReportBuilder(
         output_dir=output_dir,
         run_id="bizmvp-" + canonical_digest({
             "identity": identity, "fixture": fixture_summary})[:16],
-        command=command, identity=identity)
+        command=command, identity=identity, labels=labels)
     summary_path = builder.finalize(
         session_records=records,
         executions=executions,

@@ -69,12 +69,18 @@ class ReportBuilder:
     """Accumulates one run's artifacts and writes the output directory."""
 
     def __init__(self, *, output_dir: Path, run_id: str, command: str,
-                 identity: Mapping[str, str]) -> None:
+                 identity: Mapping[str, str],
+                 labels: Mapping[str, str] | None = None) -> None:
         self.output_dir = output_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.run_id = run_id
         self.command = command
         self.identity = dict(identity)  # fixture/config/protocol hashes etc.
+        # per-run labels override the synthetic-only defaults: a historical
+        # snapshot run must never wear the SYNTHETIC label (R1 honesty fix —
+        # the delivered R1 HTML carried the stale strip next to a truthful
+        # admission block)
+        self.labels = dict(LABELS if labels is None else labels)
 
     # -- artifact assembly -------------------------------------------------
 
@@ -98,7 +104,7 @@ class ReportBuilder:
 
         summary = {
             "run_id": self.run_id,
-            "labels": dict(LABELS),
+            "labels": dict(self.labels),
             "command": self.command,
             "identity": json_safe(dict(self.identity)),
             "fixture": json_safe(dict(fixture_summary)),
