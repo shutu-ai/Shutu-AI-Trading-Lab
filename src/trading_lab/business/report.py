@@ -297,7 +297,7 @@ footer {{ color:var(--muted); font-size:12.5px; margin-top:28px; }}
 <table>{acc_rows}</table>
 </section>
 
-<footer>自包含报告 · SYNTHETIC_OFFLINE_ONLY · 生成自
+<footer>自包含报告 · {_esc(dict(self.labels)["data_mode"])} · 生成自
 <code>{_esc(summary.get('run_id'))}</code> · 不读取 sealed Holdout</footer>
 </main>
 </body>
