@@ -64,6 +64,7 @@ from .collection_session import (  # same-package reuse — ONE implementation e
     AUTHORIZED_UNIVERSE,
     BARS_FILE_NAME,
     CREDENTIAL_ENV_NAMES,
+    LICENSE_STATUS_ATTESTED,
     LIVE_TRANSPORT_LABEL,
     MANIFEST_NAME,
     NAMESPACE_DIRNAME,
@@ -648,9 +649,23 @@ def _require_certifiable_boundary(calendar: VersionedMarketCalendar, config: Upd
 _LICENSE_PLACEHOLDER = "LICENSE_UNVERIFIED"
 
 
-def _license_doc(supply: CalendarSupply) -> dict[str, Any]:
+def _license_doc(
+    supply: CalendarSupply,
+    config: UpdateConfig | None = None,
+) -> dict[str, Any]:
+    """License facts for one update manifest.
+
+    ``status`` describes the CALENDAR license exactly as before. The
+    MARKET-DATA side records the run's own authorization basis: a live
+    run under an operator authorization record carries the same
+    attestation status the H1 collector writes (operator attestation,
+    never independent verification — the loader still blocks admission
+    on it), with the record reference for provenance. Probe / record-less
+    runs stay unsigned. (R1 fix: the 2026 backfill really ran under the
+    signed card-C record; writing UNSIGNED here understated a signed run
+    and blocked the verified merge's license-evidence gate.)"""
     stated = _LICENSE_PLACEHOLDER in supply.source
-    return {
+    doc: dict[str, Any] = {
         "status": "LICENSE_UNVERIFIED" if stated else "OPERATOR_STATED",
         "calendar_license_note": supply.source,
         "calendar_supply_license_stated_by_operator": True,
@@ -661,6 +676,16 @@ def _license_doc(supply: CalendarSupply) -> dict[str, Any]:
             "invocation scope exactly"
         ),
     }
+    if config is not None and config.transport == TRANSPORT_LIVE \
+            and config.authorization_record is not None:
+        doc["status"] = LICENSE_STATUS_ATTESTED
+        doc["market_data_authorization_ref"] = (
+            config.authorization_record.authorization_ref)
+        doc["market_data_license"] = (
+            "Alpaca current-window attestation under the operator's "
+            "authorization record (attestation, not independent "
+            "verification)")
+    return doc
 
 
 def _admission_doc() -> dict[str, Any]:
@@ -868,7 +893,7 @@ def _base_audit_doc(
             "current-window scope"
         ),
         "authorization": _authorization_doc(config, auth),
-        "license": _license_doc(supply),
+        "license": _license_doc(supply, config),
         "pit": _pit_doc(),
         "admission": _admission_doc(),
     }
@@ -979,7 +1004,7 @@ def _commit(
         "received_at_is_probe_fixture_fact": config.transport == TRANSPORT_PROBE,
         "authorization": _authorization_doc(config, auth),
         "symbols": symbols_doc,
-        "license": _license_doc(supply),
+        "license": _license_doc(supply, config),
         "pit": _pit_doc(),
         "admission": _admission_doc(),
     }

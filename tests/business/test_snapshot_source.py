@@ -209,7 +209,7 @@ class TestGoodBundle:
         assert set(bundle.scenario_tags.values()) == {SCENARIO_TAG_ADMITTED}
         summary = bundle.manifest_summary
         assert summary["transport"]["mode"] == "live"
-        assert summary["transport"]["expected_source"] == SOURCE_LIVE
+        assert summary["transport"]["expected_source"] == [SOURCE_LIVE]
         assert summary["symbols_loaded"] == ["QQQ", "SPY"]
         assert summary["symbols_declared"] == ["QQQ", "SPY"]
         calendar = summary["calendar_supply"]
