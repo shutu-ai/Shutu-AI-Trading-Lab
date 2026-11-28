@@ -30,7 +30,7 @@ import math
 from decimal import Decimal, ROUND_DOWN
 from typing import Callable, Mapping, Sequence
 
-from trading_lab.backtest.engine import BacktestEngine, CostModel
+from trading_lab.backtest.engine import BacktestEngine, CostModel, DEFAULT_COST
 from trading_lab.backtest.arms import MA_GRID
 
 __all__ = [
@@ -78,13 +78,20 @@ class CurveRecorder:
 
 
 def max_affordable_qty(cash: Decimal, price: Decimal,
-                       cost: CostModel) -> int:
+                       cost: CostModel | None = None) -> int:
     """Whole shares affordable under the engine cost model (commission +
-    spread + slippage estimate) with the preregistered buffer."""
+    spread + slippage estimate) with the preregistered buffer.
+
+    ``cost`` defaults to the BASE engine cost model: sizing must be
+    IDENTICAL across cost-stress factors (stress scales costs, never the
+    number of shares) — sizing from a stressed fee rate would silently
+    change the strategy's exposure and contaminate the comparison (R2
+    x2-run bug found and fixed before reporting)."""
+    rate_model = DEFAULT_COST if cost is None else cost
     if price <= 0 or cash <= 0:
         return 0
-    fee_rate = (cost.spread_pct + cost.slippage_pct) * SIZING_BUFFER
-    budget = (cash - cost.commission_per_trade) * (Decimal("1") / (Decimal("1") + fee_rate))
+    fee_rate = (rate_model.spread_pct + rate_model.slippage_pct) * SIZING_BUFFER
+    budget = (cash - rate_model.commission_per_trade) * (Decimal("1") / (Decimal("1") + fee_rate))
     return int((budget / price).to_integral_value(rounding=ROUND_DOWN))
 
 
@@ -98,13 +105,17 @@ def run_buy_hold(eng: BacktestEngine, *, symbols: Sequence[str],
         if not bought:
             marks = eng.mark_prices(ts)
             if all(s in marks for s in symbols):
-                cash = eng.account.cash_available
+                # each side sized from the PRE-fill cash with its own half
+                # budget AND the sizing buffer — the two orders fill at the
+                # same next stamp, so the second must never starve (R2 x2 bug)
                 cost = eng.cost
+                cash = eng.account.cash_available
                 for symbol in symbols:
                     price = marks[symbol]
-                    qty = max_affordable_qty(
-                        (cash / Decimal(len(symbols))).quantize(Decimal("0.01")),
-                        price, cost)
+                    side_budget = (cash * SIZING_BUFFER
+                                   / Decimal(len(symbols))).quantize(
+                                       Decimal("0.01"))
+                    qty = max_affordable_qty(side_budget, price, cost)
                     if qty > 0:
                         eng.submit(decision_at=ts, symbol=symbol,
                                    side="buy", qty=Decimal(qty))

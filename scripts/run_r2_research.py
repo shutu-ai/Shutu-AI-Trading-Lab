@@ -36,8 +36,8 @@ from trading_lab.business.research import (  # noqa: E402
 )
 from trading_lab.business.snapshot_source import load_historical_snapshot  # noqa: E402
 
-WINDOW_START = dt.datetime(2020, 7, 27, 21, 0, tzinfo=dt.timezone.utc)
-WINDOW_END = dt.datetime(2026, 11, 27, 21, 0, tzinfo=dt.timezone.utc)
+WINDOW_START = dt.datetime(2020, 7, 27, 0, 0, tzinfo=dt.timezone.utc)
+WINDOW_END = dt.datetime(2026, 11, 27, 23, 59, tzinfo=dt.timezone.utc)
 FOLDS = [
     ("F1", dt.datetime(2022, 7, 25, 21, 0, tzinfo=dt.timezone.utc),
      dt.datetime(2023, 7, 25, 21, 0, tzinfo=dt.timezone.utc)),
@@ -135,16 +135,19 @@ def main(argv=None) -> int:
 
     # ---- B1 full window + cost stress ----
     arms_b1: dict[str, object] = {}
-    b1_closes = {}
     for factor in (1, 2, 3):
         cost = DEFAULT_COST if factor == 1 else stressed_cost(DEFAULT_COST, factor)
         eng, rec, m = run_b1(full_bars, cost)
+        # starve-guard: a 50/50 buy&hold that failed to open BOTH legs is a
+        # sizing defect, not a strategy result — record it in the arm block
+        legs_open = sum(1 for q in eng.account.positions.values() if q > 0)
+        m["legs_open"] = str(legs_open)
+        m["starved"] = legs_open < 2
         key = "x1" if factor == 1 else f"x{factor}"
         arms_b1[key] = m
         if factor == 1:
-            b1_closes = regime_buckets(rec.stamps,
+            arms_b1["x1"]["regimes"] = regime_buckets(rec.stamps,
                 [(b.ts_event_utc, b.close) for b in full_bars["SPY"]])
-            arms_b1["x1"]["regimes"] = b1_closes
     report["B1_buy_hold"] = arms_b1
 
     # ---- B2 full window + cost stress ----
