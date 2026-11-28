@@ -129,6 +129,9 @@ __all__ = [
     "TRANSPORT_MODES",
     "TRANSPORT_MODE_LIVE",
     "TRANSPORT_MODE_PROBE",
+    "UPDATE_MANIFEST_NAME",
+    "UPDATE_MANIFEST_SCHEMA",
+    "LICENSE_OPERATOR_STATED",
     "SnapshotBundle",
     "SnapshotSourceError",
     "SymbolRefusal",
@@ -140,19 +143,35 @@ __all__ = [
 # (import-banned by the architecture check; drift fails closed below)
 
 MANIFEST_SCHEMA = "collection_manifest_v1"
+#: the incremental update entry's pinned producer schema (same layout
+#: contract, own schema tag) — recognized vocabulary, drift still fails
+#: closed
+UPDATE_MANIFEST_SCHEMA = "update_manifest_v1"
+_KNOWN_MANIFEST_SCHEMAS = frozenset({MANIFEST_SCHEMA, UPDATE_MANIFEST_SCHEMA})
 COLLECTED_STATUS = "COLLECTED"
 NAMESPACE_MARKER = "historical_research"
 SNAPSHOT_MANIFEST_NAME = "collection_manifest.json"
+#: the incremental update entry writes the SAME schema under this name
+#: (REAL-OPERATION-FIRST-RUN-20261128-R1 B线): a recognized producer
+#: alias — never a fallback that guesses (exactly one of the two names
+#: must exist; a missing manifest still refuses)
+UPDATE_MANIFEST_NAME = "update_manifest.json"
+_MANIFEST_NAMES = (SNAPSHOT_MANIFEST_NAME, UPDATE_MANIFEST_NAME)
 
 TRANSPORT_MODE_PROBE = "probe"
 TRANSPORT_MODE_LIVE = "live"
 TRANSPORT_MODES = frozenset({TRANSPORT_MODE_PROBE, TRANSPORT_MODE_LIVE})
 SOURCE_PROBE = "FAKE_TRANSPORT"
+#: the incremental update entry stamps its own synthetic label on probe
+#: rows (same fake class, distinct provenance)
+SOURCE_PROBE_INCREMENTAL = "FAKE_TRANSPORT_INCREMENTAL"
 SOURCE_LIVE = "alpaca_iex"
-#: the only bar ``source`` label each transport mode may emit
+#: the only bar ``source`` labels each transport mode may emit
+#: (membership, not equality: one synthetic class per probe mode, one
+#: real label for live — cross-class rows still refuse)
 _EXPECTED_SOURCE = {
-    TRANSPORT_MODE_PROBE: SOURCE_PROBE,
-    TRANSPORT_MODE_LIVE: SOURCE_LIVE,
+    TRANSPORT_MODE_PROBE: frozenset({SOURCE_PROBE, SOURCE_PROBE_INCREMENTAL}),
+    TRANSPORT_MODE_LIVE: frozenset({SOURCE_LIVE}),
 }
 
 LICENSE_VERIFIED = "LICENSE_VERIFIED"
@@ -161,8 +180,14 @@ LICENSE_UNVERIFIED = "LICENSE_UNVERIFIED"
 #: in-vocabulary (parses), but attestation is NOT our verification, so
 #: it still blocks admission via LICENSE_NOT_VERIFIED
 LICENSE_ATTESTED = "LICENSE_VERIFIED_PER_OPERATOR_ATTESTATION"
+#: the incremental update entry's calendar-license fact (update_session
+#: producer): the operator supplied/stated the current calendar license.
+#: In-vocabulary (parses), but "stated" is NOT verification — it blocks
+#: admission via LICENSE_NOT_VERIFIED exactly like UNVERIFIED
+LICENSE_OPERATOR_STATED = "OPERATOR_STATED"
 LICENSE_STATUSES = frozenset({
     LICENSE_VERIFIED, LICENSE_UNVERIFIED, LICENSE_ATTESTED,
+    LICENSE_OPERATOR_STATED,
 })
 
 #: PIT evidence vocabulary (mirrors trading_lab.data.historical.PIT_LEVELS)
@@ -254,7 +279,7 @@ class _ManifestView:
     transport_mode: str
     transport_label: str
     real_network_used: bool
-    expected_source: str
+    expected_sources: frozenset[str]
     calendar_version: str
     calendar_hash: str | None
     calendar_hash_frozen: str | None
@@ -324,7 +349,14 @@ def _read_manifest(snapshot_dir: Path) -> dict[str, Any]:
         raise SnapshotSourceError(f"snapshot dir missing: {snapshot_dir}")
     path = snapshot_dir / SNAPSHOT_MANIFEST_NAME
     if not path.is_file():
-        raise SnapshotSourceError(f"missing snapshot manifest: {path}")
+        # the incremental update producer's alias (same schema); exactly
+        # one of the two recognized names may exist — never a guess
+        alias = snapshot_dir / UPDATE_MANIFEST_NAME
+        if alias.is_file():
+            path = alias
+    if not path.is_file():
+        raise SnapshotSourceError(f"missing snapshot manifest: "
+                                  f"{snapshot_dir / SNAPSHOT_MANIFEST_NAME}")
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -371,7 +403,7 @@ def _parse_window(manifest: Mapping[str, Any]) -> tuple[dt.date, dt.date]:
     return start, end
 
 
-def _parse_transport(manifest: Mapping[str, Any]) -> tuple[str, str, bool, str]:
+def _parse_transport(manifest: Mapping[str, Any]) -> tuple[str, str, bool, frozenset[str]]:
     transport = manifest.get("transport")
     if not isinstance(transport, dict):
         raise SnapshotSourceError(
@@ -497,7 +529,7 @@ def _parse_symbols(manifest: Mapping[str, Any]) -> dict[str, _SymbolEntry]:
 
 
 def _parse_manifest(manifest: Mapping[str, Any]) -> _ManifestView:
-    _expect(manifest, "schema", frozenset({MANIFEST_SCHEMA}))
+    _expect(manifest, "schema", _KNOWN_MANIFEST_SCHEMAS)
     _expect(manifest, "status", frozenset({COLLECTED_STATUS}))
     _expect(manifest, "namespace", frozenset({NAMESPACE_MARKER}))
     window = _parse_window(manifest)
@@ -513,7 +545,7 @@ def _parse_manifest(manifest: Mapping[str, Any]) -> _ManifestView:
         transport_mode=mode,
         transport_label=label,
         real_network_used=real_network,
-        expected_source=expected_source,
+        expected_sources=expected_source,
         calendar_version=version,
         calendar_hash=cal_hash,
         calendar_hash_frozen=cal_hash_frozen,
@@ -568,11 +600,11 @@ def _load_symbol_bars(
     start, end = view.window
     prev_event: dt.datetime | None = None
     for bar in bars:
-        if bar.source != view.expected_source:
+        if bar.source not in view.expected_sources:
             raise _refuse(symbol, "SOURCE_LABEL_MISMATCH",
-                          f"bar source {bar.source!r} != manifest transport "
+                          f"bar source {bar.source!r} outside manifest transport "
                           f"mode {view.transport_mode!r} (expected "
-                          f"{view.expected_source!r})")
+                          f"{sorted(view.expected_sources)!r})")
         if bar.ts_available_utc < bar.ts_event_utc:   # contract re-check
             raise _refuse(symbol, "AVAILABILITY_BEFORE_EVENT",
                           f"ts_available_utc {bar.ts_available_utc} < "
@@ -761,7 +793,7 @@ def load_historical_snapshot(snapshot_dir: Path) -> SnapshotBundle:
             "mode": view.transport_mode,
             "label": view.transport_label,
             "real_network_used": view.real_network_used,
-            "expected_source": view.expected_source,
+            "expected_source": sorted(view.expected_sources),
         },
         "calendar_supply": {
             "version": view.calendar_version,

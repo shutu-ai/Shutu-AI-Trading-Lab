@@ -297,15 +297,25 @@ class DailyWorkflow:
     @classmethod
     def open(cls, *, config: BusinessConfig, snapshot_dir: Path,
              state_dir: Path,
-             info_file: Path | None = None) -> "DailyWorkflow":
+             info_file: Path | None = None,
+             llm_client: object | None = None,
+             llm_version: str | None = None) -> "DailyWorkflow":
         """Build from a collected snapshot (+ optional local information
-        file). Strictly offline; the snapshot's admission truth travels
-        unmodified into every record."""
+        file). Strictly offline DATA; the snapshot's admission truth
+        travels unmodified into every record. ``llm_client`` (an
+        ``LLMClient``-compatible object, e.g. the round-authorized
+        ``llm_gateway.CostedDeepSeekClient``) replaces the deterministic
+        mock as the LLM analyzer's backend — absence keeps the offline
+        mock and the honest ``mock:v1`` label. The caller owns that
+        client's authorization/cost gates."""
         view = build_snapshot_view(Path(snapshot_dir))
         bundle = load_info_events([Path(info_file)]) \
             if info_file is not None else None
         analyzers = ((RuleInformationAnalyzer(),
-                      LLMInformationAnalyzer(MockLLMClient({}), "mock:v1"))
+                      LLMInformationAnalyzer(
+                          llm_client if llm_client is not None
+                          else MockLLMClient({}),
+                          llm_version or "mock:v1"))
                      if bundle is not None else ())
         return cls(config=config, view=view, state_dir=Path(state_dir),
                    info_bundle=bundle, analyzers=analyzers)
