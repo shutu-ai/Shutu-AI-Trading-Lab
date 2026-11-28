@@ -92,8 +92,13 @@ def max_affordable_qty(cash: Decimal, price: Decimal,
     budgets fix the latter)."""
     if price <= 0 or cash <= 0:
         return 0
-    fee_rate = (cost.spread_pct + cost.slippage_pct) * SIZING_BUFFER
-    budget = (cash - cost.commission_per_trade) * (Decimal("1") / (Decimal("1") + fee_rate))
+    fee_rate = cost.spread_pct + cost.slippage_pct   # FULL actual overhead
+    # the buffer SHRINKS the order: budget × 0.995 leaves cash headroom
+    # for the decision-close -> fill-open gap on top of the fee overhead
+    # (the R2 third lesson — multiplying the rate by the buffer enlarged
+    # the order and re-starved stressed fills)
+    budget = ((cash - cost.commission_per_trade) * SIZING_BUFFER
+              / (Decimal("1") + fee_rate))
     return int((budget / price).to_integral_value(rounding=ROUND_DOWN))
 
 

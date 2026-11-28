@@ -825,7 +825,12 @@ def _acceptance(*, chosen_by_label, qqq_gap_observation, usable_ids_seen,
     future_leaked = "EVT-FUTURE-005" in usable_ids_seen
     dup_replay = any(r["scenario"] == "DUPLICATE_INTENT_REPLAY"
                      for r in rejections)
-    filled = any(e.outcome_state == "FILLED" for e in executions)
+    # terminal fill states per the daily engine's convention (R2 fix: the
+    # real-data run fills PARTIALLY under the volume limit — counting only
+    # exact FILLED made the acceptance contradict the ledger, which had
+    # booked the compliant 44-share partial fill with conservation ok)
+    filled = any(e.outcome_state in ("FILLED", "PARTIALLY_FILLED")
+                 for e in executions)
     risk_rejects = sum(1 for r in rejections
                        if r["scenario"].startswith("RISK_REJECT"))
     candidate = bt_summary.get("candidate_replay", {})
