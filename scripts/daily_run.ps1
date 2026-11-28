@@ -59,7 +59,8 @@ param(
     [string]$UpdateRecord = "",
     [string]$UpdateStart = "",
     [string]$UpdateEnd = "",
-    [string]$DataRoot = ""
+    [string]$DataRoot = "",
+    [string]$LLMActivation = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -152,6 +153,17 @@ $ArgList = @(
     "--output-dir", $OutputDir
 )
 if ($InfoFile) { $ArgList += @("--info-file", $InfoFile) }
+if ($LLMActivation) {
+    if (-not $InfoFile) {
+        Write-Error "-LLMActivation requires -InfoFile (the LLM analyzes information events)."
+        exit 2
+    }
+    if (-not (Test-Path $LLMActivation)) {
+        Write-Error "LLM activation file not found: $LLMActivation"
+        exit 2
+    }
+    $ArgList += @("--llm-activation", $LLMActivation)
+}
 
 Write-Host "[daily_run] $VenvPython $($ArgList -join ' ')"
 

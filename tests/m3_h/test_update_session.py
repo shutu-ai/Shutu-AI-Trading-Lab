@@ -1327,5 +1327,32 @@ def _cli():
     return module
 
 
+class TestLicenseDocAttestation:
+    """R1 fix: a live run under a signed operator record must carry the
+    attestation status (mirroring the H1 collector) — an unsigned label
+    understated a signed run and blocked the verified merge's
+    license-evidence gate. Probe / record-less runs stay unsigned."""
+
+    def test_live_with_record_attests(self, tmp_path) -> None:
+        record = load_authorization_record(_auth_record(tmp_path))
+        config = _config(tmp_path, transport="live", record=record)
+        doc = us._license_doc(_supply(), config)
+        assert doc["status"] == us.LICENSE_STATUS_ATTESTED
+        assert doc["market_data_authorization_ref"] == "AUTH-CUR-2026-001"
+        assert "attestation" in doc["market_data_license"]
+
+    def test_probe_stays_unsigned(self, tmp_path) -> None:
+        config = _config(tmp_path)   # probe default, no record
+        doc = us._license_doc(_supply(), config)
+        assert doc["status"] != us.LICENSE_STATUS_ATTESTED
+        assert "market_data_authorization_ref" not in doc
+
+    def test_live_without_record_stays_unsigned(self, tmp_path) -> None:
+        config = _config(tmp_path, transport="live", record=None)
+        doc = us._license_doc(_supply(), config)
+        assert doc["status"] != us.LICENSE_STATUS_ATTESTED
+        assert "market_data_authorization_ref" not in doc
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))
