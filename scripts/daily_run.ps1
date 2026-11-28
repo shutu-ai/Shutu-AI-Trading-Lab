@@ -60,7 +60,8 @@ param(
     [string]$UpdateStart = "",
     [string]$UpdateEnd = "",
     [string]$DataRoot = "",
-    [string]$LLMActivation = ""
+    [string]$LLMActivation = "",
+    [switch]$FetchInfo
 )
 
 $ErrorActionPreference = "Stop"
@@ -153,6 +154,26 @@ $ArgList = @(
     "--output-dir", $OutputDir
 )
 if ($InfoFile) { $ArgList += @("--info-file", $InfoFile) }
+if ($FetchInfo) {
+    # R2 B4: fetch the newest Fed monetary release into the private data
+    # root and feed it to this cycle (public-domain source; one feed GET
+    # + one page GET). Explicit -InfoFile overrides the fresh fetch.
+    if (-not $InfoFile) {
+        if (-not $DataRoot) {
+            $DataRoot = (Resolve-Path (Join-Path $SnapshotDir "..")).Path
+        }
+        $InfoStamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss")
+        $InfoDir = Join-Path $DataRoot "info\$InfoStamp"
+        Write-Host "[daily_run] fetching information events -> $InfoDir"
+        & $VenvPython (Join-Path $RepoRoot "scripts\fetch_info_events.py") `
+            --output-dir $InfoDir --max-items 1
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "information fetch failed (exit=$LASTEXITCODE) — the cycle continues with NO_INFORMATION (the quantitative path is unaffected)."
+        } else {
+            $ArgList += @("--info-file", (Join-Path $InfoDir "events.jsonl"))
+        }
+    }
+}
 if ($LLMActivation) {
     if (-not $InfoFile) {
         Write-Error "-LLMActivation requires -InfoFile (the LLM analyzes information events)."
