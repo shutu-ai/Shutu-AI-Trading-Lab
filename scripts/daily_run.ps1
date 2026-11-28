@@ -153,37 +153,37 @@ $ArgList = @(
     "--state-dir", $StateDir,
     "--output-dir", $OutputDir
 )
-if ($InfoFile) { $ArgList += @("--info-file", $InfoFile) }
-if ($FetchInfo) {
-    # R2 B4: fetch the newest Fed monetary release into the private data
-    # root and feed it to this cycle (public-domain source; one feed GET
-    # + one page GET). Explicit -InfoFile overrides the fresh fetch.
-    if (-not $InfoFile) {
-        if (-not $DataRoot) {
-            $DataRoot = (Resolve-Path (Join-Path $SnapshotDir "..")).Path
-        }
-        $InfoStamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss")
-        $InfoDir = Join-Path $DataRoot "info\$InfoStamp"
-        Write-Host "[daily_run] fetching information events -> $InfoDir"
-        & $VenvPython (Join-Path $RepoRoot "scripts\fetch_info_events.py") `
-            --output-dir $InfoDir --max-items 1
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "information fetch failed (exit=$LASTEXITCODE) — the cycle continues with NO_INFORMATION (the quantitative path is unaffected)."
-        } else {
-            $ArgList += @("--info-file", (Join-Path $InfoDir "events.jsonl"))
-        }
+# R3 B1 fix: resolve the info file FIRST (explicit -InfoFile wins, else the
+# fresh fetch), and gate -LLMActivation on the RESOLVED file — gating on the
+# parameter rejected `-FetchInfo -LLMActivation` even though the fetch was
+# about to produce the file, and an info-source failure now degrades to
+# NO_INFORMATION instead of refusing the whole cycle.
+$ResolvedInfoFile = $InfoFile
+if (-not $ResolvedInfoFile -and $FetchInfo) {
+    if (-not $DataRoot) {
+        $DataRoot = (Resolve-Path (Join-Path $SnapshotDir "..")).Path
+    }
+    $InfoStamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss")
+    $InfoDir = Join-Path $DataRoot "info\$InfoStamp"
+    Write-Host "[daily_run] fetching information events -> $InfoDir"
+    & $VenvPython (Join-Path $RepoRoot "scripts\fetch_info_events.py") `
+        --output-dir $InfoDir --max-items 1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "information fetch failed (exit=$LASTEXITCODE) — the cycle continues with NO_INFORMATION (the quantitative path is unaffected)."
+    } else {
+        $ResolvedInfoFile = Join-Path $InfoDir "events.jsonl"
     }
 }
+if ($ResolvedInfoFile) { $ArgList += @("--info-file", $ResolvedInfoFile) }
 if ($LLMActivation) {
-    if (-not $InfoFile) {
-        Write-Error "-LLMActivation requires -InfoFile (the LLM analyzes information events)."
-        exit 2
-    }
-    if (-not (Test-Path $LLMActivation)) {
+    if (-not $ResolvedInfoFile) {
+        Write-Warning "-LLMActivation given but no information events are available (-InfoFile not passed, -FetchInfo not passed or fetch failed) — continuing WITHOUT the LLM analyzer (RULE-only, honestly labeled); pass -InfoFile to enable."
+    } elseif (-not (Test-Path $LLMActivation)) {
         Write-Error "LLM activation file not found: $LLMActivation"
         exit 2
+    } else {
+        $ArgList += @("--llm-activation", $LLMActivation)
     }
-    $ArgList += @("--llm-activation", $LLMActivation)
 }
 
 Write-Host "[daily_run] $VenvPython $($ArgList -join ' ')"

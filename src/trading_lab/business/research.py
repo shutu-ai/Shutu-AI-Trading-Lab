@@ -53,11 +53,14 @@ class StampSkipper:
 
 class CurveRecorder:
     """Contemporaneous equity curve: one stamp per engine step where the
-    full held book is markable."""
+    full held book is markable. Stamps carry cumulative gross traded and
+    fees so SEGMENT metrics (R3 A2: fees/turnover/DD scoped to the
+    scored window) are exact deltas, never whole-run values."""
 
     def __init__(self, eng: BacktestEngine) -> None:
         self._eng = eng
-        self._stamps: list[tuple[dt.datetime, Decimal, Decimal]] = []
+        self._stamps: list[tuple[dt.datetime, Decimal, Decimal,
+                                 Decimal, Decimal]] = []
         self.skipper = StampSkipper()
 
     def stamp(self, ts: dt.datetime) -> None:
@@ -70,10 +73,13 @@ class CurveRecorder:
             return
         equity = eng.account.equity(marks)
         cash = eng.account.cash_available + eng.account.cash_unsettled
-        self._stamps.append((ts, equity, cash))
+        gross = eng._buy_gross + eng._sell_gross
+        fees = eng.account.fees_total
+        self._stamps.append((ts, equity, cash, gross, fees))
 
     @property
-    def stamps(self) -> list[tuple[dt.datetime, Decimal, Decimal]]:
+    def stamps(self) -> list[tuple[dt.datetime, Decimal, Decimal,
+                                   Decimal, Decimal]]:
         return list(self._stamps)
 
 
@@ -173,31 +179,36 @@ def run_ma_cross_full(eng: BacktestEngine, *, symbol: str,
     return {"decided_above_final": decided_above}
 
 
-def curve_metrics(curve: Sequence[tuple[dt.datetime, Decimal, Decimal]],
-                  *, initial_cash: Decimal, eng: BacktestEngine,
-                  sessions: int) -> dict[str, object]:
-    """Preregistered metric set over a contemporaneous curve."""
+def curve_metrics(curve: Sequence[tuple[dt.datetime, Decimal, Decimal,
+                                        Decimal, Decimal]],
+                  *, initial_cash: Decimal, eng: BacktestEngine | None = None,
+                  sessions: int | None = None) -> dict[str, object]:
+    """Preregistered metric set over a (segment of a) contemporaneous
+    curve. R3 A2: fees/turnover are SEGMENT deltas from the cumulative
+    counters carried on the stamps; the return base is the segment's
+    FIRST stamp (period-start equity), never the run start."""
     if not curve:
         raise ValueError("empty curve — nothing to measure")
     final_equity = curve[-1][1]
-    total_return = (final_equity / initial_cash - Decimal("1"))
+    base_equity = curve[0][1]                       # period-start base (R3)
+    total_return = (final_equity / base_equity - Decimal("1"))
+    n = sessions if sessions is not None else len(curve)
     cagr = None
-    if sessions > 252:
-        years = Decimal(sessions) / Decimal("252")
-        ratio = float(final_equity / initial_cash)
+    if n > 252:
+        years = Decimal(n) / Decimal("252")
+        ratio = float(final_equity / base_equity)
         cagr = (ratio ** (1.0 / float(years)) - 1.0) * 100.0
-    peak = Decimal("0")
+    peak = base_equity
     max_dd = Decimal("0")
-    for _, equity, _cash in curve:
+    for _, equity, _cash, _g, _f in curve:
         if equity > peak:
             peak = equity
         if peak > 0:
             dd = (peak - equity) / peak
             if dd > max_dd:
                 max_dd = dd
-    # daily log returns on equity ratio (descriptive Sharpe, rf = 0)
     rets: list[float] = []
-    for (_, e0, _), (_, e1, _) in zip(curve, curve[1:]):
+    for (_, e0, *_), (_, e1, *_) in zip(curve, curve[1:]):
         if e0 > 0 and e1 > 0:
             rets.append(math.log(float(e1) / float(e0)))
     sharpe = None
@@ -207,19 +218,23 @@ def curve_metrics(curve: Sequence[tuple[dt.datetime, Decimal, Decimal]],
         std = math.sqrt(var)
         if std > 0:
             sharpe = mean / std * math.sqrt(252.0)
-    cash_util = [
-        (equity - cash) / equity if equity > 0 else Decimal("0")
-        for _, equity, cash in curve]
+    cash_util = [(equity - cash) / equity if equity > 0 else Decimal("0")
+                 for _, equity, cash, _g, _f in curve]
     utilization = sum(cash_util, Decimal("0")) / Decimal(len(cash_util))
+    gross_start, fees_start = curve[0][3], curve[0][4]
+    gross_end, fees_end = curve[-1][3], curve[-1][4]
+    seg_gross = gross_end - gross_start
+    seg_fees = fees_end - fees_start
     return {
+        "period_start_equity": str(base_equity.quantize(Decimal("0.01"))),
         "final_equity": str(final_equity.quantize(Decimal("0.01"))),
         "total_return_pct": str((total_return * 100).quantize(Decimal("0.01"))),
         "cagr_pct": None if cagr is None else str(Decimal(str(round(cagr, 2)))),
         "max_drawdown_pct": str((max_dd * 100).quantize(Decimal("0.01"))),
         "sharpe": None if sharpe is None else str(Decimal(str(round(sharpe, 3)))),
-        "turnover_pct": str(((eng._buy_gross + eng._sell_gross)
-                             / initial_cash * 100).quantize(Decimal("0.01"))),
-        "fees_usd": str(eng.account.fees_total.quantize(Decimal("0.01"))),
+        "turnover_pct": str((seg_gross / initial_cash * 100).quantize(
+            Decimal("0.01"))),
+        "fees_usd": str(seg_fees.quantize(Decimal("0.01"))),
         "utilization_pct": str((utilization * 100).quantize(Decimal("0.01"))),
         "curve_stamps": len(curve),
         "stamps_skipped_pre_availability": None,
@@ -258,36 +273,46 @@ def regime_buckets(curve: Sequence[tuple[dt.datetime, Decimal, Decimal]],
         return "LOW_VOL" if v <= t1 else "MID_VOL" if v <= t2 else "HIGH_VOL"
 
     out: dict[str, dict[str, str]] = {}
-    agg: dict[str, list[float]] = {}
-    first: dict[str, Decimal | None] = {}
-    last: dict[str, Decimal] = {}
-    dd: dict[str, Decimal] = {}
-    peak: dict[str, Decimal] = {}
-    for ts, equity, _cash in curve:
-        b = bucket(ts.date())
+    # R3 A3: contiguous daily log returns first (adjacent stamps only,
+    # gap <= 4 calendar days), each attributed to the bucket of its END
+    # date; per-bucket drawdown tracked WITHIN contiguous runs (peaks
+    # reset at gaps) — equity levels are never differenced across gaps.
+    rets_by: dict[str, list[float]] = {}
+    dd_by: dict[str, Decimal] = {}
+    peak_by: dict[str, Decimal] = {}
+    prev: tuple[str, dt.date] | None = None
+    for (ts0, e0, *_), (ts1, e1, *_) in zip(curve, curve[1:]):
+        contiguous = (ts1.date() - ts0.date()).days <= 4
+        if e0 <= 0 or e1 <= 0:
+            prev = None
+            continue
+        b = bucket(ts1.date())
         if b == "UNKNOWN":
+            prev = None
             continue
-        agg.setdefault(b, []).append(math.log(float(equity)))
-        if first.get(b) is None:
-            first[b] = equity
-        last[b] = equity
-        peak[b] = max(peak.get(b, Decimal("0")), equity)
-        d = (peak[b] - equity) / peak[b] if peak[b] > 0 else Decimal("0")
-        dd[b] = max(dd.get(b, Decimal("0")), d)
-    for b, logs in sorted(agg.items()):
-        if len(logs) < 2:
+        rets_by.setdefault(b, []).append(math.log(float(e1) / float(e0)))
+        if not contiguous or prev is None or prev[0] != b:
+            peak_by[b] = e1
+        else:
+            peak_by[b] = max(peak_by.get(b, e1), e1)
+            dd = ((peak_by[b] - e1) / peak_by[b]) if peak_by[b] > 0 \
+                else Decimal("0")
+            dd_by[b] = max(dd_by.get(b, Decimal("0")), dd)
+        prev = (b, ts1.date())
+    for b, rets in sorted(rets_by.items()):
+        if len(rets) < 2:
             continue
-        rets = [b2 - a for a, b2 in zip(logs, logs[1:])]
         mean = sum(rets) / len(rets)
         var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1) if len(rets) > 1 else 0.0
         std = math.sqrt(var)
         out[b] = {
-            "sessions": str(len(logs)),
+            "sessions": str(len(rets)),
             "period_return_pct": str(Decimal(str(round(
                 (math.exp(sum(rets)) - 1.0) * 100.0, 2)))),
             "ann_vol_sharpe": str(Decimal(str(round(
                 (mean / std * math.sqrt(252.0)) if std > 0 else 0.0, 3)))),
-            "max_drawdown_pct": str((dd[b] * 100).quantize(Decimal("0.01"))),
+            "max_drawdown_pct": str((dd_by.get(b, Decimal("0")) * 100)
+                                    .quantize(Decimal("0.01"))),
         }
     out["_tertiles"] = {"t1": str(Decimal(str(round(t1, 4)))),
                         "t2": str(Decimal(str(round(t2, 4))))}
@@ -302,3 +327,192 @@ def stressed_cost(base: CostModel, factor: int) -> CostModel:
         spread_pct=base.spread_pct * f,
         slippage_pct=base.slippage_pct * f,
     )
+
+
+# ---------------------------------------------------------------------------
+# R3 candidate family (preregistered constants, one run each — no search)
+# ---------------------------------------------------------------------------
+
+#: fixed causal threshold for tradable regime rules (NOT the descriptive
+#: tertiles): trailing 20d realized vol at or below this = investable
+SAT_VOL_THRESHOLD = 0.25
+
+
+def _spy_trailing_vol(spy_closes: Sequence[tuple[dt.datetime, Decimal]],
+                      d: dt.date, window: int) -> float | None:
+    by_date = {ts.date(): c for ts, c in spy_closes}
+    dates = [x for x in sorted(by_date) if x <= d]
+    if len(dates) < window + 1:
+        return None
+    window_closes = [float(by_date[x]) for x in dates[-(window + 1):]]
+    rets = [math.log(b / a) for a, b in zip(window_closes, window_closes[1:])]
+    mean = sum(rets) / len(rets)
+    var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
+    return math.sqrt(var) * math.sqrt(252.0)
+
+
+def run_weighted_buy_hold(eng: BacktestEngine, *,
+                          weights: Mapping[str, Decimal],
+                          record: CurveRecorder) -> dict[str, object]:
+    """Generalized B1: all-in at the first jointly markable stamp with
+    fixed per-symbol weights (50/50, 60/40, 70/30 core sleeves)."""
+    bought = False
+    for ts in eng.timeline:
+        eng.run_to(ts)
+        if not bought:
+            marks = eng.mark_prices(ts)
+            if all(s in marks for s in weights):
+                cash = eng.account.cash_available
+                for symbol, weight in sorted(weights.items()):
+                    side = (cash * weight * SIZING_BUFFER).quantize(
+                        Decimal("0.01"))
+                    qty = max_affordable_qty(side, marks[symbol], eng.cost)
+                    if qty > 0:
+                        eng.submit(decision_at=ts, symbol=symbol,
+                                   side="buy", qty=Decimal(qty))
+                bought = True
+        else:
+            record.stamp(ts)
+    eng.run_to_end()
+    record.stamp(eng.timeline[-1])
+    return {"bought": bought}
+
+
+def run_core_satellite(eng: BacktestEngine, *,
+                       core_weights: Mapping[str, Decimal],
+                       core_fraction: Decimal,
+                       satellite_symbol: str,
+                       record: CurveRecorder,
+                       spy_closes: Sequence[tuple[dt.datetime, Decimal]],
+                       vol_threshold: float = SAT_VOL_THRESHOLD,
+                       vol_window: int = 20) -> dict[str, object]:
+    """Core sleeve = weighted buy&hold of core_fraction; satellite sleeve
+    = the remainder in ``satellite_symbol``, held while trailing 20d SPY
+    vol is at/below the FIXED causal threshold, else cash (T+2
+    settlement respected via cash_available). One declared rule, one
+    run — the R3 core-satellite candidate."""
+    bought_core = False
+    satellite_held = False
+    for ts in eng.timeline:
+        eng.run_to(ts)
+        if not bought_core:
+            marks = eng.mark_prices(ts)
+            if all(s in marks for s in core_weights):
+                cash = eng.account.cash_available
+                for symbol, weight in sorted(core_weights.items()):
+                    side = (cash * core_fraction * weight * SIZING_BUFFER) \
+                        .quantize(Decimal("0.01"))
+                    qty = max_affordable_qty(side, marks[symbol], eng.cost)
+                    if qty > 0:
+                        eng.submit(decision_at=ts, symbol=symbol,
+                                   side="buy", qty=Decimal(qty))
+                bought_core = True
+        else:
+            vol = _spy_trailing_vol(spy_closes, ts.date(), vol_window)
+            marks = eng.mark_prices(ts)
+            held = eng.account.positions.get(satellite_symbol, Decimal("0"))
+            if vol is not None and vol <= vol_threshold and not satellite_held \
+                    and satellite_symbol in marks:
+                equity = eng.account.equity(marks)
+                sleeve = equity * (Decimal("1") - core_fraction) \
+                    * SIZING_BUFFER
+                qty = max_affordable_qty(
+                    min(eng.account.cash_available, sleeve).quantize(
+                        Decimal("0.01")),
+                    marks[satellite_symbol], eng.cost)
+                if qty > 0:
+                    eng.submit(decision_at=ts, symbol=satellite_symbol,
+                               side="buy", qty=Decimal(qty))
+                    satellite_held = True
+            elif vol is not None and vol > vol_threshold and satellite_held:
+                eng.submit(decision_at=ts, symbol=satellite_symbol,
+                           side="sell", qty=held)
+                satellite_held = False
+            record.stamp(ts)
+    eng.run_to_end()
+    record.stamp(eng.timeline[-1])
+    return {"satellite_open_at_end": satellite_held}
+
+
+def run_long_trend(eng: BacktestEngine, *, symbol: str, ma_n: int = 200,
+                   record: CurveRecorder,
+                   ) -> dict[str, object]:
+    """Long-term trend candidate: full-notional in ``symbol`` while its
+    close > MA(ma_n), else cash; trades only on state changes (low
+    turnover by construction)."""
+    held = False
+    for ts in eng.timeline:
+        eng.run_to(ts)
+        closes = [b.close for b in eng.available_closes(symbol, ts)]
+        if len(closes) < ma_n:
+            record.stamp(ts)
+            continue
+        ma = sum(closes[-ma_n:], Decimal("0")) / ma_n
+        above = closes[-1] > ma
+        marks = eng.mark_prices(ts)
+        price = marks.get(symbol)
+        held_qty = eng.account.positions.get(symbol, Decimal("0"))
+        if above and not held and price is not None:
+            qty = max_affordable_qty(eng.account.cash_available, price,
+                                     eng.cost)
+            if qty > 0:
+                eng.submit(decision_at=ts, symbol=symbol, side="buy",
+                           qty=Decimal(qty))
+                held = True
+        elif not above and held and held_qty > 0:
+            eng.submit(decision_at=ts, symbol=symbol, side="sell",
+                       qty=held_qty)
+            held = False
+        record.stamp(ts)
+    eng.run_to_end()
+    record.stamp(eng.timeline[-1])
+    return {"held_at_end": held}
+
+
+def run_vol_target(eng: BacktestEngine, *, symbol: str,
+                   target_vol: float = 0.10, vol_window: int = 20,
+                   rebalance_gap: Decimal = Decimal("0.10"),
+                   record: CurveRecorder,
+                   spy_closes: Sequence[tuple[dt.datetime, Decimal]],
+                   ) -> dict[str, object]:
+    """Volatility-target candidate: exposure = min(1, target/vol20);
+    rebalanced only when |target - current| exceeds the gap (low
+    turnover); current exposure read from the account truth."""
+    last_weight = Decimal("0")
+    last_rebalance: dt.date | None = None
+    for ts in eng.timeline:
+        eng.run_to(ts)
+        vol = _spy_trailing_vol(spy_closes, ts.date(), vol_window)
+        marks = eng.mark_prices(ts)
+        price = marks.get(symbol)
+        if vol is None or price is None:
+            record.stamp(ts)
+            continue
+        target = Decimal(str(min(1.0, target_vol / vol)))
+        held_qty = eng.account.positions.get(symbol, Decimal("0"))
+        equity = eng.account.equity(marks)
+        current = (held_qty * price / equity) if equity > 0 else Decimal("0")
+        week_passed = (last_rebalance is None
+                       or (ts.date() - last_rebalance).days >= 5)
+        if week_passed and abs(target - current) >= rebalance_gap:
+            if target > current:
+                add_notional = (target - current) * equity * SIZING_BUFFER
+                qty = max_affordable_qty(
+                    min(eng.account.cash_available,
+                        add_notional).quantize(Decimal("0.01")),
+                    price, eng.cost)
+                if qty > 0:
+                    eng.submit(decision_at=ts, symbol=symbol, side="buy",
+                               qty=Decimal(qty))
+            elif held_qty > 0:
+                sell_qty = ((current - target) * equity / price) \
+                    .quantize(Decimal("1"), rounding=ROUND_DOWN)
+                if sell_qty > 0:
+                    eng.submit(decision_at=ts, symbol=symbol, side="sell",
+                               qty=sell_qty)
+            last_weight = target
+            last_rebalance = ts.date()
+        record.stamp(ts)
+    eng.run_to_end()
+    record.stamp(eng.timeline[-1])
+    return {"last_target_weight": str(last_weight)}

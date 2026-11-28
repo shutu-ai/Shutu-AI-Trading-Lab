@@ -1,0 +1,43 @@
+# ============================================================================
+# R3 RESEARCH PRE-REGISTRATION — FAIR STRATEGY COMPETITION (2026-11-28)
+# ============================================================================
+# 提交先于任何 R3 竞争运行。R2 的策略结论未通过验收；其报告与偏差记录
+# 原样保留于 C:\shutu\runs\r2_research_20261128\（不覆盖、不改名）。
+# R3 修正：① Candidate 等基重跑（同一窗口/本金/资产/成本/执行——在
+# research_window 命名空间上重放，禁止引用 R1 数字）② WF 分段独立计分
+# （测试段收益以期初净值为基，预热不计入；费用/换手/回撤按段统计）
+# ③ 状态归因先算连续逐日收益再按当日状态归类（禁止跨缺口求差）。
+
+study_id: r3-fair-competition-20261128
+universe: {symbols: [SPY, QQQ], start: "2020-07-27", end: "2026-11-27",
+           sessions: 1594}
+capital: {initial_cash: "100000.00", cost: formal defaults, sizing_buffer: "0.995"}
+
+candidates:   # 全部一次运行，无参数搜索（常量预注册）
+  - {id: B0_cash, rule: hold cash}
+  - {id: B1_buy_hold_50_50, rule: "50/50 SPY+QQQ all-in"}
+  - {id: B2_ma_cross_2_6, rule: "SPY MA(2,6) 全仓切换（R2 WF 稳定参数）"}
+  - {id: core_satellite_60_40, rule: "core 60% 50/50 买入持有 + satellite 40% SPY，20d实现波动≤25%持有否则现金（因果阈值，非全样本分位）"}
+  - {id: core_satellite_70_30, rule: "同上，core 70%"}
+  - {id: long_trend_200, rule: "SPY 收盘 > MA(200) 全仓，否则现金（低换手）"}
+  - {id: vol_target_10, rule: "SPY 敞口=min(1, 10%/20d实现波动)，偏离≥0.10 且每周至多调一次"}
+  - id: candidate_adaptive
+    rule: 既有 V0.3 路由——在完全相同的 research_window 命名空间上重放
+      （scripts/run_business_mvp --mode historical-replay），收益口径取其
+      candidate_replay 段
+
+walk_forward:   # 仅 B2 族延续 R2 折（新策略为常量规则，无选参需求）
+  folds: [{train_end: "2022-07-25", test_end: "2023-07-25"},
+          {train_end: "2023-07-25", test_end: "2024-07-24"},
+          {train_end: "2024-07-24", test_end: "2025-07-24"}]
+  final_oos_start: "2025-07-25"
+  trials_budget: 12   # MA_GRID 4 × 3 折，全部登记
+
+comparisons:
+  cost_stress_factors: [1, 2, 3]
+  metrics: [total_return_pct, cagr_pct, max_drawdown_pct, sharpe,
+            turnover_pct, fees_usd, utilization_pct]
+  ablation: candidate(自适应) vs 各固定成分——路由增量 =
+    candidate − max(固定成分)；负值即自适应无增量
+  ranking_rule: 按 OOS 口径 Sharpe 排名；无候选 OOS Sharpe>0 即"无胜出者"
+holdout: SEALED — 已观察窗口永远是开发证据，永不改称未见数据
