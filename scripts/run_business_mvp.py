@@ -81,7 +81,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--llm-call-log", default=None,
                         help="JSONL path for real LLM call/cost records "
                              "(default: <output-dir>/llm_calls.jsonl when "
-                             "--llm-activation is given)")
+                             "--llm-activation is given; an EXISTING log "
+                             "is replayed at startup — the log IS the "
+                             "cross-process budget ledger)")
+    parser.add_argument("--llm-cache", default=None,
+                        help="JSONL event-analysis cache (replies keyed by "
+                             "content_hash+model): an already-analyzed "
+                             "licensed event is never re-sent to the model")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG),
                         help="pinned business config YAML")
     parser.add_argument("--protocol", default=str(DEFAULT_PROTOCOL),
@@ -149,6 +155,22 @@ def _write_daily_outputs(output_dir: Path, workflow: DailyWorkflow,
             "data": "OFFLINE_LOCAL_SNAPSHOT_ONLY",
             "performance": "MOCK_ACCOUNT_ONLY — never backtest equity, "
                            "never strategy effectiveness",
+        },
+        "timing": {
+            # R2 B2: the four distinct instants, explicitly separated —
+            # a decision may only use data whose AVAILABILITY instant has
+            # passed; execution happens at a LATER session's open
+            "decision_instant_utc": asof.isoformat(),
+            "data_available_through_utc": record.get("data", {}).get(
+                "data_cut_utc") if isinstance(record.get("data"), dict) else None,
+            "availability_rule": (
+                "ASSUMED next-open: a session close becomes information-"
+                "available at the NEXT session open — never backfilled"),
+            "decision_session": record.get("session_date"),
+            "execution_policy": (
+                "PENDING decisions execute only at a strictly later "
+                "session's open via the persistent mock account; no "
+                "same-stamp fill"),
         },
         "record": record,
     }
@@ -221,8 +243,10 @@ def _run_daily(args: argparse.Namespace, config: BusinessConfig) -> int:
             return _fail(f"LLM activation refused: {exc}")
         call_log = (Path(args.llm_call_log) if args.llm_call_log
                     else Path(args.output_dir) / "llm_calls.jsonl")
-        llm_client = CostedDeepSeekClient(activation,
-                                          call_log_path=call_log)
+        llm_client = CostedDeepSeekClient(
+            activation, call_log_path=call_log,
+            cache_path=(Path(args.llm_cache)
+                        if args.llm_cache else None))
         llm_version = f"deepseek:{activation.model}:v1"
         ai_provider = (f"REAL:DEEPSEEK:{activation.model} "
                        f"(budget=${activation.budget_usd}, "

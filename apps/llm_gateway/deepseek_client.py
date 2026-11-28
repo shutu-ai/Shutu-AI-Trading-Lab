@@ -156,8 +156,57 @@ def _http_transport(*, url: str, payload: dict, headers: dict) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
+class _AssessmentCache:
+    """Append-only event-analysis cache (R2 B3): replies keyed by the
+    event's content_hash + model — a licensed event already analyzed is
+    NEVER re-sent to the model (budget discipline). Only the raw model
+    reply is cached; the analyzer's strict parse still applies, so a
+    cache hit produces the identical assessment."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = Path(path)
+        self._by_key: dict[str, str] = {}
+        if self._path.is_file():
+            for line in self._path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                entry = json.loads(line)
+                self._by_key[str(entry["key"])] = str(entry["reply"])
+
+    def _event_hash(self, prompt: Mapping[str, object], model: str) -> str | None:
+        event = prompt.get("event")
+        if not isinstance(event, Mapping):
+            return None
+        content_hash = str(event.get("content_hash", "")).strip()
+        return f"{content_hash}:{model}" if content_hash else None
+
+    def get(self, prompt: Mapping[str, object], model: str) -> str | None:
+        key = self._event_hash(prompt, model)
+        return None if key is None else self._by_key.get(key)
+
+    def put(self, prompt: Mapping[str, object], model: str,
+            reply: str) -> None:
+        key = self._event_hash(prompt, model)
+        if key is None or key in self._by_key:
+            return
+        self._by_key[key] = reply
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(
+                {"key": key, "reply": reply, "cached_at_utc": (
+                    dt.datetime.now(dt.timezone.utc).isoformat())},
+                sort_keys=True) + "\n")
+
+
 class CostedDeepSeekClient:
-    """An ``LLMClient``-compatible real client with hard gates."""
+    """An ``LLMClient``-compatible real client with hard gates.
+
+    Cross-process budget (R2 B3): when ``call_log_path`` names an
+    EXISTING file, its entries are replayed into the ledger at
+    construction — spend and call count accumulate across processes and
+    days, so a fresh process can never reset the authorized budget (the
+    log file IS the budget ledger: append-only, one JSON entry per real
+    call)."""
 
     def __init__(
         self,
@@ -166,13 +215,31 @@ class CostedDeepSeekClient:
         transport: Callable[..., dict] | None = None,
         credential_env: str = "DEEPSEEK_API_KEY",
         call_log_path: Path | None = None,
+        cache_path: Path | None = None,
     ) -> None:
         self._activation = activation
         self._transport = transport or _http_transport
         self._credential_env = credential_env
         self._call_log_path = call_log_path
+        self._cache = (_AssessmentCache(cache_path)
+                       if cache_path is not None else None)
         self._ledger = CostLedger(activation.budget_usd)
         self._calls = 0
+        if call_log_path is not None and Path(call_log_path).is_file():
+            self._replay_ledger(Path(call_log_path))
+
+    def _replay_ledger(self, path: Path) -> None:
+        """Rebuild cross-process budget state from the append-only log."""
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            entry = json.loads(line)
+            self._ledger.record(
+                input_tokens=int(entry.get("input_tokens", 0)),
+                output_tokens=int(entry.get("output_tokens", 0)),
+                estimated_cost_usd=Decimal(
+                    str(entry.get("estimated_cost_usd", "0"))))
+            self._calls += 1
 
     @property
     def ledger(self) -> CostLedger:
@@ -197,6 +264,12 @@ class CostedDeepSeekClient:
             raise RuntimeError(
                 f"CREDENTIAL_MISSING:{self._credential_env} is not set in "
                 "the environment (value-blind: never logged)")
+        # licensed-event cache: an already-analyzed event is never re-sent
+        # (counts as neither a call nor spend — R2 B3)
+        if self._cache is not None:
+            cached = self._cache.get(prompt, self._activation.model)
+            if cached is not None:
+                return cached
         prompt_bytes = len(json.dumps(prompt, ensure_ascii=False)
                            .encode("utf-8"))
         estimate = _estimate_cost_usd(prompt_bytes)
@@ -248,7 +321,10 @@ class CostedDeepSeekClient:
             cost=cost,
             finish_reason=str((response.get("choices") or [{}])[0]
                               .get("finish_reason", "")))
-        return str(response["choices"][0]["message"]["content"])
+        content = str(response["choices"][0]["message"]["content"])
+        if self._cache is not None:
+            self._cache.put(prompt, self._activation.model, content)
+        return content
 
     def _append_call_log(self, *, started: dt.datetime, prompt_bytes: int,
                          input_tokens: int, output_tokens: int,

@@ -1,0 +1,77 @@
+# ============================================================================
+# R2 RESEARCH PRE-REGISTRATION (REAL-OPERATION R2, A-line, 2026-11-28)
+# ============================================================================
+# 提交本文件（含全部研究规则）先于任何研究性回测运行——git 提交顺序即预
+# 注册证明。运行后不得依据结果反复调参（AGENTS.md #8）；任何偏离需在报告
+# 的 deviations 一节如实登记。
+
+study_id: r2-restricted-research-20261128
+data_basis:
+  source: local merged real IEX snapshot (C:\shutu\data\merged\20261128)
+  no_new_downloads: true
+  pit_level: ASSUMED (next-open availability; never claimed VERIFIED)
+  corporate_actions: NONE_COLLECTED (raw prices — no total-return claims,
+    no verified-alpha claims permitted)
+
+universe:
+  # 两标的共同连续区间（A1 核对结论）：唯一的全连续研究窗口
+  symbols: [SPY, QQQ]
+  start: "2020-07-27"
+  end: "2026-11-27"
+  sessions_common_continuous: 1594
+  excluded: SPY 2018-11-01 孤立 bar（634 天 IEX 深度真空前的孤立数据点）
+
+capital_and_costs:
+  initial_cash: "100000.00"          # 所有策略统一
+  cost_model: formal engine defaults ($1.00/trade + 0.1% spread + 0.05% slippage)
+  sizing_buffer: "0.995"             # all-in 策略留 0.5% 现金缓冲（费用+跳空容差）
+  fills: next open (engine order_delay_bars=1), decisions at PIT-available closes
+
+strategies:
+  - id: B0_cash
+    rule: hold cash, no trades
+  - id: B1_buy_hold
+    rule: 首个共同可标记时点将资金 50/50 全仓买入 SPY+QQQ，此后不再交易
+    sizing: all-in with sizing_buffer
+  - id: B2_ma_cross
+    rule: SPY 上 MA(short)>MA(long) 全仓持有、下穿全平（与 arms._run_ma_cross
+      同一决策规则，统一 all-in 口径）
+    params_source: MA_GRID (formal grid, arms.py — (2,4),(2,6),(3,5),(3,8))
+    params_selection: 每折仅在 train 段按 Sharpe 选参；test 段只跑一次
+  - id: candidate_adaptive
+    rule: 既有 V0.3 路由（状态识别→策略选择，SPY+QQQ）——即 R1 真实回放的
+      连续虚拟账户口径，其指标从 R1 replay summary 提取（不重跑）
+
+metrics:  # 全部策略统一口径
+  total_return_pct: end/start - 1（企业行为缺失 → 仅价格收益，不称总回报）
+  cagr_pct: (end/start)^(252/n_sessions) - 1（n_sessions>252 时才报）
+  max_drawdown_pct: contemporaneous 曲线（随回测时钟逐步记录）的最大回撤
+  sharpe: daily log returns, rf=0, ×sqrt(252)（描述性，不宣称显著性）
+  turnover_pct: (buy_gross + sell_gross) / initial_cash
+  fees_usd: commissions total
+  utilization_pct: 曲线时点上 (equity - cash) / equity 的时间平均
+  regimes: SPY 20日实现波动率全样本三分位 → LOW/MID/HIGH（描述性分桶，
+    非可交易规则——如实标注前视性质）
+
+walk_forward:  # 锚定式，3 折 + 留出最终 OOS（永不参与选参）
+  folds:
+    - {train_end: "2022-07-25", test_end: "2023-07-25"}
+    - {train_end: "2023-07-25", test_end: "2024-07-24"}
+    - {train_end: "2024-07-24", test_end: "2025-07-24"}
+  final_oos: "2025-07-25..2026-11-27"   # 只评估，不选参
+  selection_metric: train Sharpe (B2 ma_grid)；每折 4 次试验，全数登记
+  candidate: 不参与 WF 选参（其参数为 V0.3 固定先验——如实报告）
+
+cost_stress:  # 全窗口，成本模型 ×2 / ×3（点差+滑点同倍放大；佣金不变）
+  factors: [1.0, 2.0, 3.0]
+
+incremental_value_questions:  # 预注册的判定问题（报告必须逐条回答）
+  - 状态识别+策略选择（candidate）相对 B0/B1/B2 是否有净增量（同成本口径）？
+  - WF-OOS 的 B2 选参是否稳定（跨折参数是否漂移）？
+  - 成本 ×2/×3 下哪些策略退化最多？
+
+limitations:  # 必须原样出现在报告
+  - raw 价格无企业行为 → 无总回报、无已验证 Alpha 宣称
+  - PIT=ASSUMED（下一开盘可得模型，非供应商发布证据）
+  - 单次运行、无参数搜索迭代（B2 网格选参按预注册执行一次）
+  - EXPLORATORY/受限研究口径（许可 ATTESTED，非 VERIFIED）

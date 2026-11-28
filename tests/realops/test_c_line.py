@@ -298,3 +298,52 @@ class TestCostedDeepSeekClient:
         with pytest.raises(RuntimeError, match="BUDGET_EXCEEDED"):
             client.complete(huge_prompt)
         assert transport.requests == []       # nothing was sent
+
+    # -- R2 B3: cross-process budget + event cache --------------------------
+
+    def test_existing_call_log_replays_across_processes(
+            self, tmp_path, monkeypatch) -> None:
+        """A fresh process must inherit spend + call count from the log —
+        restarting can never reset the authorized budget."""
+        monkeypatch.setenv("SHUTU_TEST_FAKE_KEY", "sk-fake-value")
+        log = tmp_path / "calls.jsonl"
+        log.write_text(
+            json.dumps({"input_tokens": 491, "output_tokens": 76,
+                        "estimated_cost_usd": "0.000217",
+                        "model": "deepseek-chat"}) + "\n"
+            + json.dumps({"input_tokens": 100, "output_tokens": 10,
+                          "estimated_cost_usd": "0.000038",
+                          "model": "deepseek-chat"}) + "\n",
+            encoding="utf-8")
+        transport = _FakeTransport()
+        activation = load_activation(_write_activation(
+            tmp_path, _activation_doc(**{"llm_fields": {"max_calls": 3}})))
+        client = CostedDeepSeekClient(
+            activation, transport=transport,
+            credential_env="SHUTU_TEST_FAKE_KEY", call_log_path=log)
+        assert client.calls_made == 2                    # replayed
+        assert client.ledger.spent_usd == Decimal("0.000255")
+        client.complete({"task": "x"})                   # 3rd call allowed
+        with pytest.raises(RuntimeError, match="CALL_CAP_REACHED"):
+            client.complete({"task": "x"})               # cap counts replays
+        assert len(transport.requests) == 1
+
+    def test_cache_hit_never_resends_analyzed_event(
+            self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setenv("SHUTU_TEST_FAKE_KEY", "sk-fake-value")
+        transport = _FakeTransport()
+        activation = load_activation(_write_activation(
+            tmp_path, _activation_doc(**{"llm_fields": {"max_calls": 5}})))
+        cache = tmp_path / "cache.jsonl"
+        client = CostedDeepSeekClient(
+            activation, transport=transport,
+            credential_env="SHUTU_TEST_FAKE_KEY",
+            call_log_path=tmp_path / "calls.jsonl", cache_path=cache)
+        event = {"event_id": "e1", "content_hash": "a" * 64,
+                 "content": "Fed statement text"}
+        first = client.complete({"task": "classify", "event": event})
+        again = client.complete({"task": "classify", "event": event})
+        assert first == again
+        assert len(transport.requests) == 1              # second was a hit
+        assert client.calls_made == 1                    # hit is not a call
+        assert client.ledger.spent_usd == Decimal("0.000245")  # no double book
