@@ -71,6 +71,7 @@ class DeepSeekActivation:
     attested_by: str
     attested_at: str
     scope: str
+    monthly_cap_usd: Decimal | None = None   # R3 B5: per-calendar-month cap
 
 
 def load_activation(path: Path) -> DeepSeekActivation:
@@ -129,6 +130,8 @@ def load_activation(path: Path) -> DeepSeekActivation:
         attested_by=by,
         attested_at=at,
         scope=scope,
+        monthly_cap_usd=(Decimal(str(llm["monthly_cap_usd"]))
+                         if llm.get("monthly_cap_usd") is not None else None),
     )
 
 
@@ -225,8 +228,19 @@ class CostedDeepSeekClient:
                        if cache_path is not None else None)
         self._ledger = CostLedger(activation.budget_usd)
         self._calls = 0
+        if activation.monthly_cap_usd is not None:
+            # R3 B5: hard per-calendar-month cap — the ledger for THIS
+            # month enforces the cap; prior months stay in the log as
+            # audit but do not consume this month's budget
+            self._ledger = CostLedger(activation.monthly_cap_usd)
         if call_log_path is not None and Path(call_log_path).is_file():
             self._replay_ledger(Path(call_log_path))
+
+    def _in_scoped_month(self, entry: Mapping) -> bool:
+        if self._activation.monthly_cap_usd is None:
+            return True
+        month = str(entry.get("ts_utc", ""))[:7]
+        return month == dt.datetime.now(dt.timezone.utc).isoformat()[:7]
 
     def _replay_ledger(self, path: Path) -> None:
         """Rebuild cross-process budget state from the append-only log."""
@@ -234,6 +248,8 @@ class CostedDeepSeekClient:
             if not line.strip():
                 continue
             entry = json.loads(line)
+            if not self._in_scoped_month(entry):
+                continue
             self._ledger.record(
                 input_tokens=int(entry.get("input_tokens", 0)),
                 output_tokens=int(entry.get("output_tokens", 0)),
@@ -300,7 +316,37 @@ class CostedDeepSeekClient:
             "User-Agent": _USER_AGENT,
         }
         started = dt.datetime.now(dt.timezone.utc)
-        response = self._transport(url=url, payload=payload, headers=headers)
+        lock_path = (self._call_log_path.parent / "budget.lock") \
+            if self._call_log_path is not None else None
+        if lock_path is not None:
+            try:
+                fd = os.open(str(lock_path),
+                             os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                raise RuntimeError(
+                    "CONCURRENT_BUDGET_LOCK:another process holds the "
+                    f"budget lock ({lock_path}) — refusing a concurrent "
+                    "call that could double-spend; if no call is truly "
+                    "running, remove the stale lock after review") from None
+            os.close(fd)
+        try:
+            response = self._transport(url=url, payload=payload,
+                                       headers=headers)
+        except Exception:
+            # R3 B2: a FAILED call still books its estimate — unknown
+            # vendor-side consumption never bypasses the budget
+            self._ledger.record(input_tokens=max(1, prompt_bytes // 4),
+                                output_tokens=_MAX_OUTPUT_TOKENS,
+                                estimated_cost_usd=estimate)
+            self._calls += 1
+            self._append_call_log(started=started, prompt_bytes=prompt_bytes,
+                                  input_tokens=max(1, prompt_bytes // 4),
+                                  output_tokens=_MAX_OUTPUT_TOKENS,
+                                  cost=estimate, finish_reason="FAILED_ESTIMATED")
+            raise
+        finally:
+            if lock_path is not None and lock_path.exists():
+                lock_path.unlink()
         usage = response.get("usage")
         if not isinstance(usage, dict) or \
                 "prompt_tokens" not in usage or "completion_tokens" not in usage:

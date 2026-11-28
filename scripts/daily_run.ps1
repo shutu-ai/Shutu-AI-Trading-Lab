@@ -183,6 +183,15 @@ if ($LLMActivation) {
         exit 2
     } else {
         $ArgList += @("--llm-activation", $LLMActivation)
+        # R3 B2: FIXED private persistent paths (cross-date, cross-process
+        # budget + cache) unless explicitly overridden — never per-run dirs
+        if (-not $DataRoot) {
+            $DataRoot = (Resolve-Path (Join-Path $SnapshotDir "..")).Path
+        }
+        $LlmState = Join-Path $DataRoot "state\llm"
+        New-Item -ItemType Directory -Force -Path $LlmState | Out-Null
+        $ArgList += @("--llm-call-log", (Join-Path $LlmState "llm_calls.jsonl"))
+        $ArgList += @("--llm-cache", (Join-Path $LlmState "assessment_cache.jsonl"))
     }
 }
 
