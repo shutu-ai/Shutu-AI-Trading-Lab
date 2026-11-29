@@ -51,7 +51,7 @@
 param(
     [string]$Asof = "",
     [Parameter(Mandatory = $true)][string]$SnapshotDir,
-    [Parameter(Mandatory = $true)][string]$StateDir,
+    [string]$StateDir = "C:\shutu\state\daily",
     [Parameter(Mandatory = $true)][string]$OutputDir,
     [string]$InfoFile = "",
     [string]$RepoRoot = "",
@@ -59,7 +59,10 @@ param(
     [string]$UpdateRecord = "",
     [string]$UpdateStart = "",
     [string]$UpdateEnd = "",
-    [string]$DataRoot = "",
+    # R4 T1.3: FIXED roots (never derived from SnapshotDir). The only
+    # override is these explicit parameters — one controlled entry.
+    [string]$DataRoot = "C:\shutu\data",
+    [string]$StateRoot = "C:\shutu\state",
     [string]$LLMActivation = "",
     [switch]$FetchInfo
 )
@@ -102,7 +105,7 @@ if ($Update) {
     }
     if (-not $DataRoot) {
         # default: sibling of the base snapshot dir (C:\shutu\data)
-        $DataRoot = (Resolve-Path (Join-Path $SnapshotDir "..")).Path
+        $DataRoot = $DataRoot   # fixed root (R4 T1.3; no SnapshotDir derivation)
     }
     $Stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss")
     $UpdateDir = Join-Path $DataRoot "updates\$Stamp"
@@ -161,7 +164,7 @@ $ArgList = @(
 $ResolvedInfoFile = $InfoFile
 if (-not $ResolvedInfoFile -and $FetchInfo) {
     if (-not $DataRoot) {
-        $DataRoot = (Resolve-Path (Join-Path $SnapshotDir "..")).Path
+        $DataRoot = $DataRoot   # fixed root (R4 T1.3; no SnapshotDir derivation)
     }
     $InfoStamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss")
     $InfoDir = Join-Path $DataRoot "info\$InfoStamp"
@@ -186,9 +189,9 @@ if ($LLMActivation) {
         # R3 B2: FIXED private persistent paths (cross-date, cross-process
         # budget + cache) unless explicitly overridden — never per-run dirs
         if (-not $DataRoot) {
-            $DataRoot = (Resolve-Path (Join-Path $SnapshotDir "..")).Path
+            $DataRoot = $DataRoot   # fixed root (R4 T1.3; no SnapshotDir derivation)
         }
-        $LlmState = Join-Path $DataRoot "state\llm"
+        $LlmState = Join-Path $StateRoot "llm"
         New-Item -ItemType Directory -Force -Path $LlmState | Out-Null
         $ArgList += @("--llm-call-log", (Join-Path $LlmState "llm_calls.jsonl"))
         $ArgList += @("--llm-cache", (Join-Path $LlmState "assessment_cache.jsonl"))
