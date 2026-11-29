@@ -265,6 +265,40 @@ def main(argv=None) -> int:
                     else "NO increment — routing underperforms the best fixed rule"),
     }
 
+    # R4 A4: small-capital example scenarios (clearly labeled EXAMPLES,
+    # not the user's actual money): whole-share constraints, fee drag and
+    # utilization at $10,000 and $1,000 vs the $100,000 research basis.
+    small: dict[str, object] = {}
+    for capital in (Decimal("10000"), Decimal("1000")):
+        global INITIAL
+        INITIAL, prev = capital, INITIAL
+        eng = _mk(bars, DEFAULT_COST, ds_hash, code_sha)
+        rec = CurveRecorder(eng)
+        run_buy_hold(eng, symbols=("SPY", "QQQ"), record=rec)
+        m1 = _metrics(rec, eng, len(rec.stamps))
+        eng = _mk(bars, DEFAULT_COST, ds_hash, code_sha)
+        rec = CurveRecorder(eng)
+        run_core_satellite(eng, core_weights={"SPY": Decimal("0.5"),
+                                              "QQQ": Decimal("0.5")},
+                           core_fraction=Decimal("0.6"),
+                           satellite_symbol="SPY", record=rec,
+                           spy_closes=spy_closes)
+        m2 = _metrics(rec, eng, len(rec.stamps))
+        small[str(capital)] = {"B1_buy_hold_50_50": {
+                                   "ret": m1["total_return_pct"],
+                                   "fees": m1["fees_usd"],
+                                   "util": m1["utilization_pct"]},
+                               "core_satellite_60_40": {
+                                   "ret": m2["total_return_pct"],
+                                   "fees": m2["fees_usd"],
+                                   "util": m2["utilization_pct"]}}
+        INITIAL = prev
+    report["small_capital_examples"] = {
+        "note": "EXAMPLE scenarios only — not the user's actual capital, "
+                "not a decided live size; whole-share rounding at small "
+                "capital inflates fee drag and breaks utilization",
+        "scenarios": small}
+
     (out / "competition_report.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
         encoding="utf-8")
