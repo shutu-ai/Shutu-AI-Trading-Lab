@@ -257,9 +257,9 @@ class TestCostedDeepSeekClient:
         req = transport.requests[0]
         assert req["url"].endswith("/chat/completions")
         assert req["headers"]["Authorization"] == "Bearer sk-fake-value"
-        entry = client.ledger.entries[-1]
-        # 500 in @ 0.27/1M + 100 out @ 1.10/1M = 0.000245
-        assert entry.estimated_cost_usd == Decimal("0.000245")
+        # R4 T1.2: the SQLite ledger row is COMMITTED with the actual
+        # cost (500 in @ 0.27/1M + 100 out @ 1.10/1M = 0.000245)
+        assert client.spent_usd == Decimal("0.000245")
         assert client.calls_made == 1
         log_lines = (tmp_path / "calls.jsonl").read_text(
             encoding="utf-8").splitlines()
@@ -301,32 +301,25 @@ class TestCostedDeepSeekClient:
 
     # -- R2 B3: cross-process budget + event cache --------------------------
 
-    def test_existing_call_log_replays_across_processes(
-            self, tmp_path, monkeypatch) -> None:
-        """A fresh process must inherit spend + call count from the log —
-        restarting can never reset the authorized budget."""
+    def test_sqlite_ledger_is_cross_process(self, tmp_path,
+                                            monkeypatch) -> None:
+        """R4 T1.2: a FRESH client over the same budget database inherits
+        spend and call count — restarting can never reset the budget."""
         monkeypatch.setenv("SHUTU_TEST_FAKE_KEY", "sk-fake-value")
         log = tmp_path / "calls.jsonl"
-        log.write_text(
-            json.dumps({"input_tokens": 491, "output_tokens": 76,
-                        "estimated_cost_usd": "0.000217",
-                        "model": "deepseek-chat"}) + "\n"
-            + json.dumps({"input_tokens": 100, "output_tokens": 10,
-                          "estimated_cost_usd": "0.000038",
-                          "model": "deepseek-chat"}) + "\n",
-            encoding="utf-8")
-        transport = _FakeTransport()
-        activation = load_activation(_write_activation(
-            tmp_path, _activation_doc(**{"llm_fields": {"max_calls": 3}})))
-        client = CostedDeepSeekClient(
-            activation, transport=transport,
+        client = self._client(tmp_path, _FakeTransport())
+        client.complete({"task": "x"})
+        spent_after_first = client.spent_usd
+        fresh = CostedDeepSeekClient(
+            load_activation(_write_activation(tmp_path, _activation_doc())),
+            transport=_FakeTransport(),
             credential_env="SHUTU_TEST_FAKE_KEY", call_log_path=log)
-        assert client.calls_made == 2                    # replayed
-        assert client.ledger.spent_usd == Decimal("0.000255")
-        client.complete({"task": "x"})                   # 3rd call allowed
+        assert fresh.calls_made == 1
+        assert fresh.spent_usd == spent_after_first
+        # the fresh process sees the cap exactly like the first one
         with pytest.raises(RuntimeError, match="CALL_CAP_REACHED"):
-            client.complete({"task": "x"})               # cap counts replays
-        assert len(transport.requests) == 1
+            for _ in range(10):
+                fresh.complete({"task": "x"})
 
     def test_cache_hit_never_resends_analyzed_event(
             self, tmp_path, monkeypatch) -> None:
@@ -346,4 +339,4 @@ class TestCostedDeepSeekClient:
         assert first == again
         assert len(transport.requests) == 1              # second was a hit
         assert client.calls_made == 1                    # hit is not a call
-        assert client.ledger.spent_usd == Decimal("0.000245")  # no double book
+        assert client.spent_usd == Decimal("0.000245")  # no double book

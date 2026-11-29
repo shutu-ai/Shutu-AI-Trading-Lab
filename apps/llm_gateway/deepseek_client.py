@@ -40,8 +40,6 @@ from typing import Callable, Mapping
 
 import yaml
 
-from trading_lab.business.providers import BudgetExceededError, CostLedger
-
 __all__ = [
     "PRICE_INPUT_PER_1M", "PRICE_OUTPUT_PER_1M", "ActivationRefused",
     "DeepSeekActivation", "CostedDeepSeekClient", "load_activation",
@@ -202,14 +200,12 @@ class _AssessmentCache:
 
 
 class CostedDeepSeekClient:
-    """An ``LLMClient``-compatible real client with hard gates.
-
-    Cross-process budget (R2 B3): when ``call_log_path`` names an
-    EXISTING file, its entries are replayed into the ledger at
-    construction — spend and call count accumulate across processes and
-    days, so a fresh process can never reset the authorized budget (the
-    log file IS the budget ledger: append-only, one JSON entry per real
-    call)."""
+    """An ``LLMClient``-compatible real client behind a persistent
+    SQLite budget transaction (R4 T1.2): reservation written BEFORE the
+    call under BEGIN IMMEDIATE (concurrent processes re-read the
+    ledger), actual cost confirmed from the usage block, failures booked
+    at the estimate, unknown consumption parked conservatively. The
+    optional JSONL call log remains the human-auditable mirror."""
 
     def __init__(
         self,
@@ -219,62 +215,55 @@ class CostedDeepSeekClient:
         credential_env: str = "DEEPSEEK_API_KEY",
         call_log_path: Path | None = None,
         cache_path: Path | None = None,
+        budget_db_path: Path | None = None,
     ) -> None:
+        from apps.llm_gateway.budget import BudgetLedger, BudgetTransaction, Caps
+
         self._activation = activation
         self._transport = transport or _http_transport
         self._credential_env = credential_env
         self._call_log_path = call_log_path
         self._cache = (_AssessmentCache(cache_path)
                        if cache_path is not None else None)
-        self._ledger = CostLedger(activation.budget_usd)
+        if budget_db_path is None:
+            if call_log_path is not None:
+                budget_db_path = Path(call_log_path).with_suffix(".sqlite3")
+            else:
+                budget_db_path = Path("budget.sqlite3")
+        self._caps = Caps(total_usd=activation.budget_usd,
+                          monthly_usd=activation.monthly_cap_usd,
+                          max_calls=activation.max_calls)
+        self._ledger = BudgetLedger(budget_db_path, self._caps)
+        self._ledger.reconcile_orphans()
+        self._txn: BudgetTransaction | None = None
         self._calls = 0
-        if activation.monthly_cap_usd is not None:
-            # R3 B5: hard per-calendar-month cap — the ledger for THIS
-            # month enforces the cap; prior months stay in the log as
-            # audit but do not consume this month's budget
-            self._ledger = CostLedger(activation.monthly_cap_usd)
-        if call_log_path is not None and Path(call_log_path).is_file():
-            self._replay_ledger(Path(call_log_path))
-
-    def _in_scoped_month(self, entry: Mapping) -> bool:
-        if self._activation.monthly_cap_usd is None:
-            return True
-        month = str(entry.get("ts_utc", ""))[:7]
-        return month == dt.datetime.now(dt.timezone.utc).isoformat()[:7]
-
-    def _replay_ledger(self, path: Path) -> None:
-        """Rebuild cross-process budget state from the append-only log."""
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            entry = json.loads(line)
-            if not self._in_scoped_month(entry):
-                continue
-            self._ledger.record(
-                input_tokens=int(entry.get("input_tokens", 0)),
-                output_tokens=int(entry.get("output_tokens", 0)),
-                estimated_cost_usd=Decimal(
-                    str(entry.get("estimated_cost_usd", "0"))))
-            self._calls += 1
 
     @property
-    def ledger(self) -> CostLedger:
+    def ledger(self) -> "BudgetLedger":
         return self._ledger
+
+    @property
+    def spent_usd(self) -> Decimal:
+        return self._ledger.occupied_usd()
+
+    @property
+    def budget_usd(self) -> Decimal:
+        cap = self._caps.monthly_usd or self._caps.total_usd
+        return Decimal(str(cap))
+
+    @property
+    def remaining_usd(self) -> Decimal:
+        return self.budget_usd - self.spent_usd
+
+    @property
+    def calls_made(self) -> int:
+        return self._ledger.calls_in_scope()
 
     @property
     def call_log_path(self) -> Path | None:
         return self._call_log_path
 
-    @property
-    def calls_made(self) -> int:
-        return self._calls
-
     def complete(self, prompt: Mapping[str, object]) -> str:
-        if self._calls >= self._activation.max_calls:
-            raise RuntimeError(
-                f"CALL_CAP_REACHED:{self._calls} calls made, authorized "
-                f"max is {self._activation.max_calls} — refusing before "
-                "any request")
         api_key = os.environ.get(self._credential_env)
         if not api_key:
             raise RuntimeError(
@@ -289,13 +278,18 @@ class CostedDeepSeekClient:
         prompt_bytes = len(json.dumps(prompt, ensure_ascii=False)
                            .encode("utf-8"))
         estimate = _estimate_cost_usd(prompt_bytes)
+
+        # R4 T1.2 budget transaction: atomic cross-process re-read +
+        # persistent PENDING reservation BEFORE any bytes are sent; all
+        # caps (total/monthly/calls) enforced inside the reservation.
+        from apps.llm_gateway.budget import BudgetExceeded, BudgetTransaction
+
+        txn = BudgetTransaction(self._ledger)
         try:
-            self._ledger.authorize(estimate)
-        except BudgetExceededError as exc:
+            txn.reserve(model=self._activation.model, est_cost=estimate)
+        except BudgetExceeded as exc:
             raise RuntimeError(
-                f"BUDGET_EXCEEDED:pre-call estimate {estimate} would "
-                f"exceed the authorized budget — nothing sent "
-                f"({exc})") from exc
+                f"BUDGET_EXCEEDED:{exc} — nothing sent") from exc
 
         url = self._activation.endpoint + _COMPLETION_PATH
         payload = {
@@ -316,51 +310,38 @@ class CostedDeepSeekClient:
             "User-Agent": _USER_AGENT,
         }
         started = dt.datetime.now(dt.timezone.utc)
-        lock_path = (self._call_log_path.parent / "budget.lock") \
-            if self._call_log_path is not None else None
-        if lock_path is not None:
-            try:
-                fd = os.open(str(lock_path),
-                             os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                raise RuntimeError(
-                    "CONCURRENT_BUDGET_LOCK:another process holds the "
-                    f"budget lock ({lock_path}) — refusing a concurrent "
-                    "call that could double-spend; if no call is truly "
-                    "running, remove the stale lock after review") from None
-            os.close(fd)
+        est_in = max(1, prompt_bytes // 4)
         try:
             response = self._transport(url=url, payload=payload,
                                        headers=headers)
-        except Exception:
-            # R3 B2: a FAILED call still books its estimate — unknown
-            # vendor-side consumption never bypasses the budget
-            self._ledger.record(input_tokens=max(1, prompt_bytes // 4),
-                                output_tokens=_MAX_OUTPUT_TOKENS,
-                                estimated_cost_usd=estimate)
-            self._calls += 1
+        except Exception as exc:
+            # failed call: the estimate stays booked (FAILED_ESTIMATED) —
+            # unknown vendor-side consumption never bypasses the budget
+            txn.fail_estimated(f"transport exception: {type(exc).__name__}")
             self._append_call_log(started=started, prompt_bytes=prompt_bytes,
-                                  input_tokens=max(1, prompt_bytes // 4),
+                                  input_tokens=est_in,
                                   output_tokens=_MAX_OUTPUT_TOKENS,
-                                  cost=estimate, finish_reason="FAILED_ESTIMATED")
+                                  cost=estimate,
+                                  finish_reason="FAILED_ESTIMATED")
             raise
-        finally:
-            if lock_path is not None and lock_path.exists():
-                lock_path.unlink()
         usage = response.get("usage")
         if not isinstance(usage, dict) or \
                 "prompt_tokens" not in usage or "completion_tokens" not in usage:
+            # no provable consumption: park conservatively at the estimate
+            txn.unknown("response missing usage block")
+            self._append_call_log(started=started, prompt_bytes=prompt_bytes,
+                                  input_tokens=est_in,
+                                  output_tokens=_MAX_OUTPUT_TOKENS,
+                                  cost=estimate,
+                                  finish_reason="UNKNOWN_NO_USAGE")
             raise RuntimeError(
                 "RESPONSE_MISSING_USAGE:refusing to book a call without "
-                "an explicit usage block (spend must never be silently "
-                "zero)")
+                "an explicit usage block — reservation parked at the "
+                "conservative estimate (reconciliation required)")
         input_tokens = int(usage["prompt_tokens"])
         output_tokens = int(usage["completion_tokens"])
         cost = _actual_cost_usd(input_tokens, output_tokens)
-        self._ledger.record(input_tokens=input_tokens,
-                            output_tokens=output_tokens,
-                            estimated_cost_usd=cost)
-        self._calls += 1
+        txn.confirm(actual_cost=cost, tokens=(input_tokens, output_tokens))
         self._append_call_log(
             started=started, prompt_bytes=prompt_bytes,
             input_tokens=input_tokens, output_tokens=output_tokens,
@@ -392,7 +373,7 @@ class CostedDeepSeekClient:
             "output_tokens": output_tokens,
             "estimated_cost_usd": str(cost),
             "finish_reason": finish_reason,
-            "ledger_spent_usd_after": str(self._ledger.spent_usd),
+            "ledger_spent_usd_after": str(self._ledger.occupied_usd()),
         }
         with self._call_log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
