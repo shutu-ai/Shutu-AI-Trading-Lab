@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import math
 from dataclasses import dataclass
 from decimal import Decimal
@@ -69,12 +70,6 @@ class WeightVersion:
             if round(other.weights.get(name, 0.0), 6)
             != round(self.weights.get(name, 0.0), 6)
         }
-
-
-try:
-    import json as _json
-except ImportError:   # pragma: no cover
-    raise
 
 
 def replay_causal_learning(
