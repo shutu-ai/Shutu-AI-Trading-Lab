@@ -97,10 +97,11 @@ def assert_equal_basis(contracts: Mapping[str, Mapping[str, str]],
         other = contracts[other_name]
         differing = [f for f in fields if str(ref.get(f)) != str(other.get(f))]
         if differing:
+            detail = ", ".join(
+                f"{f}: {ref.get(f)!r} != {other.get(f)!r}" for f in differing)
             raise BasisMismatch(
                 f"equal-basis violation between {ref_name!r} and "
-                f"{other_name!r}: differing fields {differing} "
-                f"({dict((f, (ref.get(f), other.get(f)))) for f in differing})")
+                f"{other_name!r}: differing fields {differing} ({detail})")
     for name, contract in contracts.items():
         for f in ("dataset_hash", "code_sha"):
             v = str(contract.get(f, ""))
