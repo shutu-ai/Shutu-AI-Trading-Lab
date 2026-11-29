@@ -392,9 +392,13 @@ def run_core_satellite(eng: BacktestEngine, *,
     settlement respected via cash_available). One declared rule, one
     run — the R3 core-satellite candidate."""
     bought_core = False
-    satellite_held = False
+    core_spy_baseline: Decimal | None = None
+    satellite_qty = Decimal("0")       # CONFIRMED satellite shares only
+    satellite_entry_pending = False    # buy submitted, fill not yet confirmed
+    satellite_exit_pending = False     # sell submitted, fill not yet confirmed
     for ts in eng.timeline:
         eng.run_to(ts)
+        pos_spy = eng.account.positions.get(satellite_symbol, Decimal("0"))
         if not bought_core:
             marks = eng.mark_prices(ts)
             if all(s in marks for s in core_weights):
@@ -408,30 +412,59 @@ def run_core_satellite(eng: BacktestEngine, *,
                                    side="buy", qty=Decimal(qty))
                 bought_core = True
         else:
-            vol = _spy_trailing_vol(spy_closes, ts.date(), vol_window)
-            marks = eng.mark_prices(ts)
-            held = eng.account.positions.get(satellite_symbol, Decimal("0"))
-            if vol is not None and vol <= vol_threshold and not satellite_held \
-                    and satellite_symbol in marks:
-                equity = eng.account.equity(marks)
-                sleeve = equity * (Decimal("1") - core_fraction) \
-                    * SIZING_BUFFER
-                qty = max_affordable_qty(
-                    min(eng.account.cash_available, sleeve).quantize(
-                        Decimal("0.01")),
-                    marks[satellite_symbol], eng.cost)
-                if qty > 0:
-                    eng.submit(decision_at=ts, symbol=satellite_symbol,
-                               side="buy", qty=Decimal(qty))
-                    satellite_held = True
-            elif vol is not None and vol > vol_threshold and satellite_held:
-                eng.submit(decision_at=ts, symbol=satellite_symbol,
-                           side="sell", qty=held)
-                satellite_held = False
+            # R4 T1.1 fix: the satellite lot is ISOLATED from the core by
+            # tracking the CONFIRMED position delta over the core baseline.
+            # The core baseline is captured once the core fills are
+            # observable (position first nonzero); the satellite lot exists
+            # only as the confirmed delta above it — rejections confirm
+            # nothing (retry while the condition holds), partial fills
+            # confirm partially, and the exit sells ONLY the confirmed
+            # satellite shares, never the account-level symbol position.
+            if core_spy_baseline is None and pos_spy > 0:
+                core_spy_baseline = pos_spy
+            if core_spy_baseline is not None:
+                confirmed = pos_spy - core_spy_baseline
+                if confirmed <= 0:
+                    confirmed = Decimal("0")
+                vol = _spy_trailing_vol(spy_closes, ts.date(), vol_window)
+                marks = eng.mark_prices(ts)
+                price = marks.get(satellite_symbol)
+                if satellite_exit_pending and confirmed <= 0:
+                    satellite_exit_pending = False   # exit fill confirmed
+                    satellite_qty = Decimal("0")
+                if satellite_entry_pending and confirmed > 0:
+                    satellite_qty = confirmed        # entry fill confirmed
+                    satellite_entry_pending = False
+                if satellite_qty == 0 and not satellite_entry_pending \
+                        and not satellite_exit_pending:
+                    # flat: (re-)enter while trailing vol is calm
+                    if vol is not None and vol <= vol_threshold \
+                            and price is not None:
+                        equity = eng.account.equity(marks)
+                        sleeve = equity * (Decimal("1") - core_fraction) \
+                            * SIZING_BUFFER
+                        qty = max_affordable_qty(
+                            min(eng.account.cash_available,
+                                sleeve).quantize(Decimal("0.01")),
+                            price, eng.cost)
+                        if qty > 0:
+                            eng.submit(decision_at=ts,
+                                       symbol=satellite_symbol,
+                                       side="buy", qty=Decimal(qty))
+                            satellite_entry_pending = True
+                elif satellite_qty > 0 and not satellite_exit_pending:
+                    # invested: exit while trailing vol is stressed —
+                    # sell ONLY the confirmed satellite shares
+                    if vol is not None and vol > vol_threshold:
+                        eng.submit(decision_at=ts,
+                                   symbol=satellite_symbol,
+                                   side="sell", qty=satellite_qty)
+                        satellite_exit_pending = True
             record.stamp(ts)
     eng.run_to_end()
     record.stamp(eng.timeline[-1])
-    return {"satellite_open_at_end": satellite_held}
+    return {"satellite_open_at_end": satellite_qty > 0,
+            "satellite_confirmed_qty_at_end": str(satellite_qty)}
 
 
 def run_long_trend(eng: BacktestEngine, *, symbol: str, ma_n: int = 200,
