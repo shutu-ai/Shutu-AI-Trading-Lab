@@ -1,0 +1,29 @@
+{
+  "task_id": "R4-RESEARCH-INTEGRITY-FORWARD-LEARNING-20261129",
+  "lifecycle_definition": {
+    "LEARNING_NOT_STARTED": "no learning mechanism exists",
+    "LEARNING_REPLAY_VERIFIED": "learning replay over real data produced >=2 parameter-changing versions with causal training cutoffs (C3 evidence bundle present)",
+    "LEARNING_FORWARD_OBSERVED": "the live daily pipeline has produced at least one learning version from genuinely arrived forward data",
+    "CHALLENGER_VALIDATED": "a challenger version beats the incumbent on preregistered criteria over an evaluation window",
+    "PROMOTION_PENDING_APPROVAL": "challenger validated + operator approval requested; no auto-promotion to live"
+  },
+  "current_state": "LEARNING_REPLAY_VERIFIED",
+  "evidence": {
+    "bundle": "C:\\shutu\\runs\\r4_learning_20261129\\learning_replay.json",
+    "versions": 74,
+    "parameter_diffs_between_consecutive_versions": true,
+    "learned_vs_baseline_pp": 29.68
+  },
+  "candidates": {
+    "core_satellite_70_30": {"role": "development champion (in-sample ranking, R4 re-run)", "promotion": "FORBIDDEN — needs forward observation + operator approval"},
+    "core_satellite_60_40": {"role": "challenger (fixed after T1.1 repair)"},
+    "vol_target_10": {"role": "low-risk challenger"},
+    "B1_buy_hold_50_50": {"role": "forward shadow baseline (B2)"},
+    "candidate_adaptive": {"role": "original adaptive strategy; routing increment = NO_INCREMENT on real data"},
+    "learning_blend": {"role": "C-line challenger; state LEARNING_REPLAY_VERIFIED; shadow slot reserved from 2026-11-30"}
+  },
+  "entry_conditions_verified": {
+    "LEARNING_REPLAY_VERIFIED": "yes — 74 versions, consecutive diffs non-empty, causal cutoffs enforced by construction (strictly-prior trailing window)",
+    "LEARNING_FORWARD_OBSERVED": "no — requires the 2026-11-30 forward run (market clock not yet arrived)"
+  }
+}
