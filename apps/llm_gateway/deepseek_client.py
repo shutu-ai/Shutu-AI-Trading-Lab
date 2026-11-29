@@ -274,6 +274,13 @@ class CostedDeepSeekClient:
         if self._cache is not None:
             cached = self._cache.get(prompt, self._activation.model)
             if cached is not None:
+                # hit-rate accounting only — never a call, never spend
+                self._append_call_log(
+                    started=dt.datetime.now(dt.timezone.utc),
+                    prompt_bytes=len(json.dumps(prompt, ensure_ascii=False)
+                                     .encode("utf-8")),
+                    input_tokens=0, output_tokens=0, cost=Decimal("0"),
+                    finish_reason="CACHE_HIT", latency_ms=0, cache_hit=True)
                 return cached
         prompt_bytes = len(json.dumps(prompt, ensure_ascii=False)
                            .encode("utf-8"))
@@ -342,10 +349,12 @@ class CostedDeepSeekClient:
         output_tokens = int(usage["completion_tokens"])
         cost = _actual_cost_usd(input_tokens, output_tokens)
         txn.confirm(actual_cost=cost, tokens=(input_tokens, output_tokens))
+        latency_ms = int((dt.datetime.now(dt.timezone.utc) - started)
+                         .total_seconds() * 1000)
         self._append_call_log(
             started=started, prompt_bytes=prompt_bytes,
             input_tokens=input_tokens, output_tokens=output_tokens,
-            cost=cost,
+            cost=cost, latency_ms=latency_ms, cache_hit=False,
             finish_reason=str((response.get("choices") or [{}])[0]
                               .get("finish_reason", "")))
         content = str(response["choices"][0]["message"]["content"])
@@ -355,7 +364,9 @@ class CostedDeepSeekClient:
 
     def _append_call_log(self, *, started: dt.datetime, prompt_bytes: int,
                          input_tokens: int, output_tokens: int,
-                         cost: Decimal, finish_reason: str) -> None:
+                         cost: Decimal, finish_reason: str,
+                         latency_ms: int | None = None,
+                         cache_hit: bool = False) -> None:
         if self._call_log_path is None:
             return
         entry = {
@@ -373,6 +384,10 @@ class CostedDeepSeekClient:
             "output_tokens": output_tokens,
             "estimated_cost_usd": str(cost),
             "finish_reason": finish_reason,
+            # R4 经营指标: latency + cache hits for the business-validation
+            # ledger (per-day/per-month rollups derive from these entries)
+            "latency_ms": latency_ms,
+            "cache_hit": cache_hit,
             "ledger_spent_usd_after": str(self._ledger.occupied_usd()),
         }
         with self._call_log_path.open("a", encoding="utf-8") as handle:
