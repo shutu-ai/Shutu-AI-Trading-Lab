@@ -65,7 +65,8 @@ param(
     [string]$StateRoot = "C:\shutu\state",
     [string]$LLMActivation = "",
     [switch]$FetchInfo,
-    [switch]$Shadow
+    [switch]$Shadow,
+    [switch]$Learning
 )
 
 $ErrorActionPreference = "Stop"
@@ -222,6 +223,18 @@ if ($Shadow) {
         --output-root (Join-Path $OutputDir "shadow")
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "shadow accounts failed (exit=$LASTEXITCODE) — main cycle evidence unaffected"
+    }
+}
+
+# --- R6 learning trigger evaluation (monthly batch; NOT_DUE is a normal outcome) ---
+if ($Learning) {
+    Write-Host "[daily_run] learning trigger evaluation"
+    & $VenvPython (Join-Path $RepoRoot "scripts\run_learning_daily.py") `
+        --snapshot-dir $SnapshotDir `
+        --today ((Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")) `
+        --state-dir (Join-Path $StateRoot "learning")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "learning daily failed (exit=$LASTEXITCODE) — main cycle evidence unaffected"
     }
 }
 
