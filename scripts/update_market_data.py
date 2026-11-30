@@ -235,33 +235,35 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
             _print_json({"status": "AUTHORIZATION_REFUSED", "reason": str(exc)})
             return EXIT_AUTHORIZATION_REFUSED
 
-    # R4 AUTH-A: per-trading-day cumulative counter for continuous records
-    # (persisted in the private state root; fail-closed on corrupt state)
-    daily_counter_path = Path(r"C:\shutu\state\market_data\daily_requests.json")
+    # R5 §2: AUTH-A per-trading-day counter hardened — SQLite atomic
+    # RESERVED-before-run (failed/aborted/crashed runs still count;
+    # concurrent invocations serialize on the write lock; the counting
+    # boundary is the invocation's END trading day per the record terms)
+    daily_ledger = None
     if args.transport == "live" and authorization_record is not None \
             and authorization_record.kind == "continuous_trading_days":
+        from apps.market_gateway.daily_requests import DailyRequestLedger
+        daily_ledger = DailyRequestLedger(
+            Path(r"C:\shutu\state\market_data\daily_requests.sqlite3"))
         per_day = authorization_record.scope.per_trading_day_budget or 0
-        spent: dict[str, dict[str, int]] = {}
-        if daily_counter_path.is_file():
-            try:
-                spent = json.loads(daily_counter_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                _print_json({"status": "AUTHORIZATION_REFUSED",
-                             "reason": f"CORRUPT_DAILY_COUNTER:{exc} — "
-                             "reconcile before any live update"})
-                return EXIT_AUTHORIZATION_REFUSED
         ref = authorization_record.authorization_ref
         day_key = str(end)
-        used = int(spent.get(ref, {}).get(day_key, 0))
+        used = daily_ledger.used(ref, day_key)
         if used + args.budget > per_day:
+            daily_ledger.close()
             _print_json({"status": "AUTHORIZATION_REFUSED",
                          "reason": f"PER_TRADING_DAY_BUDGET_EXCEEDED:"
-                         f"{ref} already used {used} GET(s) on {day_key}; "
-                         f"requested {args.budget} more would exceed the "
-                         f"per-trading-day budget {per_day}"})
+                         f"{ref} already occupies {used} GET(s) on "
+                         f"{day_key}; requested {args.budget} more would "
+                         f"exceed the per-trading-day budget {per_day}"})
             return EXIT_AUTHORIZATION_REFUSED
+        reservation_rid = daily_ledger.reserve(
+            ref=ref, trading_day=day_key, count=args.budget, day_cap=per_day)
+        print(f"[update] AUTH-A day-counter reservation id={reservation_rid} "
+              f"({ref} on {day_key}: used={used}, reserved={args.budget}, "
+              f"cap={per_day})")
     else:
-        used = None
+        daily_ledger = None
 
     try:
         config = UpdateConfig(
@@ -291,14 +293,10 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         _print_json({"status": "CONFIG_REFUSED", "reason": str(exc)})
         return EXIT_CONFIG_REFUSED
     if report.ok:
-        if used is not None and args.transport == "live":
-            spent.setdefault(authorization_record.authorization_ref, {})
-            spent[authorization_record.authorization_ref][str(end)] = \
-                used + report.manifest["budget"]["spent"]
-            daily_counter_path.parent.mkdir(parents=True, exist_ok=True)
-            daily_counter_path.write_text(
-                json.dumps(spent, sort_keys=True, indent=1) + "\n",
-                encoding="utf-8")
+        if daily_ledger is not None and args.transport == "live":
+            spent = int(report.manifest["budget"]["spent"])
+            daily_ledger.complete(reservation_rid, actual_spent=spent)
+            print(f"[update] AUTH-A day-counter completed: actual={spent}")
         _print_json(_summary(report))
         return EXIT_OK
     assert report.partial_audit is not None  # ABORTED implies audit dump
