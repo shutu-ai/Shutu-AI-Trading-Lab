@@ -51,7 +51,10 @@ class DailyRequestLedger:
         self._db.close()
 
     def used(self, ref: str, trading_day: str) -> int:
-        """Conservative per-day usage: reservations + actuals."""
+        """Per-day usage: COMPLETED rows count their ACTUAL spend;
+        unfinished rows (RESERVED = in-flight, aborted or crashed) count
+        their full reservation — the conservative accounting that leaves
+        no post-send undercount."""
         rows = self._db.execute(
             "SELECT state, requested_count, actual_spent FROM daily_requests "
             "WHERE ref=? AND trading_day=?", (ref, trading_day)).fetchall()
