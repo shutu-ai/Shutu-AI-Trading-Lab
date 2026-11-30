@@ -64,7 +64,8 @@ param(
     [string]$DataRoot = "C:\shutu\data",
     [string]$StateRoot = "C:\shutu\state",
     [string]$LLMActivation = "",
-    [switch]$FetchInfo
+    [switch]$FetchInfo,
+    [switch]$Shadow
 )
 
 $ErrorActionPreference = "Stop"
@@ -210,6 +211,19 @@ $pending = Start-Process -FilePath $VenvPython -ArgumentList $ArgList `
     -RedirectStandardOutput $LogPath -RedirectStandardError "$LogPath.err"
 
 Write-Host "[daily_run] exit=$($pending.ExitCode) log=$LogPath"
+
+# --- R5 multi-strategy shadow accounts (independent, fail-soft) ---------------
+if ($Shadow) {
+    $ShadowAsof = if ($Asof) { $Asof } else { (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") }
+    Write-Host "[daily_run] shadow accounts (asof $ShadowAsof)"
+    & $VenvPython (Join-Path $RepoRoot "scripts\run_shadow_accounts.py") `
+        --snapshot-dir $SnapshotDir --asof $ShadowAsof `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --output-root (Join-Path $OutputDir "shadow")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "shadow accounts failed (exit=$LASTEXITCODE) — main cycle evidence unaffected"
+    }
+}
 
 # --- summarize what happened (never claim a trade from exit 0) ----------------
 $SummaryPath = Join-Path $OutputDir "summary.json"
