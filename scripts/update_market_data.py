@@ -235,6 +235,34 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
             _print_json({"status": "AUTHORIZATION_REFUSED", "reason": str(exc)})
             return EXIT_AUTHORIZATION_REFUSED
 
+    # R4 AUTH-A: per-trading-day cumulative counter for continuous records
+    # (persisted in the private state root; fail-closed on corrupt state)
+    daily_counter_path = Path(r"C:\shutu\state\market_data\daily_requests.json")
+    if args.transport == "live" and authorization_record is not None \
+            and authorization_record.kind == "continuous_trading_days":
+        per_day = authorization_record.scope.per_trading_day_budget or 0
+        spent: dict[str, dict[str, int]] = {}
+        if daily_counter_path.is_file():
+            try:
+                spent = json.loads(daily_counter_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                _print_json({"status": "AUTHORIZATION_REFUSED",
+                             "reason": f"CORRUPT_DAILY_COUNTER:{exc} — "
+                             "reconcile before any live update"})
+                return EXIT_AUTHORIZATION_REFUSED
+        ref = authorization_record.authorization_ref
+        day_key = str(end)
+        used = int(spent.get(ref, {}).get(day_key, 0))
+        if used + args.budget > per_day:
+            _print_json({"status": "AUTHORIZATION_REFUSED",
+                         "reason": f"PER_TRADING_DAY_BUDGET_EXCEEDED:"
+                         f"{ref} already used {used} GET(s) on {day_key}; "
+                         f"requested {args.budget} more would exceed the "
+                         f"per-trading-day budget {per_day}"})
+            return EXIT_AUTHORIZATION_REFUSED
+    else:
+        used = None
+
     try:
         config = UpdateConfig(
             symbols=tuple(args.symbol),
@@ -263,6 +291,14 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         _print_json({"status": "CONFIG_REFUSED", "reason": str(exc)})
         return EXIT_CONFIG_REFUSED
     if report.ok:
+        if used is not None and args.transport == "live":
+            spent.setdefault(authorization_record.authorization_ref, {})
+            spent[authorization_record.authorization_ref][str(end)] = \
+                used + report.manifest["budget"]["spent"]
+            daily_counter_path.parent.mkdir(parents=True, exist_ok=True)
+            daily_counter_path.write_text(
+                json.dumps(spent, sort_keys=True, indent=1) + "\n",
+                encoding="utf-8")
         _print_json(_summary(report))
         return EXIT_OK
     assert report.partial_audit is not None  # ABORTED implies audit dump

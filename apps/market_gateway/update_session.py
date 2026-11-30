@@ -133,8 +133,11 @@ AUDIT_SCHEMA = "update_audit_partial_v1"
 WINDOW_SOURCE_EXPLICIT = "explicit_cli_dates"
 WINDOW_SOURCE_DEFAULT = "default_yesterday_et_minus_10_sessions"
 
-_RECORD_KEYS = frozenset({"authorization_ref", "attested_by", "attested_at", "scope"})
-_SCOPE_KEYS = frozenset({"symbols", "start", "end", "budget"})
+_RECORD_KEYS = frozenset({"authorization_ref", "attested_by", "attested_at",
+                          "scope", "kind"})
+_SCOPE_KEYS = frozenset({"symbols", "start", "end", "budget",
+                         "per_trading_day_budget"})
+_RECORD_KINDS = frozenset({"single_window", "continuous_trading_days"})
 
 
 # -- failures --------------------------------------------------------------------
@@ -163,12 +166,18 @@ class BlockedEnv(UpdateError):
 
 @dataclass(frozen=True)
 class AuthorizationScope:
-    """The scope one authorization record attests (closed world)."""
+    """The scope one authorization record attests (closed world).
+
+    ``per_trading_day_budget`` (R4 AUTH-A) is set ONLY on continuous
+    records: the cumulative GET budget per trading day within the
+    validity window. ``budget`` remains the per-INVOCATION cap."""
 
     symbols: frozenset[str]
     start: dt.date
     end: dt.date
     budget: int
+    kind: str = "single_window"
+    per_trading_day_budget: int | None = None
 
 
 @dataclass(frozen=True)
@@ -180,6 +189,7 @@ class AuthorizationRecord:
     attested_at: dt.datetime
     scope: AuthorizationScope
     source: str
+    kind: str = "single_window"
 
 
 def parse_authorization_record(raw: Mapping[str, Any], *, source: str) -> AuthorizationRecord:
@@ -199,7 +209,7 @@ def parse_authorization_record(raw: Mapping[str, Any], *, source: str) -> Author
             "AUTHORIZATION_RECORD_INVALID",
             f"{source}: unknown keys {unknown} — known keys are {sorted(_RECORD_KEYS)}",
         )
-    missing = sorted(_RECORD_KEYS - set(raw))
+    missing = sorted((_RECORD_KEYS - {"kind"}) - set(raw))
     if missing:
         raise AuthorizationRefused(
             "AUTHORIZATION_RECORD_INVALID",
@@ -247,7 +257,8 @@ def parse_authorization_record(raw: Mapping[str, Any], *, source: str) -> Author
             "AUTHORIZATION_RECORD_INVALID",
             f"{source}: unknown scope keys {scope_unknown} — known keys are {sorted(_SCOPE_KEYS)}",
         )
-    scope_missing = sorted(_SCOPE_KEYS - set(scope_raw))
+    scope_missing = sorted((_SCOPE_KEYS - {"per_trading_day_budget"})
+                           - set(scope_raw))
     if scope_missing:
         raise AuthorizationRefused(
             "AUTHORIZATION_RECORD_INVALID",
@@ -282,6 +293,40 @@ def parse_authorization_record(raw: Mapping[str, Any], *, source: str) -> Author
             f"update cap 1..{UPDATE_BUDGET_CAP} — a larger current-window "
             "budget is a separate authorization requiring a code change",
         )
+    kind = str(raw.get("kind", "single_window"))
+    if kind not in _RECORD_KINDS:
+        raise AuthorizationRefused(
+            "AUTHORIZATION_RECORD_INVALID",
+            f"{source}: kind {kind!r} outside {sorted(_RECORD_KINDS)}",
+        )
+    per_day_raw = scope_raw.get("per_trading_day_budget")
+    per_day: int | None = None
+    if kind == "continuous_trading_days":
+        if not isinstance(per_day_raw, int) or isinstance(per_day_raw, bool):
+            raise AuthorizationRefused(
+                "AUTHORIZATION_RECORD_INVALID",
+                f"{source}: continuous records require scope."
+                "per_trading_day_budget as an integer",
+            )
+        if not 1 <= per_day_raw <= UPDATE_BUDGET_CAP:
+            raise AuthorizationRefused(
+                "AUTHORIZATION_RECORD_INVALID",
+                f"{source}: scope.per_trading_day_budget {per_day_raw} is "
+                f"outside the structural cap 1..{UPDATE_BUDGET_CAP}",
+            )
+        if scope_budget > per_day_raw:
+            raise AuthorizationRefused(
+                "AUTHORIZATION_RECORD_INVALID",
+                f"{source}: scope.budget {scope_budget} exceeds the "
+                f"per-trading-day budget {per_day_raw}",
+            )
+        per_day = per_day_raw
+    elif per_day_raw is not None:
+        raise AuthorizationRefused(
+            "AUTHORIZATION_RECORD_INVALID",
+            f"{source}: per_trading_day_budget is only valid on "
+            "continuous_trading_days records",
+        )
     return AuthorizationRecord(
         authorization_ref=ref,
         attested_by=attested_by,
@@ -291,8 +336,11 @@ def parse_authorization_record(raw: Mapping[str, Any], *, source: str) -> Author
             start=scope_start,
             end=scope_end,
             budget=scope_budget,
+            kind=kind,
+            per_trading_day_budget=per_day,
         ),
         source=source,
+        kind=kind,
     )
 
 
@@ -492,18 +540,42 @@ def resolve_update_authorization(
         mismatches.append(
             f"symbols: record {sorted(scope.symbols)} != requested {sorted(set(symbols))}"
         )
-    if scope.start != start:
-        mismatches.append(
-            f"start: record {scope.start.isoformat()} != requested {start.isoformat()}"
-        )
-    if scope.end != end:
-        mismatches.append(
-            f"end: record {scope.end.isoformat()} != requested {end.isoformat()}"
-        )
-    if scope.budget < budget:
-        mismatches.append(
-            f"budget: record authorizes {scope.budget} < requested {budget}"
-        )
+    if scope.kind == "single_window":
+        if scope.start != start:
+            mismatches.append(
+                f"start: record {scope.start.isoformat()} != requested {start.isoformat()}"
+            )
+        if scope.end != end:
+            mismatches.append(
+                f"end: record {scope.end.isoformat()} != requested {end.isoformat()}"
+            )
+        if scope.budget < budget:
+            mismatches.append(
+                f"budget: record authorizes {scope.budget} < requested {budget}"
+            )
+    else:
+        # R4 AUTH-A continuous_trading_days: the invocation window must sit
+        # inside the validity window, span at most ONE trading day (<= 3
+        # calendar days covers any single ET trading day incl. weekends),
+        # and request no more than the per-trading-day budget.
+        if start < scope.start or end > scope.end:
+            mismatches.append(
+                f"window: requested [{start.isoformat()}, {end.isoformat()}] "
+                f"outside the authorized validity window "
+                f"[{scope.start.isoformat()}, {scope.end.isoformat()}]"
+            )
+        if (end - start).days > 3:
+            mismatches.append(
+                f"window: an invocation of a continuous record may cover at "
+                f"most one trading day (requested span "
+                f"{(end - start).days} calendar days > 3)"
+            )
+        if scope.per_trading_day_budget is None \
+                or scope.per_trading_day_budget < budget:
+            mismatches.append(
+                f"budget: record authorizes {scope.per_trading_day_budget} "
+                f"per trading day < requested {budget}"
+            )
     if mismatches:
         raise AuthorizationRefused(
             "AUTHORIZATION_SCOPE_MISMATCH",
