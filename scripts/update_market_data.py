@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Mapping
@@ -235,10 +236,24 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
             _print_json({"status": "AUTHORIZATION_REFUSED", "reason": str(exc)})
             return EXIT_AUTHORIZATION_REFUSED
 
+    # R5 §2: deterministic pre-checks come BEFORE the day-counter
+    # reservation — an environment-config failure sends no network request
+    # and must NOT consume GET quota. (R4-failure rows stay as logged.)
+    if args.transport == "live":
+        missing_creds = [n for n in ("APCA_API_KEY_ID", "APCA_API_SECRET_KEY")
+                         if not os.environ.get(n)]
+        if missing_creds:
+            _print_json({"status": "BLOCKED_ENV",
+                         "reason": "credential env names not visible "
+                         f"(missing: {', '.join(missing_creds)}) — "
+                         "day-counter NOT consumed (nothing was sent); "
+                         "values are never read here"})
+            return EXIT_BLOCKED_ENV
+
     # R5 §2: AUTH-A per-trading-day counter hardened — SQLite atomic
-    # RESERVED-before-run (failed/aborted/crashed runs still count;
-    # concurrent invocations serialize on the write lock; the counting
-    # boundary is the invocation's END trading day per the record terms)
+    # RESERVED-before-run (the reservation is written only after the
+    # deterministic checks above; from that point the request budget is
+    # conservatively occupied even if the run later aborts or crashes)
     daily_ledger = None
     if args.transport == "live" and authorization_record is not None \
             and authorization_record.kind == "continuous_trading_days":
