@@ -21,6 +21,20 @@ entry point is ``scripts/run_learning_daily.py``). On every run:
    standalone JSON per version containing the version hash, train_end,
    weights and data cutoff.
 
+5. after a DUE run that appended versions, the previous version's
+   just-CLOSED application period is evaluated by the preregistered
+   degradation watchdog (``degradation.evaluate_degradation``) and the
+   result is attached to that version's register entry (top-level
+   ``degradation_last`` mirrors it). An evaluation that cannot run is
+   recorded as ``NOT_EVALUABLE`` — never silently passed, never
+   fabricated. The NO_NEW_VERSION (idempotent) path rewrites nothing.
+
+Every record carries a ``source`` field: ``historical_replay`` when
+the version's training cutoff is at or before the preregistered
+historical replay cutoff (``run_c_learning_replay.py`` W1),
+``forward_daily`` when it trained on sessions that genuinely arrived
+afterwards.
+
 Idempotency: the learner and the replay are deterministic, so the same
 snapshot reproduces the same version hashes; a re-run that produces no
 new hash appends nothing and reports ``NO_NEW_VERSION`` honestly
@@ -47,6 +61,8 @@ from trading_lab.business.research import (
     run_vol_target,
 )
 from trading_lab.business.snapshot_source import load_historical_snapshot
+from trading_lab.strategy_learning.blend import blend_stream_window
+from trading_lab.strategy_learning.degradation import evaluate_degradation
 from trading_lab.strategy_learning.trigger import evaluate_trigger
 from trading_lab.strategy_learning.weight_learner import (
     LEARNING_METHOD,
@@ -56,9 +72,12 @@ from trading_lab.strategy_learning.weight_learner import (
 
 __all__ = [
     "VERSIONS_SCHEMA", "DEFAULT_MIN_GAP_DAYS", "DEFAULT_STATE_DIR",
-    "RESEARCH_WINDOW_START", "STRATEGY_NAMES", "VersionsStateError",
+    "RESEARCH_WINDOW_START", "HISTORICAL_REPLAY_CUTOFF",
+    "SOURCE_HISTORICAL", "SOURCE_FORWARD", "STATUS_NOT_EVALUABLE",
+    "STRATEGY_NAMES", "VersionsStateError",
     "load_versions_state", "save_versions_state", "last_train_end_of",
-    "strategy_daily_returns", "run_daily_learning",
+    "strategy_daily_returns", "source_of",
+    "evaluate_previous_version_degradation", "run_daily_learning",
 ]
 
 VERSIONS_SCHEMA = "learning_versions_v1"
@@ -68,6 +87,15 @@ DEFAULT_STATE_DIR = Path(r"C:\shutu\state\learning")
 #: scripts/run_c_learning_replay.py (W0); the window end is the
 #: snapshot's own data end (whatever has genuinely arrived)
 RESEARCH_WINDOW_START = dt.date(2020, 7, 27)
+#: the preregistered historical replay cutoff (the FIXED W1 of
+#: scripts/run_c_learning_replay.py). Versions trained at or before it
+#: replay history; versions with a LATER cutoff were trained on
+#: sessions that genuinely arrived through forward daily collection.
+HISTORICAL_REPLAY_CUTOFF = dt.date(2026, 11, 27)
+SOURCE_HISTORICAL = "historical_replay"
+SOURCE_FORWARD = "forward_daily"
+#: the register-level degradation verdict when the watchdog cannot run
+STATUS_NOT_EVALUABLE = "NOT_EVALUABLE"
 
 STRATEGY_NAMES = ("B1_buy_hold_50_50", "long_trend_200", "vol_target_10")
 
@@ -142,6 +170,14 @@ def last_train_end_of(state: Mapping) -> dt.date | None:
     return max(train_ends) if train_ends else None
 
 
+def source_of(train_end: dt.date) -> str:
+    """Where a version's training data came from: the historical replay
+    window (at or before the preregistered cutoff) or genuinely arrived
+    forward daily sessions (strictly after it)."""
+    return (SOURCE_HISTORICAL if train_end <= HISTORICAL_REPLAY_CUTOFF
+            else SOURCE_FORWARD)
+
+
 # ---------------------------------------------------------------------------
 # strategy daily returns — the SAME method as run_c_learning_replay.py
 # ---------------------------------------------------------------------------
@@ -164,15 +200,19 @@ def curve_daily_returns(stamps) -> list[tuple[dt.date, float]]:
 def strategy_daily_returns(
     snapshot_dir: Path, *, repo_root: Path,
     window_start: dt.date = RESEARCH_WINDOW_START,
+    bundle=None,
 ) -> tuple[dict[str, list[tuple[dt.date, float]]], dict[str, str],
            dt.date]:
     """Run the three library strategies over the research-window
     snapshot and derive each one's daily log-return stream — the exact
     method of ``scripts/run_c_learning_replay.py`` (same drivers, same
     engine configuration, same equal-basis contract), with the window
-    end taken from the snapshot's own data end."""
+    end taken from the snapshot's own data end. ``bundle`` accepts an
+    already-loaded snapshot bundle (callers that also need the raw bars
+    load the snapshot once)."""
     snapshot_dir = Path(snapshot_dir)
-    bundle = load_historical_snapshot(snapshot_dir)
+    if bundle is None:
+        bundle = load_historical_snapshot(snapshot_dir)
     window_end = dt.date.fromisoformat(
         bundle.manifest_summary["window"]["end"])
     if window_end < window_start:
@@ -215,6 +255,81 @@ def strategy_daily_returns(
         driver(eng, rec)
         streams[name] = curve_daily_returns(rec.stamps)
     return streams, contract, window_end
+
+
+# ---------------------------------------------------------------------------
+# the degradation watchdog over the register (previous version's just-
+# closed application period, evaluated once a new version ends it)
+# ---------------------------------------------------------------------------
+
+
+def _attach_degradation(versions: list[dict], version_id: str,
+                        degradation: dict) -> list[dict]:
+    """A NEW list with ``degradation`` attached to the named entry —
+    the input list is never mutated."""
+    return [{**v, "degradation": degradation}
+            if v["version"] == version_id else v
+            for v in versions]
+
+
+def evaluate_previous_version_degradation(
+    versions: list[dict],
+    streams: Mapping[str, list[tuple[dt.date, float]]],
+    *,
+    evaluated_at: str,
+) -> tuple[list[dict], dict]:
+    """Evaluate the watchdog on the PREVIOUS version's closed
+    application period (the second-newest entry; the newest entry's
+    train_end closed it), with the entry before that as the drawdown
+    baseline. Returns (NEW versions list with the result attached to
+    the evaluated entry, the note recorded as the register's
+    ``degradation_last``). An evaluation that cannot run — fewer than
+    two versions, empty application stream — is ``NOT_EVALUABLE`` with
+    the real reason, never a fabricated pass or failure."""
+    if len(versions) < 2:
+        return list(versions), {
+            "version": None,
+            "status": STATUS_NOT_EVALUABLE,
+            "reason": (
+                "NO_PREVIOUS_VERSION: fewer than two registered versions "
+                "exist — no closed application period to judge yet"),
+            "evaluated_at": evaluated_at,
+        }
+    previous = versions[-2]
+    end = dt.date.fromisoformat(versions[-1]["train_end"])
+    start_exclusive = dt.date.fromisoformat(previous["train_end"])
+    applied = blend_stream_window(
+        streams, previous["weights"],
+        after=start_exclusive, upto=end)
+    if not applied:
+        note = {
+            "version": previous["version"],
+            "status": STATUS_NOT_EVALUABLE,
+            "reason": (
+                f"EMPTY_APPLIED_STREAM: no trading days in "
+                f"({start_exclusive.isoformat()}, {end.isoformat()}] — "
+                "the application period has no data to judge"),
+            "evaluated_at": evaluated_at,
+        }
+        return _attach_degradation(versions, previous["version"], note), note
+    baseline = None
+    if len(versions) >= 3:
+        previous2 = versions[-3]
+        baseline = blend_stream_window(
+            streams, previous2["weights"],
+            after=dt.date.fromisoformat(previous2["train_end"]),
+            upto=start_exclusive)
+    result = evaluate_degradation(applied, baseline)
+    note = {
+        "version": previous["version"],
+        "status": result["status"],
+        "reasons": result["reasons"],
+        "details": result["details"],
+        "applied_window": [applied[0][0].isoformat(),
+                           applied[-1][0].isoformat()],
+        "evaluated_at": evaluated_at,
+    }
+    return _attach_degradation(versions, previous["version"], note), note
 
 
 # ---------------------------------------------------------------------------
@@ -299,6 +414,7 @@ def run_daily_learning(
             "weights": weights,
             "applied_days": v["applied_days"],
             "basis_contract_sha256": contract["sessions_sha256"],
+            "source": source_of(train_end),
             "created_at": created_at,
         })
 
@@ -318,8 +434,20 @@ def run_daily_learning(
             "wrote_versions": False,
         }
 
+    # the degradation watchdog runs over the register AFTER the new
+    # batch: the previous version's application period just closed at
+    # the newest version's train_end. The evaluated entry may be a
+    # pre-existing register entry or one of the new records — both are
+    # updated immutably and only then persisted.
+    versions_before = list(state.get("versions", []))
+    versions_after, degradation_note = evaluate_previous_version_degradation(
+        [*versions_before, *records], streams, evaluated_at=created_at)
+
     versions_dir.mkdir(parents=True, exist_ok=True)
-    for record in records:
+    new_ids = {r["version"] for r in records}
+    for record in versions_after:
+        if record["version"] not in new_ids:
+            continue
         version_file = versions_dir / f"{record['version']}.json"
         tmp = version_file.with_name(version_file.name + ".tmp")
         tmp.write_text(
@@ -331,10 +459,11 @@ def run_daily_learning(
         **state,
         "schema": VERSIONS_SCHEMA,
         "learning_method": LEARNING_METHOD,
-        "versions": [*state.get("versions", []), *records],
+        "versions": versions_after,
         "last_train_end": records[-1]["train_end"],
         "last_version": records[-1]["version"],
         "updated_at": created_at,
+        "degradation_last": degradation_note,
     }
     save_versions_state(new_state, versions_path)
     return {
@@ -343,14 +472,16 @@ def run_daily_learning(
         "reason": trigger["reason"],
         "outcome": "NEW_VERSIONS",
         "new_versions": [{"version": r["version"],
-                          "train_end": r["train_end"]} for r in records],
+                          "train_end": r["train_end"],
+                          "source": r["source"]} for r in records],
         "last_version": records[-1]["version"],
         "last_train_end": records[-1]["train_end"],
         "snapshot_window_end": window_end.isoformat(),
-        "versions_recorded": len(new_state["versions"]),
+        "versions_recorded": len(versions_after),
         "wrote_versions": True,
         "replay_verdict": replay["verdict"],
         "learned_blend_total_return_pct": replay[
             "learned_blend_total_return_pct"],
         "baseline_total_return_pct": replay["baseline_total_return_pct"],
+        "degradation": degradation_note,
     }

@@ -66,7 +66,8 @@ param(
     [string]$LLMActivation = "",
     [switch]$FetchInfo,
     [switch]$Shadow,
-    [switch]$Learning
+    [switch]$Learning,
+    [switch]$LearningShadow
 )
 
 $ErrorActionPreference = "Stop"
@@ -235,6 +236,21 @@ if ($Learning) {
         --state-dir (Join-Path $StateRoot "learning")
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "learning daily failed (exit=$LASTEXITCODE) — main cycle evidence unaffected"
+    }
+}
+
+# --- R6 learning-blend shadow account (independent, fail-soft) ------------------
+# B线: the registered learning version's blend through its own state dir
+# (shadow\learning_blend); untrained (no version yet) honestly exits 0.
+if ($LearningShadow) {
+    $LSAsof = if ($Asof) { $Asof } else { (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") }
+    Write-Host "[daily_run] learning-blend shadow account (asof $LSAsof)"
+    & $VenvPython (Join-Path $RepoRoot "scripts\run_learning_shadow.py") `
+        --snapshot-dir $SnapshotDir --asof $LSAsof `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --output-root (Join-Path $OutputDir "shadow")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "learning-blend shadow failed (exit=$LASTEXITCODE) — main cycle evidence unaffected"
     }
 }
 

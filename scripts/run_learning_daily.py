@@ -6,7 +6,12 @@ monthly trigger (DUE at >= 28 days since the last recorded training
 cutoff), and on DUE re-runs the ``run_c_learning_replay.py`` method over
 the research-window snapshot (``--snapshot-dir``) to roll-train the three
 library strategies and append new versions (register + one standalone
-JSON per version). NOT_DUE exits 0 with the real reason and writes
+JSON per version; each record carries its ``source`` —
+``historical_replay`` vs ``forward_daily``). After a DUE run that
+appended versions, the previous version's closed application period is
+evaluated by the degradation watchdog and recorded in the register
+(``NOT_EVALUABLE`` is recorded honestly when it cannot be judged).
+NOT_DUE exits 0 with the real reason and writes
 nothing — learning is never fabricated.
 
 Exit codes (aligned with scripts/daily_run.ps1 conventions):

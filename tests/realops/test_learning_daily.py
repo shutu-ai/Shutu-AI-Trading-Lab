@@ -712,3 +712,206 @@ class TestLifecycle:
         state_path.write_text(json.dumps(payload), encoding="utf-8")
         with pytest.raises(LifecycleError):
             load_machine(state_path)
+
+
+# ---------------------------------------------------------------------------
+# 5. register schema: source field + degradation wiring (R6 B线 §3.4)
+# ---------------------------------------------------------------------------
+
+
+class TestSourceFieldAndDegradationWiring:
+    def test_every_recorded_version_carries_its_source(
+            self, snapshot: Path, tmp_path: Path):
+        """The 2024 fixture is entirely inside the historical replay
+        window — every version must be source=historical_replay."""
+        versions_path, versions_dir = _versions_paths(tmp_path)
+        result = daily_loop.run_daily_learning(
+            snapshot_dir=snapshot, versions_path=versions_path,
+            versions_dir=versions_dir, today=SNAPSHOT_LAST_SESSION,
+            repo_root=REPO_ROOT)
+        assert result["outcome"] == "NEW_VERSIONS"
+        state = json.loads(versions_path.read_text(encoding="utf-8"))
+        assert state["versions"], "fixture produced no versions"
+        for record in state["versions"]:
+            assert record["source"] == daily_loop.SOURCE_HISTORICAL
+        assert result["new_versions"][0]["source"] \
+            == daily_loop.SOURCE_HISTORICAL
+        # the standalone JSON carries the same source
+        first = state["versions"][0]
+        payload = json.loads(
+            (versions_dir / f"{first['version']}.json").read_text(
+                encoding="utf-8"))
+        assert payload["source"] == daily_loop.SOURCE_HISTORICAL
+
+    def test_forward_versions_are_distinguished_from_historical(
+            self, tmp_path: Path):
+        """A snapshot straddling the preregistered replay cutoff
+        (2026-11-27): versions trained at or before it are
+        historical_replay, later ones forward_daily."""
+        start = dt.date(2026, 6, 1)
+        n_sessions = 230
+        dates = [start + dt.timedelta(days=i) for i in range(n_sessions)]
+        window_end = dates[-1]   # 2027-01-16 — genuinely after the cutoff
+
+        def close(i: int) -> Decimal:
+            import math
+            v = 100 + 0.4 * i + 6.0 * math.sin(i / 3.1) \
+                + 2.0 * math.cos(i / 1.7)
+            return Decimal(str(round(v, 4)))
+
+        root = tmp_path / "snapshot_straddle"
+        symbols: dict[str, object] = {}
+        for symbol in ("SPY", "QQQ"):
+            bars = [_bar(symbol, d, close(i))
+                    for i, d in enumerate(dates)]
+            directory = root / symbol
+            directory.mkdir(parents=True, exist_ok=True)
+            payload = "\n".join(b.model_dump_json() for b in bars) + "\n"
+            bars_path = directory / "bars.jsonl"
+            bars_path.write_text(payload, encoding="utf-8")
+            symbols[symbol] = {
+                "row_count": len(bars),
+                "bars_sha256": hashlib.sha256(
+                    bars_path.read_bytes()).hexdigest()}
+        manifest = {
+            "schema": MANIFEST_SCHEMA,
+            "status": COLLECTED_STATUS,
+            "namespace": NAMESPACE_MARKER,
+            "window": {"start": dates[0].isoformat(),
+                       "end": window_end.isoformat()},
+            "transport": {"mode": TRANSPORT_MODE_PROBE,
+                          "label": "FAKE_TRANSPORT",
+                          "real_network_used": False},
+            "calendar_supply": {"version": "NYSE-TEST-v1",
+                                "hash": "a" * 64, "hash_frozen": "b" * 64},
+            "symbols": symbols,
+            "license": {"status": LICENSE_UNVERIFIED},
+            "pit": {"level": PIT_LEVEL_ASSUMED,
+                    "rule": "daily_close_available_next_open"},
+            "admission": {"status": ADMISSION_RESTRICTED},
+        }
+        (root / "collection_manifest.json").write_text(
+            json.dumps(manifest, sort_keys=True), encoding="utf-8")
+
+        versions_path = tmp_path / "learning" / "versions.json"
+        result = daily_loop.run_daily_learning(
+            snapshot_dir=root, versions_path=versions_path,
+            versions_dir=tmp_path / "learning" / "versions",
+            today=window_end, repo_root=REPO_ROOT)
+        assert result["outcome"] == "NEW_VERSIONS"
+        state = json.loads(versions_path.read_text(encoding="utf-8"))
+        sources = {dt.date.fromisoformat(v["train_end"]): v["source"]
+                   for v in state["versions"]}
+        assert daily_loop.SOURCE_HISTORICAL in set(sources.values())
+        assert daily_loop.SOURCE_FORWARD in set(sources.values())
+        for train_end, source in sources.items():
+            expected = (daily_loop.SOURCE_HISTORICAL
+                        if train_end <= daily_loop.HISTORICAL_REPLAY_CUTOFF
+                        else daily_loop.SOURCE_FORWARD)
+            assert source == expected, train_end
+
+    def test_degradation_wired_into_the_register_on_due(
+            self, snapshot: Path, tmp_path: Path):
+        versions_path, versions_dir = _versions_paths(tmp_path)
+        result = daily_loop.run_daily_learning(
+            snapshot_dir=snapshot, versions_path=versions_path,
+            versions_dir=versions_dir, today=SNAPSHOT_LAST_SESSION,
+            repo_root=REPO_ROOT)
+        assert result["outcome"] == "NEW_VERSIONS"
+        state = json.loads(versions_path.read_text(encoding="utf-8"))
+        versions = state["versions"]
+        assert len(versions) >= 2, "watchdog needs a closed period"
+        evaluated = versions[-2]
+        # the result is attached to the evaluated entry...
+        degradation = evaluated["degradation"]
+        assert degradation["status"] in ("OK", "DEGRADED")
+        assert degradation["evaluated_at"]
+        assert degradation["applied_window"] == [
+            (dt.date.fromisoformat(evaluated["train_end"])
+             + dt.timedelta(days=1)).isoformat(),
+            versions[-1]["train_end"]]
+        assert (degradation["reasons"] != []) \
+            == (degradation["status"] == "DEGRADED")
+        # ...mirrored at the register top level and in the run result...
+        assert state["degradation_last"]["version"] \
+            == evaluated["version"]
+        assert state["degradation_last"]["status"] == degradation["status"]
+        assert result["degradation"]["version"] == evaluated["version"]
+        # ...and in the evaluated version's standalone JSON
+        payload = json.loads(
+            (versions_dir / f"{evaluated['version']}.json").read_text(
+                encoding="utf-8"))
+        assert payload["degradation"]["status"] == degradation["status"]
+
+    def test_no_new_version_rewrites_nothing_including_degradation(
+            self, snapshot: Path, tmp_path: Path):
+        versions_path, versions_dir = _versions_paths(tmp_path)
+        daily_loop.run_daily_learning(
+            snapshot_dir=snapshot, versions_path=versions_path,
+            versions_dir=versions_dir, today=SNAPSHOT_LAST_SESSION,
+            repo_root=REPO_ROOT)
+        after_first = versions_path.read_text(encoding="utf-8")
+        result = daily_loop.run_daily_learning(
+            snapshot_dir=snapshot, versions_path=versions_path,
+            versions_dir=versions_dir, today=SNAPSHOT_LAST_SESSION,
+            repo_root=REPO_ROOT)
+        assert result["outcome"] == "NO_NEW_VERSION"
+        assert result["wrote_versions"] is False
+        assert versions_path.read_text(encoding="utf-8") == after_first
+
+    def test_first_batch_without_previous_version_is_not_evaluable(
+            self, snapshot: Path, tmp_path: Path):
+        """Fewer than two versions in total: the watchdog honestly
+        records NOT_EVALUABLE instead of inventing a judgement."""
+        versions = daily_loop.evaluate_previous_version_degradation(
+            [{"version": "only1", "train_end": "2024-02-01",
+              "weights": {"SPY": 1.0}}],
+            streams={"SPY": [(dt.date(2024, 2, 2), 0.001)]},
+            evaluated_at="2026-12-01T00:00:00+00:00")
+        updated, note = versions
+        assert updated == [{"version": "only1",
+                            "train_end": "2024-02-01",
+                            "weights": {"SPY": 1.0}}]   # untouched
+        assert note["status"] == daily_loop.STATUS_NOT_EVALUABLE
+        assert "NO_PREVIOUS_VERSION" in note["reason"]
+        assert note["version"] is None
+
+    def test_degrading_application_period_is_reported(
+            self, snapshot: Path, tmp_path: Path):
+        """A crashing application period against a calm baseline is
+        DEGRADED — the watchdog verdict reaches the register."""
+        start = dt.date(2024, 3, 1)
+        streams = {
+            "B1_buy_hold_50_50": [(start + dt.timedelta(days=i), r)
+                                  for i, r in enumerate(
+                                      [0.001] * 10 + [-0.02] * 4)],
+            "long_trend_200": [(start + dt.timedelta(days=i), r)
+                               for i, r in enumerate(
+                                   [0.001] * 10 + [-0.02] * 4)],
+            "vol_target_10": [(start + dt.timedelta(days=i), r)
+                              for i, r in enumerate(
+                                  [0.001] * 10 + [-0.02] * 4)],
+        }
+        three_versions = [
+            {"version": "v0", "train_end": "2024-03-01",
+             "weights": {"B1_buy_hold_50_50": 0.34,
+                         "long_trend_200": 0.33, "vol_target_10": 0.33}},
+            {"version": "v1", "train_end": "2024-03-10",
+             "weights": {"B1_buy_hold_50_50": 0.34,
+                         "long_trend_200": 0.33, "vol_target_10": 0.33}},
+            {"version": "v2", "train_end": "2024-03-14",
+             "weights": {"B1_buy_hold_50_50": 0.34,
+                         "long_trend_200": 0.33, "vol_target_10": 0.33}},
+        ]
+        updated, note = daily_loop.evaluate_previous_version_degradation(
+            three_versions, streams, evaluated_at="2026-12-01T00:00:00")
+        # v1's application period (2024-03-10, 2024-03-14] is the crash
+        assert note["version"] == "v1"
+        assert note["status"] == "DEGRADED"
+        assert any(r.startswith("NEGATIVE_SHARPE_STREAK") or
+                   r.startswith("DRAWDOWN_EXCEEDS_PREVIOUS")
+                   for r in note["reasons"])
+        attached = [v for v in updated if v["version"] == "v1"][0]
+        assert attached["degradation"]["status"] == "DEGRADED"
+        assert [v for v in updated if v["version"] == "v0"][0].get(
+            "degradation") is None
