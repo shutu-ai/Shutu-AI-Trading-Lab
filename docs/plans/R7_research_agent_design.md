@@ -1,9 +1,10 @@
-# R7 C线：AI 自主研究闭环 — 最小骨架设计（Phase 1）
+# R7 C线：AI 自主研究闭环 — 设计（Phase 1 骨架 + Phase 2 闭环）
 
-> 唯一权威：本文档是 R7 C线 Phase 1（成熟开源评估 + 最小骨架）的设计记录；
+> 唯一权威：本文档是 R7 C线（Phase 1：成熟开源评估 + 最小骨架；
+> Phase 2：确定性假设枚举 + 等基独立验证 + 失败归档闭环）的设计记录；
 > 全局盘点与验收矩阵仍以 `docs/plans/R5-R7_master_plan.md` 为准。
 > 状态头（五分判定，禁止混类）：
-> **DEV ✓（骨架+测试）｜HIST-EXP ✗｜FWD-RUN ✗｜EFF ✗ 未证｜AUTH n/a**
+> **DEV ✓（骨架+闭环+测试）｜HIST-EXP ✓（本轮产出，见 §6）｜FWD-RUN ✗｜EFF ✗ 未证｜AUTH n/a**
 > **本文档中任何"研究结论"均为 UNVERIFIED：历史实验 ≠ 策略有效性；
 > 因子值 ≠ 交易信号；登记簿 PASS ≠ 盈利证据。**
 
@@ -140,10 +141,30 @@ C线独占 `trading_lab/research_agent/`；只读复用 `business/`、`security/
 | `src/trading_lab/research_agent/experiment_registry.py` | append-only 实验登记簿（哈希链） | DEV ✓ |
 | `tests/realops/test_research_agent.py` | 因子纯函数测试 + 登记簿 append-only/不可变测试 | DEV ✓ |
 
-## 5. 下一步（Phase 2 建议）
+## 5. Phase 2 交付（本轮，2026-12-01）
 
-1. `research_agent/hypothesis.py`：假设 schema + 提示词模板（走 S1 四道防线）；
-2. `configs/r7_prereg.yaml`：Phase 2 历史实验的预注册（窗口/阈值/成本模型，commit 先于运行）；
-3. `research_agent/validate.py`：装配候选 arm × B1 基线，接 basis_contract + research 驱动器，产出首个 HIST-EXP 判定记录（预期大量 INCONCLUSIVE——如实标注）；
-4. 登记簿外部 anchor 导出（堵住整文件替换/尾部截断的诚实边界缺口）；
-5. 前向接入：PASS 因子挂影子账户观察（需 R5 影子线就绪，AUTH n/a → 届时另行审批）。
+S1–S4 闭环最小可运行版（确定性起步，无 LLM）：
+
+| 文件 | 内容 | 状态 |
+|---|---|---|
+| `configs/r7_prereg.yaml` | 预注册：窗口/折/判据/成本压力/试验上限（commit 先于运行） | DEV ✓ |
+| `src/trading_lab/research_agent/hypothesis.py` | 预注册假设模板库（3 因子）+ 确定性枚举（factor × symbol − 已登记组合）+ hypothesis_id 内容哈希 + HYPOTHESIZED 登记 | DEV ✓ |
+| `src/trading_lab/research_agent/experiment_registry.py`（扩展） | `HypothesisLedger`：假设生命周期账本（HYPOTHESIZED → VALIDATED/ARCHIVED + reasons），同款 append-only + 哈希链；`ExperimentRegistry` 判定簿原样保留 | DEV ✓ |
+| `src/trading_lab/research_agent/validate.py` | 等基契约强制（dataset_hash 逐 arm 核对，不匹配 BasisMismatch 拒绝出结论）+ 因子规则 arm（B2 状态机模式、SIZING_BUFFER 同一口径）+ R3 分段独立 WF + 成本压力 x1/x2/x3 + 三值判定（零分母 INCONCLUSIVE）+ 全窗口 FULL_WINDOW_DEVELOPMENT 结构性隔离 | DEV ✓ |
+| `scripts/run_r7_research_cycle.py` | 一条命令闭环：枚举 → 逐个实验 → 双账本登记 → next_research_inputs → 报告 JSON+HTML（R3/R2 风格） | DEV ✓ |
+| `tests/realops/test_r7_research_cycle.py` | 52 测试：模板/ID/枚举/上限、三值判定手工推导、arm 合成 bars 行为、等基强制、端到端迷你快照、账本防篡改、闭环运行器 | DEV ✓ |
+
+Phase 2 纪律（先声明后执行）：
+
+- **LLM 参与：NONE**——假设全部来自预注册模板；S1 的 DeepSeek 网关通道是 Phase 3，另行审批；
+- **试验上限**：每轮 ≤ 12 个假设（`MAX_TRIALS_PER_ROUND`），超出如实披露 deferred；
+- **判定输入结构性隔离**：`evaluate_verdict` 只接收 WF/OOS 分段数据——全窗口数字在类型上就无法进入判定；
+- **等基强制**：所有 arm（候选 × 成本档、B1 基线）以同一 contract 的 dataset_hash/code_sha 构造引擎，判定前逐 arm 核对；
+- **append-only 全程**：假设登记、判定归档、生命周期终态都只增不删；ARCHIVED 必附 reasons（负证据回流 S5）。
+
+## 6. 下一步（Phase 3 建议）
+
+1. S1 LLM 通道：假设提示词模板经 DeepSeek 网关四道防线（LLMClientFactory 默认拒绝 / CostLedger / sanitize_prompt / analyzers 输出拒绝），LLM 输出仍是文本假设、永不成为可执行代码；
+2. 登记簿外部 anchor 导出（堵住整文件替换/尾部截断的诚实边界缺口）；
+3. 前向接入：PASS（HIST-EXP）因子挂影子账户观察（R5 影子线；AUTH 需另行审批）；
+4. S5 进化环：把 next_research_inputs 与 LLM 提议合并为下一轮候选清单（仍是 PR 预注册才成为代码）。
