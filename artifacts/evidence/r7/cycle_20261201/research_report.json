@@ -1,0 +1,1255 @@
+{
+  "archived_count": 3,
+  "basis_contract": {
+    "code_sha": "f829fda60ea56341d26ae726d3cb38bf8906531c",
+    "cost_model": "formal-defaults($1/trade+0.1%spread+0.05%slip)",
+    "curve_basis": "contemporaneous per-session close equity; period-start base for segment returns",
+    "dataset_hash": "c20535853a8ef69e823b2038a099e7a2889da849ff5c8bcd7da26aa0441d36db",
+    "execution_rule": "decision@PIT-available-close;fill@next-open",
+    "initial_cash": "100000",
+    "license_status": "LICENSE_VERIFIED_PER_OPERATOR_ATTESTATION",
+    "pit_level": "ASSUMED",
+    "session_count": "1594",
+    "sessions_sha256": "67a8914a59ffdee716a0d6874945fd74f817e0d6481ac5e7f9bd140089111276",
+    "snapshot_sha256": "c69e9d2169a894774b2613762a3ed845152488188c6330182c91ccc622f9dc36",
+    "stress_factors": "1,2,3",
+    "symbols": "QQQ,SPY",
+    "window_end": "2026-11-27",
+    "window_start": "2020-07-27"
+  },
+  "conclusion_label": "HIST-EXP-UNVERIFIED",
+  "cost_stress_factors": [
+    1,
+    2,
+    3
+  ],
+  "equal_basis_note": "所有 arm 消费同一 research-window 快照并披露同一契约；dataset_hash 不匹配即拒绝出结论",
+  "honesty_note": "历史实验 ≠ 策略有效性（UNVERIFIED，直至前向窗口）；登记簿 PASS ≠ 盈利证据",
+  "hypotheses": [
+    {
+      "FULL_WINDOW_DEVELOPMENT": {
+        "B1_buy_hold_50_50": {
+          "x1": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "231188.81",
+            "max_drawdown_pct": "30.01",
+            "period_start_equity": "99424.57",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.53",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.81"
+          },
+          "x2": {
+            "cagr_pct": "14.27",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230666.93",
+            "max_drawdown_pct": "29.97",
+            "period_start_equity": "99279.79",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.34",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.73"
+          },
+          "x3": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230520.26",
+            "max_drawdown_pct": "30.00",
+            "period_start_equity": "99133.12",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.54",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.83"
+          }
+        },
+        "candidate": {
+          "x1": {
+            "cagr_pct": "8.27",
+            "curve_stamps": 1595,
+            "fees_usd": "92.00",
+            "final_equity": "165401.67",
+            "max_drawdown_pct": "27.96",
+            "period_start_equity": "100000.00",
+            "sharpe": "0.682",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "65.40",
+            "turnover_pct": "8164.08",
+            "utilization_pct": "34.85"
+          },
+          "x2": {
+            "cagr_pct": "4.26",
+            "curve_stamps": 1595,
+            "fees_usd": "92.00",
+            "final_equity": "130214.91",
+            "max_drawdown_pct": "29.64",
+            "period_start_equity": "100000.00",
+            "sharpe": "0.386",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "30.21",
+            "turnover_pct": "6563.65",
+            "utilization_pct": "27.68"
+          },
+          "x3": {
+            "cagr_pct": "1.98",
+            "curve_stamps": 1595,
+            "fees_usd": "90.00",
+            "final_equity": "113220.19",
+            "max_drawdown_pct": "31.29",
+            "period_start_equity": "100000.00",
+            "sharpe": "0.18",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "13.22",
+            "turnover_pct": "6277.86",
+            "utilization_pct": "27.35"
+          }
+        },
+        "note": "FULL_WINDOW_DEVELOPMENT — 开发内全窗口结果，非 OOS，不参与任何判定，不得改称未见数据"
+      },
+      "evidence_path": "artifacts\\evidence\\r7\\cycle_20261201\\evidence\\b36fec957fcb39baba8368cb0257c7b0693cf77c151d5fe18c20a3e07367065b.json",
+      "factor_name": "momentum_20d",
+      "hypothesis_id": "b36fec957fcb39baba8368cb0257c7b0693cf77c151d5fe18c20a3e07367065b",
+      "oos_pooled": {
+        "x1": {
+          "return": 0.828778,
+          "returns_count": 1094,
+          "sharpe": 1.1688
+        },
+        "x2": {
+          "return": 0.611696,
+          "returns_count": 1094,
+          "sharpe": 0.9657
+        },
+        "x3": {
+          "return": 0.44784,
+          "returns_count": 1094,
+          "sharpe": 0.7421
+        }
+      },
+      "oos_segments": [
+        {
+          "end": "2023-07-25",
+          "label": "F1",
+          "metrics": {
+            "cagr_pct": "13.77",
+            "curve_stamps": 253,
+            "fees_usd": "12.00",
+            "final_equity": "102716.49",
+            "max_drawdown_pct": "6.26",
+            "period_start_equity": "90237.48",
+            "sharpe": "0.896",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "13.83",
+            "turnover_pct": "561.83",
+            "utilization_pct": "20.26"
+          },
+          "stamps": 253,
+          "start": "2022-07-25"
+        },
+        {
+          "end": "2024-07-24",
+          "label": "F2",
+          "metrics": {
+            "cagr_pct": "10.27",
+            "curve_stamps": 253,
+            "fees_usd": "13.00",
+            "final_equity": "113308.61",
+            "max_drawdown_pct": "4.89",
+            "period_start_equity": "102716.49",
+            "sharpe": "1.443",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "10.31",
+            "turnover_pct": "942.75",
+            "utilization_pct": "23.23"
+          },
+          "stamps": 253,
+          "start": "2023-07-25"
+        },
+        {
+          "end": "2025-07-24",
+          "label": "F3",
+          "metrics": {
+            "cagr_pct": null,
+            "curve_stamps": 252,
+            "fees_usd": "12.00",
+            "final_equity": "134641.26",
+            "max_drawdown_pct": "10.03",
+            "period_start_equity": "113308.61",
+            "sharpe": "1.215",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "18.83",
+            "turnover_pct": "1312.44",
+            "utilization_pct": "66.63"
+          },
+          "stamps": 252,
+          "start": "2024-07-24"
+        },
+        {
+          "end": "2026-11-27",
+          "label": "FINAL_OOS",
+          "metrics": {
+            "cagr_pct": "16.28",
+            "curve_stamps": 340,
+            "fees_usd": "27.00",
+            "final_equity": "165401.67",
+            "max_drawdown_pct": "8.25",
+            "period_start_equity": "134949.11",
+            "sharpe": "1.393",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "22.57",
+            "turnover_pct": "2815.17",
+            "utilization_pct": "35.70"
+          },
+          "stamps": 340,
+          "start": "2025-07-25"
+        }
+      ],
+      "reasons": [],
+      "statement": "QQQ 20 日动量具有时序预测力：动量(∏(1+r)−1, 20d) > 0 时持有 QQQ，否则现金；检验窗口=全样本 WF（R3 分段，3 折+最终 OOS），成本压力 x1/x2/x3",
+      "symbol": "QQQ",
+      "verdict": "PASS"
+    },
+    {
+      "FULL_WINDOW_DEVELOPMENT": {
+        "B1_buy_hold_50_50": {
+          "x1": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "231188.81",
+            "max_drawdown_pct": "30.01",
+            "period_start_equity": "99424.57",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.53",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.81"
+          },
+          "x2": {
+            "cagr_pct": "14.27",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230666.93",
+            "max_drawdown_pct": "29.97",
+            "period_start_equity": "99279.79",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.34",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.73"
+          },
+          "x3": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230520.26",
+            "max_drawdown_pct": "30.00",
+            "period_start_equity": "99133.12",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.54",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.83"
+          }
+        },
+        "candidate": {
+          "x1": {
+            "cagr_pct": "-1.79",
+            "curve_stamps": 1595,
+            "fees_usd": "100.00",
+            "final_equity": "89180.98",
+            "max_drawdown_pct": "27.64",
+            "period_start_equity": "100000.00",
+            "sharpe": "-0.263",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-10.82",
+            "turnover_pct": "6383.24",
+            "utilization_pct": "24.98"
+          },
+          "x2": {
+            "cagr_pct": "-2.61",
+            "curve_stamps": 1595,
+            "fees_usd": "102.00",
+            "final_equity": "84583.29",
+            "max_drawdown_pct": "25.30",
+            "period_start_equity": "100000.00",
+            "sharpe": "-0.361",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-15.42",
+            "turnover_pct": "6564.49",
+            "utilization_pct": "28.14"
+          },
+          "x3": {
+            "cagr_pct": "-3.52",
+            "curve_stamps": 1595,
+            "fees_usd": "94.00",
+            "final_equity": "79691.13",
+            "max_drawdown_pct": "25.86",
+            "period_start_equity": "100000.00",
+            "sharpe": "-0.516",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-20.31",
+            "turnover_pct": "5703.14",
+            "utilization_pct": "26.00"
+          }
+        },
+        "note": "FULL_WINDOW_DEVELOPMENT — 开发内全窗口结果，非 OOS，不参与任何判定，不得改称未见数据"
+      },
+      "evidence_path": "artifacts\\evidence\\r7\\cycle_20261201\\evidence\\0127a056d7d93c52efc383603cb9372737662a5883d66cb36f5297d9a9a1a2f6.json",
+      "factor_name": "momentum_20d",
+      "hypothesis_id": "0127a056d7d93c52efc383603cb9372737662a5883d66cb36f5297d9a9a1a2f6",
+      "oos_pooled": {
+        "x1": {
+          "return": 0.029686,
+          "returns_count": 1094,
+          "sharpe": 0.1069
+        },
+        "x2": {
+          "return": 0.045544,
+          "returns_count": 1094,
+          "sharpe": 0.1504
+        },
+        "x3": {
+          "return": -0.016468,
+          "returns_count": 1094,
+          "sharpe": -0.0578
+        }
+      },
+      "oos_segments": [
+        {
+          "end": "2023-07-25",
+          "label": "F1",
+          "metrics": {
+            "cagr_pct": "-2.19",
+            "curve_stamps": 253,
+            "fees_usd": "8.00",
+            "final_equity": "84660.60",
+            "max_drawdown_pct": "5.07",
+            "period_start_equity": "86565.83",
+            "sharpe": "-0.375",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-2.20",
+            "turnover_pct": "502.84",
+            "utilization_pct": "11.96"
+          },
+          "stamps": 253,
+          "start": "2022-07-25"
+        },
+        {
+          "end": "2024-07-24",
+          "label": "F2",
+          "metrics": {
+            "cagr_pct": "-4.43",
+            "curve_stamps": 253,
+            "fees_usd": "8.00",
+            "final_equity": "80896.25",
+            "max_drawdown_pct": "4.45",
+            "period_start_equity": "84660.60",
+            "sharpe": "-1.826",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-4.45",
+            "turnover_pct": "492.54",
+            "utilization_pct": "1.99"
+          },
+          "stamps": 253,
+          "start": "2023-07-25"
+        },
+        {
+          "end": "2025-07-24",
+          "label": "F3",
+          "metrics": {
+            "cagr_pct": null,
+            "curve_stamps": 252,
+            "fees_usd": "11.00",
+            "final_equity": "92113.67",
+            "max_drawdown_pct": "5.15",
+            "period_start_equity": "80896.25",
+            "sharpe": "1.537",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "13.87",
+            "turnover_pct": "731.62",
+            "utilization_pct": "46.22"
+          },
+          "stamps": 252,
+          "start": "2024-07-24"
+        },
+        {
+          "end": "2026-11-27",
+          "label": "FINAL_OOS",
+          "metrics": {
+            "cagr_pct": "-2.41",
+            "curve_stamps": 340,
+            "fees_usd": "39.00",
+            "final_equity": "89180.98",
+            "max_drawdown_pct": "11.17",
+            "period_start_equity": "92160.53",
+            "sharpe": "-0.369",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-3.23",
+            "turnover_pct": "2283.06",
+            "utilization_pct": "32.14"
+          },
+          "stamps": 340,
+          "start": "2025-07-25"
+        }
+      ],
+      "reasons": [
+        "CRITERION_FAIL:pooled_oos_return_x3=-0.016468<0"
+      ],
+      "statement": "SPY 20 日动量具有时序预测力：动量(∏(1+r)−1, 20d) > 0 时持有 SPY，否则现金；检验窗口=全样本 WF（R3 分段，3 折+最终 OOS），成本压力 x1/x2/x3",
+      "symbol": "SPY",
+      "verdict": "FAIL"
+    },
+    {
+      "FULL_WINDOW_DEVELOPMENT": {
+        "B1_buy_hold_50_50": {
+          "x1": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "231188.81",
+            "max_drawdown_pct": "30.01",
+            "period_start_equity": "99424.57",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.53",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.81"
+          },
+          "x2": {
+            "cagr_pct": "14.27",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230666.93",
+            "max_drawdown_pct": "29.97",
+            "period_start_equity": "99279.79",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.34",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.73"
+          },
+          "x3": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230520.26",
+            "max_drawdown_pct": "30.00",
+            "period_start_equity": "99133.12",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.54",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.83"
+          }
+        },
+        "candidate": {
+          "x1": {
+            "cagr_pct": "-0.98",
+            "curve_stamps": 1595,
+            "fees_usd": "597.00",
+            "final_equity": "93954.82",
+            "max_drawdown_pct": "28.28",
+            "period_start_equity": "100000.00",
+            "sharpe": "-0.072",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-6.05",
+            "turnover_pct": "41446.47",
+            "utilization_pct": "29.59"
+          },
+          "x2": {
+            "cagr_pct": "-8.79",
+            "curve_stamps": 1595,
+            "fees_usd": "595.00",
+            "final_equity": "55855.99",
+            "max_drawdown_pct": "47.87",
+            "period_start_equity": "100000.00",
+            "sharpe": "-0.656",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-44.14",
+            "turnover_pct": "35025.24",
+            "utilization_pct": "29.87"
+          },
+          "x3": {
+            "cagr_pct": "-19.35",
+            "curve_stamps": 1595,
+            "fees_usd": "589.00",
+            "final_equity": "25645.47",
+            "max_drawdown_pct": "75.24",
+            "period_start_equity": "100000.00",
+            "sharpe": "-1.555",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-74.35",
+            "turnover_pct": "24779.33",
+            "utilization_pct": "29.09"
+          }
+        },
+        "note": "FULL_WINDOW_DEVELOPMENT — 开发内全窗口结果，非 OOS，不参与任何判定，不得改称未见数据"
+      },
+      "evidence_path": "artifacts\\evidence\\r7\\cycle_20261201\\evidence\\826cb5706f97b7009777fbdfb99026e71a3bd6807b284bd178c59792e726d2d2.json",
+      "factor_name": "mean_reversion_zscore_5d",
+      "hypothesis_id": "826cb5706f97b7009777fbdfb99026e71a3bd6807b284bd178c59792e726d2d2",
+      "oos_pooled": {
+        "x1": {
+          "return": -0.054492,
+          "returns_count": 1094,
+          "sharpe": -0.0984
+        },
+        "x2": {
+          "return": -0.342694,
+          "returns_count": 1094,
+          "sharpe": -0.7071
+        },
+        "x3": {
+          "return": -0.626455,
+          "returns_count": 1094,
+          "sharpe": -1.6945
+        }
+      },
+      "oos_segments": [
+        {
+          "end": "2023-07-25",
+          "label": "F1",
+          "metrics": {
+            "cagr_pct": "10.87",
+            "curve_stamps": 253,
+            "fees_usd": "85.00",
+            "final_equity": "110216.47",
+            "max_drawdown_pct": "11.38",
+            "period_start_equity": "99369.72",
+            "sharpe": "0.713",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "10.92",
+            "turnover_pct": "5869.30",
+            "utilization_pct": "31.26"
+          },
+          "stamps": 253,
+          "start": "2022-07-25"
+        },
+        {
+          "end": "2024-07-24",
+          "label": "F2",
+          "metrics": {
+            "cagr_pct": "11.72",
+            "curve_stamps": 253,
+            "fees_usd": "95.00",
+            "final_equity": "123187.58",
+            "max_drawdown_pct": "4.48",
+            "period_start_equity": "110216.47",
+            "sharpe": "1.172",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "11.77",
+            "turnover_pct": "6936.73",
+            "utilization_pct": "29.78"
+          },
+          "stamps": 253,
+          "start": "2023-07-25"
+        },
+        {
+          "end": "2025-07-24",
+          "label": "F3",
+          "metrics": {
+            "cagr_pct": null,
+            "curve_stamps": 252,
+            "fees_usd": "82.00",
+            "final_equity": "110809.20",
+            "max_drawdown_pct": "17.14",
+            "period_start_equity": "123187.58",
+            "sharpe": "-0.876",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-10.05",
+            "turnover_pct": "7022.68",
+            "utilization_pct": "30.42"
+          },
+          "stamps": 252,
+          "start": "2024-07-24"
+        },
+        {
+          "end": "2026-11-27",
+          "label": "FINAL_OOS",
+          "metrics": {
+            "cagr_pct": "-11.51",
+            "curve_stamps": 340,
+            "fees_usd": "135.00",
+            "final_equity": "93954.82",
+            "max_drawdown_pct": "16.47",
+            "period_start_equity": "110809.20",
+            "sharpe": "-0.823",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-15.21",
+            "turnover_pct": "8831.17",
+            "utilization_pct": "29.93"
+          },
+          "stamps": 340,
+          "start": "2025-07-25"
+        }
+      ],
+      "reasons": [
+        "CRITERION_FAIL:pooled_oos_sharpe_x1=-0.0984<=0",
+        "CRITERION_FAIL:pooled_oos_return_x3=-0.626455<0"
+      ],
+      "statement": "QQQ 5 日均值回复具有时序预测力：z-score(取负, 5d) > 0（最新日跑输窗口）时持有 QQQ，否则现金；检验窗口=全样本 WF（R3 分段，3 折+最终 OOS），成本压力 x1/x2/x3",
+      "symbol": "QQQ",
+      "verdict": "FAIL"
+    },
+    {
+      "FULL_WINDOW_DEVELOPMENT": {
+        "B1_buy_hold_50_50": {
+          "x1": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "231188.81",
+            "max_drawdown_pct": "30.01",
+            "period_start_equity": "99424.57",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.53",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.81"
+          },
+          "x2": {
+            "cagr_pct": "14.27",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230666.93",
+            "max_drawdown_pct": "29.97",
+            "period_start_equity": "99279.79",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.34",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.73"
+          },
+          "x3": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230520.26",
+            "max_drawdown_pct": "30.00",
+            "period_start_equity": "99133.12",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.54",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.83"
+          }
+        },
+        "candidate": {
+          "x1": {
+            "cagr_pct": "-2.48",
+            "curve_stamps": 1595,
+            "fees_usd": "613.00",
+            "final_equity": "85276.62",
+            "max_drawdown_pct": "18.33",
+            "period_start_equity": "100000.00",
+            "sharpe": "-0.258",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-14.72",
+            "turnover_pct": "37897.64",
+            "utilization_pct": "30.77"
+          },
+          "x2": {
+            "cagr_pct": "-12.25",
+            "curve_stamps": 1595,
+            "fees_usd": "583.00",
+            "final_equity": "43728.35",
+            "max_drawdown_pct": "57.16",
+            "period_start_equity": "100000.00",
+            "sharpe": "-1.299",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-56.27",
+            "turnover_pct": "28603.96",
+            "utilization_pct": "31.24"
+          },
+          "x3": {
+            "cagr_pct": "-20.81",
+            "curve_stamps": 1595,
+            "fees_usd": "573.00",
+            "final_equity": "22839.04",
+            "max_drawdown_pct": "77.51",
+            "period_start_equity": "100000.00",
+            "sharpe": "-2.273",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-77.16",
+            "turnover_pct": "22089.68",
+            "utilization_pct": "30.92"
+          }
+        },
+        "note": "FULL_WINDOW_DEVELOPMENT — 开发内全窗口结果，非 OOS，不参与任何判定，不得改称未见数据"
+      },
+      "evidence_path": "artifacts\\evidence\\r7\\cycle_20261201\\evidence\\47b9d16b321ddd606fe465ee75e21b200c2e478c8dc482226a584d2479f2b631.json",
+      "factor_name": "mean_reversion_zscore_5d",
+      "hypothesis_id": "47b9d16b321ddd606fe465ee75e21b200c2e478c8dc482226a584d2479f2b631",
+      "oos_pooled": {
+        "x1": {
+          "return": -0.08975,
+          "returns_count": 1094,
+          "sharpe": -0.2288
+        },
+        "x2": {
+          "return": -0.43599,
+          "returns_count": 1094,
+          "sharpe": -1.3248
+        },
+        "x3": {
+          "return": -0.642019,
+          "returns_count": 1094,
+          "sharpe": -2.3322
+        }
+      },
+      "oos_segments": [
+        {
+          "end": "2023-07-25",
+          "label": "F1",
+          "metrics": {
+            "cagr_pct": "1.14",
+            "curve_stamps": 253,
+            "fees_usd": "90.00",
+            "final_equity": "94758.28",
+            "max_drawdown_pct": "8.09",
+            "period_start_equity": "93684.85",
+            "sharpe": "0.11",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "1.15",
+            "turnover_pct": "5612.11",
+            "utilization_pct": "28.95"
+          },
+          "stamps": 253,
+          "start": "2022-07-25"
+        },
+        {
+          "end": "2024-07-24",
+          "label": "F2",
+          "metrics": {
+            "cagr_pct": "3.94",
+            "curve_stamps": 253,
+            "fees_usd": "106.00",
+            "final_equity": "98502.36",
+            "max_drawdown_pct": "7.14",
+            "period_start_equity": "94758.28",
+            "sharpe": "0.573",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "3.95",
+            "turnover_pct": "6149.36",
+            "utilization_pct": "30.26"
+          },
+          "stamps": 253,
+          "start": "2023-07-25"
+        },
+        {
+          "end": "2025-07-24",
+          "label": "F3",
+          "metrics": {
+            "cagr_pct": null,
+            "curve_stamps": 252,
+            "fees_usd": "100.00",
+            "final_equity": "90113.81",
+            "max_drawdown_pct": "12.81",
+            "period_start_equity": "98502.36",
+            "sharpe": "-0.911",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-8.52",
+            "turnover_pct": "6199.75",
+            "utilization_pct": "31.27"
+          },
+          "stamps": 252,
+          "start": "2024-07-24"
+        },
+        {
+          "end": "2026-11-27",
+          "label": "FINAL_OOS",
+          "metrics": {
+            "cagr_pct": "-4.01",
+            "curve_stamps": 340,
+            "fees_usd": "129.00",
+            "final_equity": "85276.62",
+            "max_drawdown_pct": "8.61",
+            "period_start_equity": "90113.81",
+            "sharpe": "-0.401",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-5.37",
+            "turnover_pct": "8269.71",
+            "utilization_pct": "34.02"
+          },
+          "stamps": 340,
+          "start": "2025-07-25"
+        }
+      ],
+      "reasons": [
+        "CRITERION_FAIL:pooled_oos_sharpe_x1=-0.2288<=0",
+        "CRITERION_FAIL:pooled_oos_return_x3=-0.642019<0"
+      ],
+      "statement": "SPY 5 日均值回复具有时序预测力：z-score(取负, 5d) > 0（最新日跑输窗口）时持有 SPY，否则现金；检验窗口=全样本 WF（R3 分段，3 折+最终 OOS），成本压力 x1/x2/x3",
+      "symbol": "SPY",
+      "verdict": "FAIL"
+    },
+    {
+      "FULL_WINDOW_DEVELOPMENT": {
+        "B1_buy_hold_50_50": {
+          "x1": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "231188.81",
+            "max_drawdown_pct": "30.01",
+            "period_start_equity": "99424.57",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.53",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.81"
+          },
+          "x2": {
+            "cagr_pct": "14.27",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230666.93",
+            "max_drawdown_pct": "29.97",
+            "period_start_equity": "99279.79",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.34",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.73"
+          },
+          "x3": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230520.26",
+            "max_drawdown_pct": "30.00",
+            "period_start_equity": "99133.12",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.54",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.83"
+          }
+        },
+        "candidate": {
+          "x1": {
+            "cagr_pct": "4.12",
+            "curve_stamps": 1595,
+            "fees_usd": "20.00",
+            "final_equity": "129124.21",
+            "max_drawdown_pct": "16.18",
+            "period_start_equity": "100000.00",
+            "sharpe": "0.357",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "29.12",
+            "turnover_pct": "1901.48",
+            "utilization_pct": "31.81"
+          },
+          "x2": {
+            "cagr_pct": "3.7",
+            "curve_stamps": 1595,
+            "fees_usd": "20.00",
+            "final_equity": "125880.74",
+            "max_drawdown_pct": "16.80",
+            "period_start_equity": "100000.00",
+            "sharpe": "0.322",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "25.88",
+            "turnover_pct": "1874.89",
+            "utilization_pct": "31.82"
+          },
+          "x3": {
+            "cagr_pct": "3.26",
+            "curve_stamps": 1595,
+            "fees_usd": "20.00",
+            "final_equity": "122510.03",
+            "max_drawdown_pct": "17.39",
+            "period_start_equity": "100000.00",
+            "sharpe": "0.284",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "22.51",
+            "turnover_pct": "1848.04",
+            "utilization_pct": "31.78"
+          }
+        },
+        "note": "FULL_WINDOW_DEVELOPMENT — 开发内全窗口结果，非 OOS，不参与任何判定，不得改称未见数据"
+      },
+      "evidence_path": "artifacts\\evidence\\r7\\cycle_20261201\\evidence\\310f467869a70f86fbf79d164e288633d5620d301eb98e4ab979b89925b22de1.json",
+      "factor_name": "realized_vol_20d",
+      "hypothesis_id": "310f467869a70f86fbf79d164e288633d5620d301eb98e4ab979b89925b22de1",
+      "oos_pooled": {
+        "x1": {
+          "return": 0.440629,
+          "returns_count": 1094,
+          "sharpe": 0.656
+        },
+        "x2": {
+          "return": 0.416991,
+          "returns_count": 1094,
+          "sharpe": 0.6267
+        },
+        "x3": {
+          "return": 0.391185,
+          "returns_count": 1094,
+          "sharpe": 0.5941
+        }
+      },
+      "oos_segments": [
+        {
+          "end": "2023-07-25",
+          "label": "F1",
+          "metrics": {
+            "cagr_pct": "8.68",
+            "curve_stamps": 253,
+            "fees_usd": "6.00",
+            "final_equity": "97223.15",
+            "max_drawdown_pct": "2.74",
+            "period_start_equity": "89426.19",
+            "sharpe": "1.247",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "8.72",
+            "turnover_pct": "353.55",
+            "utilization_pct": "5.39"
+          },
+          "stamps": 253,
+          "start": "2022-07-25"
+        },
+        {
+          "end": "2024-07-24",
+          "label": "F2",
+          "metrics": {
+            "cagr_pct": "0.0",
+            "curve_stamps": 253,
+            "fees_usd": "0.00",
+            "final_equity": "97223.15",
+            "max_drawdown_pct": "0.00",
+            "period_start_equity": "97223.15",
+            "sharpe": null,
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "0.00",
+            "turnover_pct": "0.00",
+            "utilization_pct": "0.00"
+          },
+          "stamps": 253,
+          "start": "2023-07-25"
+        },
+        {
+          "end": "2025-07-24",
+          "label": "F3",
+          "metrics": {
+            "cagr_pct": null,
+            "curve_stamps": 252,
+            "fees_usd": "3.00",
+            "final_equity": "107257.27",
+            "max_drawdown_pct": "13.19",
+            "period_start_equity": "97223.15",
+            "sharpe": "0.642",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "10.32",
+            "turnover_pct": "291.57",
+            "utilization_pct": "71.46"
+          },
+          "stamps": 252,
+          "start": "2024-07-24"
+        },
+        {
+          "end": "2026-11-27",
+          "label": "FINAL_OOS",
+          "metrics": {
+            "cagr_pct": "14.55",
+            "curve_stamps": 340,
+            "fees_usd": "5.00",
+            "final_equity": "129124.21",
+            "max_drawdown_pct": "14.61",
+            "period_start_equity": "107502.24",
+            "sharpe": "0.758",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "20.11",
+            "turnover_pct": "683.13",
+            "utilization_pct": "84.39"
+          },
+          "stamps": 340,
+          "start": "2025-07-25"
+        }
+      ],
+      "reasons": [],
+      "statement": "QQQ 低波动状态具有时序预测力：20d 实现波动(年化) <= 0.25 时持有 QQQ，否则现金；检验窗口=全样本 WF（R3 分段，3 折+最终 OOS），成本压力 x1/x2/x3",
+      "symbol": "QQQ",
+      "verdict": "PASS"
+    },
+    {
+      "FULL_WINDOW_DEVELOPMENT": {
+        "B1_buy_hold_50_50": {
+          "x1": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "231188.81",
+            "max_drawdown_pct": "30.01",
+            "period_start_equity": "99424.57",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.53",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.81"
+          },
+          "x2": {
+            "cagr_pct": "14.27",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230666.93",
+            "max_drawdown_pct": "29.97",
+            "period_start_equity": "99279.79",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.34",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.73"
+          },
+          "x3": {
+            "cagr_pct": "14.28",
+            "curve_stamps": 1593,
+            "fees_usd": "0.00",
+            "final_equity": "230520.26",
+            "max_drawdown_pct": "30.00",
+            "period_start_equity": "99133.12",
+            "sharpe": "0.692",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "132.54",
+            "turnover_pct": "0.00",
+            "utilization_pct": "98.83"
+          }
+        },
+        "candidate": {
+          "x1": {
+            "cagr_pct": "0.14",
+            "curve_stamps": 1595,
+            "fees_usd": "10.00",
+            "final_equity": "100862.02",
+            "max_drawdown_pct": "9.77",
+            "period_start_equity": "100000.00",
+            "sharpe": "0.04",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "0.86",
+            "turnover_pct": "775.78",
+            "utilization_pct": "1.88"
+          },
+          "x2": {
+            "cagr_pct": "-0.05",
+            "curve_stamps": 1595,
+            "fees_usd": "10.00",
+            "final_equity": "99666.81",
+            "max_drawdown_pct": "9.79",
+            "period_start_equity": "100000.00",
+            "sharpe": "-0.016",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-0.33",
+            "turnover_pct": "771.29",
+            "utilization_pct": "1.88"
+          },
+          "x3": {
+            "cagr_pct": "-0.24",
+            "curve_stamps": 1595,
+            "fees_usd": "10.00",
+            "final_equity": "98498.04",
+            "max_drawdown_pct": "9.77",
+            "period_start_equity": "100000.00",
+            "sharpe": "-0.07",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "-1.50",
+            "turnover_pct": "766.84",
+            "utilization_pct": "1.88"
+          }
+        },
+        "note": "FULL_WINDOW_DEVELOPMENT — 开发内全窗口结果，非 OOS，不参与任何判定，不得改称未见数据"
+      },
+      "evidence_path": "artifacts\\evidence\\r7\\cycle_20261201\\evidence\\4fe65a1a9b12df4b7595b6bdc3dbac700c2689d9b0a4aa149c72dd484ae36d45.json",
+      "factor_name": "realized_vol_20d",
+      "hypothesis_id": "4fe65a1a9b12df4b7595b6bdc3dbac700c2689d9b0a4aa149c72dd484ae36d45",
+      "oos_pooled": {
+        "x1": {
+          "return": 0.019223,
+          "returns_count": 1094,
+          "sharpe": 0.242
+        },
+        "x2": {
+          "return": 0.013212,
+          "returns_count": 1094,
+          "sharpe": 0.1653
+        },
+        "x3": {
+          "return": 0.007223,
+          "returns_count": 1094,
+          "sharpe": 0.0889
+        }
+      },
+      "oos_segments": [
+        {
+          "end": "2023-07-25",
+          "label": "F1",
+          "metrics": {
+            "cagr_pct": "1.91",
+            "curve_stamps": 253,
+            "fees_usd": "6.00",
+            "final_equity": "100862.02",
+            "max_drawdown_pct": "1.98",
+            "period_start_equity": "98959.69",
+            "sharpe": "0.504",
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "1.92",
+            "turnover_pct": "387.55",
+            "utilization_pct": "1.22"
+          },
+          "stamps": 253,
+          "start": "2022-07-25"
+        },
+        {
+          "end": "2024-07-24",
+          "label": "F2",
+          "metrics": {
+            "cagr_pct": "0.0",
+            "curve_stamps": 253,
+            "fees_usd": "0.00",
+            "final_equity": "100862.02",
+            "max_drawdown_pct": "0.00",
+            "period_start_equity": "100862.02",
+            "sharpe": null,
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "0.00",
+            "turnover_pct": "0.00",
+            "utilization_pct": "0.00"
+          },
+          "stamps": 253,
+          "start": "2023-07-25"
+        },
+        {
+          "end": "2025-07-24",
+          "label": "F3",
+          "metrics": {
+            "cagr_pct": null,
+            "curve_stamps": 252,
+            "fees_usd": "0.00",
+            "final_equity": "100862.02",
+            "max_drawdown_pct": "0.00",
+            "period_start_equity": "100862.02",
+            "sharpe": null,
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "0.00",
+            "turnover_pct": "0.00",
+            "utilization_pct": "0.00"
+          },
+          "stamps": 252,
+          "start": "2024-07-24"
+        },
+        {
+          "end": "2026-11-27",
+          "label": "FINAL_OOS",
+          "metrics": {
+            "cagr_pct": "0.0",
+            "curve_stamps": 340,
+            "fees_usd": "0.00",
+            "final_equity": "100862.02",
+            "max_drawdown_pct": "0.00",
+            "period_start_equity": "100862.02",
+            "sharpe": null,
+            "stamps_skipped_pre_availability": null,
+            "total_return_pct": "0.00",
+            "turnover_pct": "0.00",
+            "utilization_pct": "0.00"
+          },
+          "stamps": 340,
+          "start": "2025-07-25"
+        }
+      ],
+      "reasons": [],
+      "statement": "SPY 低波动状态具有时序预测力：20d 实现波动(年化) <= 0.25 时持有 SPY，否则现金；检验窗口=全样本 WF（R3 分段，3 折+最终 OOS），成本压力 x1/x2/x3",
+      "symbol": "SPY",
+      "verdict": "PASS"
+    }
+  ],
+  "limitations": [
+    "raw prices, no corporate actions: no total-return/alpha claims",
+    "PIT ASSUMED (next-open availability)",
+    "EXPLORATORY basis; Holdout SEALED",
+    "全窗口结果仅标注 FULL_WINDOW_DEVELOPMENT，不参与判定"
+  ],
+  "llm_participation": "NONE — 本轮假设全部来自预注册模板；LLM 通道（DeepSeek 网关）是 Phase 3，另行审批",
+  "next_research_inputs": {
+    "falsified": [
+      {
+        "factor_name": "momentum_20d",
+        "hypothesis_id": "0127a056d7d93c52efc383603cb9372737662a5883d66cb36f5297d9a9a1a2f6",
+        "reasons": [
+          "CRITERION_FAIL:pooled_oos_return_x3=-0.016468<0"
+        ],
+        "symbol": "SPY",
+        "verdict": "FAIL"
+      },
+      {
+        "factor_name": "mean_reversion_zscore_5d",
+        "hypothesis_id": "826cb5706f97b7009777fbdfb99026e71a3bd6807b284bd178c59792e726d2d2",
+        "reasons": [
+          "CRITERION_FAIL:pooled_oos_sharpe_x1=-0.0984<=0",
+          "CRITERION_FAIL:pooled_oos_return_x3=-0.626455<0"
+        ],
+        "symbol": "QQQ",
+        "verdict": "FAIL"
+      },
+      {
+        "factor_name": "mean_reversion_zscore_5d",
+        "hypothesis_id": "47b9d16b321ddd606fe465ee75e21b200c2e478c8dc482226a584d2479f2b631",
+        "reasons": [
+          "CRITERION_FAIL:pooled_oos_sharpe_x1=-0.2288<=0",
+          "CRITERION_FAIL:pooled_oos_return_x3=-0.642019<0"
+        ],
+        "symbol": "SPY",
+        "verdict": "FAIL"
+      }
+    ],
+    "open_combinations": [],
+    "promotion_note": "PASS（HIST-EXP）的下一站是影子账户前向观察（FWD-RUN），需另行授权——本轮无任何晋升"
+  },
+  "study_id": "r7-c-line-research-cycle",
+  "study_prereg": "r7-c-line-prereg-v1",
+  "trial_budget": {
+    "cap_per_round": 12,
+    "deferred": 0,
+    "registered_this_round": 6
+  },
+  "universe": {
+    "symbols": [
+      "QQQ",
+      "SPY"
+    ],
+    "window_end": "2026-11-27",
+    "window_start": "2020-07-27"
+  },
+  "verdict_distribution": {
+    "FAIL": 3,
+    "INCONCLUSIVE": 0,
+    "PASS": 3
+  },
+  "walk_forward": {
+    "final_oos_start": "2025-07-25",
+    "folds": [
+      {
+        "id": "F1",
+        "test_end": "2023-07-25",
+        "train_end": "2022-07-25"
+      },
+      {
+        "id": "F2",
+        "test_end": "2024-07-24",
+        "train_end": "2023-07-25"
+      },
+      {
+        "id": "F3",
+        "test_end": "2025-07-24",
+        "train_end": "2024-07-24"
+      }
+    ],
+    "scoring": "R3 分段方法：段首净值为基，段内费用/换手/回撤，预热不计入；固定规则无参数搜索"
+  }
+}
