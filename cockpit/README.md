@@ -1,47 +1,72 @@
-# Trading Cockpit — 只读运营控制台（R5–R7 D 线 · 阶段 1）
+# Trading Cockpit — 只读运营控制台（R5–R7 D 线 · 阶段 2：最新运行发现）
 
 单文件 HTML 运营控制台，由 `cockpit/generate.py` 从本机**真实产物**一次性生成。
 无外部 CDN、无打包器、无前端框架；页面仅依赖 Python 标准库生成（内联 CSS + 极少量内联 JS 主题切换）。
 
-## 运行方法
+## 运行方法（本机打开）
 
-```bash
-python cockpit/generate.py --out cockpit/index.html
+```powershell
+python cockpit\generate.py --out cockpit\index.html
+Start-Process cockpit\index.html
 ```
 
-然后用浏览器打开 `cockpit/index.html` 即可。数据随产物更新，重新运行同一命令刷新。
-明暗两套配色：跟随系统 `prefers-color-scheme`，亦可用右上角「明/暗」按钮切换（记忆在浏览器本地）。
-手机宽度可读（响应式网格 + 表格横向滚动）。
+## 每次运行后刷新（一条命令）
+
+```powershell
+pwsh -File cockpit\refresh.ps1            # 重新 generate + 打开 index.html
+pwsh -File cockpit\refresh.ps1 -NoOpen    # 只重新生成（供流程接线使用）
+```
+
+`refresh.ps1` 自动选择解释器（优先仓库 `.venv\Scripts\python.exe`，否则 `python`），
+生成失败时退出码 2 且不动旧报告。说明：把刷新接进 `daily_run.ps1` 的接线由主线（A 线）负责，
+本目录只交付入口；接线方式即在其流程末尾调用 `refresh.ps1 -NoOpen`。
+数据随产物更新，重新运行同一命令即刷新；生成器绝不缓存旧状态。
+
+## 最新运行发现机制（阶段 2 核心变化）
+
+生成器**不再硬编码任何运行目录**。`cockpit/discovery.py` 扫描（只列目录、不读内容）：
+
+- `C:\shutu\runs\daily_*` 与 `runs\forward_run_*\daily_cycle`（每日/包装器运行，`summary.json` 在才入选）；
+- `C:\shutu\data\merged\*`（`collection_manifest.json` 在才入选，含 `forward_YYYYMMDD[_run]`、日期目录、研究窗口基线）；
+- `C:\shutu\data\updates\*`（最新增量更新目录）；
+- `state\daily_r4\forward_evidence_*.json`、`runs\*_competition_*`、`runs\*_learning_*`、
+  `runs\first_forward_*`、`runs\cline-first-run-*`（各自取目录名时间戳最新）。
+
+排序规则：解析目录名时间戳（`daily_YYYY-MM-DD_rN`、`forward_YYYYMMDD`、`YYYYMMDD_HHMMSS`、
+`YYYYMMDD_backfill_rN`、`<前缀>_YYYYMMDD`、`research_window_<起>_<终>` 取终日），
+新者优先、目录名为确定性并列裁决；`forward_run_*` 视为当日最后一环（包装器等待行情窗口后才跑）。
+目录轮转后 Cockpit 永远跟随最新运行：页面逐区块标注所选目录名，绝不把旧运行显示为当前状态；
+发现「更新但尚未产出 summary.json」的运行目录时在告警区如实披露（本页显示的是哪个目录）。
 
 ## 只读边界声明（硬约束）
 
-- `generate.py` **只读**：JSON 走 `open(..., "r")`；SQLite 一律 `mode=ro` URI 连接；
-  唯一的写操作是输出本 HTML 报告文件（`--out`）。
+- `generate.py` + `discovery.py` **只读**：JSON 走 `open(..., "r")`；SQLite 一律 `mode=ro` URI 连接
+  （LLM 预算/调用账本 + AUTH-A 每日 GET 计数账本）；唯一的写操作是输出本 HTML 报告文件（`--out`）。
 - 不包含、不调用、不复制任何写交易状态、账本、授权状态的接口；不导入
   `oms/risk/brokers/business/strategy_learning` 等生产模块（standalone，仅标准库）。
 - 不发起任何网络请求；页面无外部资源引用。
-- `tests/realops/test_cockpit.py` 以 AST/结构断言固化上述边界（写模式仅输出报告、
-  SQLite 仅 `mode=ro`、仅标准库导入、无外部引用）。
+- `tests/realops/test_cockpit.py` 以 AST/结构断言固化上述边界（跨两个模块合计仅一处写、
+  SQLite 仅 `mode=ro`、仅标准库导入、无外部引用、无任何硬编码旧运行目录）。
 
 ## 数据源清单（全部为真实产物，区块底部同步标注证据路径）
 
-| 区块 | 数据源（真实路径） |
+| 区块 | 数据源（发现机制解析出的真实路径） |
 |---|---|
-| 1 运行状态 / 任务进度 | `C:\shutu\runs\daily_2026-11-30_r1\summary.json`、`C:\shutu\state\daily_r4\daily_state.json`、`C:\shutu\state\daily_r4\forward_evidence_20261130.json`、`C:\shutu\runs\first_forward_20261130\acceptance_evidence.json`（今晚首跑生成；此前该子区如实显示 NOT_STARTED） |
-| 2 行情与数据质量 | `C:\shutu\data\merged\research_window_2020-07-27_2026-11-27\collection_manifest.json`（窗口/行数/哈希/许可/PIT/准入） |
-| 3 策略与竞争 | `C:\shutu\runs\r4_competition_20261129\competition_report.json`（排名表、消融、walk-forward、局限性原文） |
-| 4 账户与影子 | `C:\shutu\runs\shadow\shadow_accounts.json`（存在则显示真实账户；缺失则整块 NOT_STARTED） |
-| 5 DeepSeek 状态 | `C:\shutu\state\llm\auth_states.json`（授权五状态）+ `C:\shutu\state\llm\budget.sqlite3`、`C:\shutu\state\llm\llm_calls.sqlite3`（`mode=ro` 只读统计）+ `C:\shutu\runs\cline-first-run-20261128\llm_calls.jsonl`（历史调用）。`state\llm\llm_calls.jsonl` 已迁移入 SQLite，缺失属预期并如实标注。时延/缓存命中账本无字段 → 显示 UNKNOWN，不虚构 |
-| 6 持续学习 | `C:\shutu\runs\r4_learning_20261129\learning_replay.json`（版本数/判定/状态机当前态 `LEARNING_REPLAY_VERIFIED`）。触发器未接入日循环 → 如实标注；页面上的 DUE/NOT_DUE 为 preregistered 规则（`src/trading_lab/strategy_learning/trigger.py`）对真实 `train_end` 的**推演**，明确标注、不落任何状态 |
+| 1 运行状态 / 任务进度 | 最新 `runs\daily_*` / `runs\forward_run_*\daily_cycle` 的 `summary.json` + `state\daily_r4\daily_state.json` + 最新 `forward_evidence_*.json` + 最新 `first_forward_*` 的 `acceptance_evidence.json`（缺失子区如实 NOT_STARTED） |
+| 2 行情与数据质量 | 最新 `data\merged\*` 的 `collection_manifest.json`（窗口/行数/哈希/许可/PIT/准入）+ 其 `merge-report.json`（合并输入与冲突披露）+ 最新 `data\updates\*` 增量目录 + `state\market_data\daily_requests.sqlite3`（AUTH-A 每日 GET 计数，`mode=ro`，RESERVED 按全额请求保守计入、COMPLETED 按实际花费计入——与账本 `used()` 同规则） |
+| 3 策略与竞争 | 最新 `runs\*_competition_*` 的 `competition_report.json`（排名表、消融、walk-forward、局限性原文） |
+| 4 账户与影子 | `runs\shadow\shadow_accounts.json`（存在则显示真实账户；缺失则整块 NOT_STARTED） |
+| 5 DeepSeek 状态 | `state\llm\auth_states.json`（授权五状态）+ `state\llm\budget.sqlite3`、`state\llm\llm_calls.sqlite3`（`mode=ro` 统计）+ 最新 `cline-first-run-*` 历史调用。`state\llm\llm_calls.jsonl` 已迁移入 SQLite，缺失属预期并如实标注。时延/缓存命中账本无字段 → 显示 UNKNOWN，不虚构 |
+| 6 持续学习 | `state\learning\versions.json`（日循环真实登记：版本数/最新 train_end；缺失 = NOT_STARTED，NOT_DUE 不写状态属如实缺失）+ 最新 `runs\*_learning_*` 的 `learning_replay.json`（历史回放）。触发器已挂载日循环（-Learning）；页面上的 DUE/NOT_DUE 为 preregistered 规则对真实 `train_end` 的**推演**，明确标注、不落任何状态 |
 | 7 Champion–Challenger | 生命周期机制未实现（R6-B 缺口）→ 区块状态 NOT_STARTED；仅展示研究窗口历史排名与消融结论作参考（非前向、非正式选举） |
-| 8 异常与告警 | 由全部数据源探测结果实时汇总（准入 blockers、首跑 exit=1 记录、缺失文件、failures 计数、诚实性标注原文） |
+| 8 异常与告警 | 由全部数据源探测结果实时汇总（准入 blockers、前向 exit 记录、缺失文件、failures 计数、诚实性标注原文、更新但未完成的运行目录披露） |
 | 9 里程碑与阻塞 | `docs/plans/R5-R7_master_plan.md` §1/§3 静态表 + 各产物存在性/真实状态实时映射；`acceptance_evidence.json` 缺失 → 调度审批如实显示「待批」 |
 
 ## 诚实性规则
 
-- 数据 100% 来自上表真实文件；每个数字要么逐字来自产物，要么是对产物的计数，
-  要么是明确标注的规则推演。测试 `test_no_fabricated_metric_values` 会把渲染 HTML 中
-  的全部数值与源文件内容逐一比对（生成时间戳除外，以 `data-exempt` 显式豁免）。
+- 数据 100% 来自真实文件；每个数字要么逐字来自产物，要么是对产物的计数，
+  要么是明确标注的规则推演。测试 `test_no_fabricated_metric_values`（夹具版 + 真实数据版）
+  会把渲染 HTML 中的全部数值与源文件内容逐一比对（生成时间戳除外，以 `data-exempt` 显式豁免）。
 - 文件不存在 → 对应区块/子区显示 `NOT_STARTED` / `UNKNOWN` / 等待数据，绝不放占位指标。
 - 单区块读取或渲染失败时整块降级为「UNKNOWN/渲染失败」并注明原因，不拖垮整页。
 
@@ -51,5 +76,5 @@ python cockpit/generate.py --out cockpit/index.html
 python -m pytest tests/realops/test_cockpit.py -v
 ```
 
-真实路径存在时额外执行「无虚构数值」校验；路径不存在时相关用例 `pytest.skip`，
-缺失文件用例（tmp 目录注入）始终执行。
+核心用例以临时目录夹具离线运行（发现/轮转/NOT_STARTED/AUTH-A 计数/无虚构数值）；
+`C:\shutu` 真实产物存在时额外执行真实数据版「无虚构数值」校验，缺失时 `pytest.skip`。
