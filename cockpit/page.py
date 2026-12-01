@@ -148,7 +148,7 @@ try{localStorage.setItem('cockpit-theme',next)}catch(e){}
 
 def render_page(blocks: list[str], generated_at: str) -> str:
     title = "Shutu Trading Cockpit"
-    wide = {"competition", "milestones", "alerts"}
+    wide = {"competition", "milestones", "alerts", "r7-research"}
     sections = []
     for sec in blocks:
         for bid in wide:

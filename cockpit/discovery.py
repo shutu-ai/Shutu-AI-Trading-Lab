@@ -18,10 +18,21 @@ Discovery contract (R5-R7 D线 phase 2):
   instead of silently showing yesterday's state as current.
 - Missing roots / no candidates resolve to None — the renderer then shows
   NOT_STARTED / UNKNOWN. Nothing here raises on missing data.
+
+Phase 3 additions:
+- R7 research evidence lives in the REPO tree (artifacts/evidence/r7/...),
+  resolved against the checkout that contains this cockpit module — never a
+  hardcoded absolute path.
+- Report index: every report.html / research.html under the runs root,
+  newest filesystem mtime first (metadata, not content).
+- ``mtime_iso`` renders a file's filesystem mtime as UTC ISO — the single
+  helper both the generator and the no-fabrication test use, so displayed
+  timestamps are byte-identical to the metadata they cite.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import sqlite3
@@ -30,6 +41,7 @@ from pathlib import Path
 __all__ = [
     "SOURCE_KEYS",
     "SHUTU_ROOT",
+    "REPO_ROOT",
     "DAILY_REQUESTS_COLUMNS",
     "dir_stamp",
     "discover_sources",
@@ -42,6 +54,9 @@ __all__ = [
     "discover_latest_competition",
     "discover_latest_first_forward",
     "discover_latest_cline_run",
+    "discover_latest_r7_cycle_report",
+    "discover_report_html_files",
+    "mtime_iso",
     "read_json",
     "read_jsonl",
     "read_sqlite_rows_ro",
@@ -52,6 +67,10 @@ __all__ = [
 # Live state root (fixed roots per R4 T1.3; discovery only resolves the
 # rotating run directories underneath it).
 SHUTU_ROOT = Path(r"C:\shutu")
+
+# Repo-tree evidence root: the checkout that contains this cockpit module.
+# The R7 registry is committed evidence, so it resolves relative to here.
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _RE_DAILY = re.compile(r"^daily_(\d{4})-(\d{2})-(\d{2})(?:_r(\d+))?$")
 _RE_FORWARD_RUN = re.compile(r"^forward_run_(\d{8})$")
@@ -261,6 +280,66 @@ def discover_latest_cline_run(runs_root: Path) -> Path | None:
     return _latest(candidates)
 
 
+def discover_latest_r7_cycle_report(repo_root: Path) -> Path | None:
+    """Newest ``artifacts/evidence/r7/cycle_*/research_report.json`` in the
+    repo tree (directory-name timestamp newest, name as tie-break)."""
+    root = Path(repo_root) / "artifacts" / "evidence" / "r7"
+    candidates: list[tuple[tuple[int, ...], str, Path]] = []
+    for d in _iter_dirs(root):
+        f = d / "research_report.json"
+        stamp = dir_stamp(d.name)
+        if stamp is None or not f.is_file():
+            continue
+        candidates.append((stamp, d.name, f))
+    return _latest(candidates)
+
+
+def discover_report_html_files(
+    runs_root: Path,
+    names: tuple[str, ...] = ("report.html", "research.html"),
+    cap: int = 500,
+) -> list[Path]:
+    """Every ``report.html`` / ``research.html`` under the runs root,
+    newest filesystem mtime first (path as deterministic tie-break).
+    Filesystem mtimes are metadata, not artifact content — listing them is
+    still read-only (stat only, never opened)."""
+    root = Path(runs_root)
+    found: list[Path] = []
+    try:
+        seen: set[str] = set()
+        for name in names:
+            for p in root.rglob(name):
+                if p.is_file() and str(p) not in seen:
+                    seen.add(str(p))
+                    found.append(p)
+    except OSError:
+        return []
+
+    def _key(p: Path) -> tuple[float, str]:
+        try:
+            return (p.stat().st_mtime, str(p))
+        except OSError:
+            return (float("-inf"), str(p))
+
+    found.sort(key=_key, reverse=True)
+    return found[:cap] if cap and cap > 0 else found
+
+
+def mtime_iso(path) -> str | None:
+    """A file's filesystem mtime as UTC ISO (``...Z``), or None when the
+    file is missing/unstattable. Single shared formatter so the generator,
+    the evidence annotations and the no-fabrication test all cite the
+    identical metadata string."""
+    if path is None:
+        return None
+    try:
+        mtime = Path(path).stat().st_mtime
+    except OSError:
+        return None
+    return dt.datetime.fromtimestamp(mtime, tz=dt.timezone.utc) \
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 SOURCE_KEYS: tuple[str, ...] = (
     # rotating run slots (None = no candidate found)
     "daily_run_dir", "daily_summary", "forward_evidence",
@@ -273,12 +352,19 @@ SOURCE_KEYS: tuple[str, ...] = (
     "daily_state", "learning_versions", "learning_versions_dir",
     "daily_requests_sqlite", "shadow_accounts",
     "auth_states", "budget_sqlite", "llm_calls_sqlite", "llm_calls_jsonl",
+    # phase 3: learning degradation + challenger state (fixed paths)
+    "degradation_daily", "challenger_state",
+    # phase 3: R7 research evidence (repo tree, relative to this module)
+    "r7_registry_dir", "r7_hypotheses", "r7_experiments", "r7_cycle_report",
+    # phase 3: report index (stat-only listing of runs-tree reports)
+    "report_html_index",
     # disclosure slot: names of newer run dirs without a summary yet
     "newer_incomplete_runs",
 )
 
 
-def discover_sources(shutu_root: Path = SHUTU_ROOT) -> dict[str, Path | list[str] | None]:
+def discover_sources(shutu_root: Path = SHUTU_ROOT,
+                     *, repo_root: Path | None = None) -> dict[str, Path | list[str] | None]:
     """Resolve every cockpit source slot for the given state root.
 
     Rotating slots resolve to the newest artifact-bearing directory (or a
@@ -286,8 +372,12 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT) -> dict[str, Path | list[str
     their fixed path under ``shutu_root`` (existence is checked by the
     renderer). ``newer_incomplete_runs`` carries the names of run
     directories newer than the selected one that have no summary yet.
+    R7 evidence resolves against ``repo_root`` (default: the checkout that
+    contains this module). ``report_html_index`` is the mtime-sorted
+    report.html / research.html listing under the runs root.
     """
     shutu_root = Path(shutu_root)
+    repo = Path(repo_root) if repo_root is not None else REPO_ROOT
     runs = shutu_root / "runs"
     state = shutu_root / "state"
     data = shutu_root / "data"
@@ -297,6 +387,7 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT) -> dict[str, Path | list[str
     updates = discover_latest_updates(data / "updates")
     ff_dir = discover_latest_first_forward(runs)
     cline = discover_latest_cline_run(runs)
+    r7_registry = repo / "artifacts" / "evidence" / "r7" / "registry"
 
     return {
         "daily_run_dir": run_dir,
@@ -322,6 +413,13 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT) -> dict[str, Path | list[str
         "budget_sqlite": state / "llm" / "budget.sqlite3",
         "llm_calls_sqlite": state / "llm" / "llm_calls.sqlite3",
         "llm_calls_jsonl": state / "llm" / "llm_calls.jsonl",
+        "degradation_daily": state / "learning" / "degradation_daily.json",
+        "challenger_state": state / "learning" / "challenger.json",
+        "r7_registry_dir": r7_registry,
+        "r7_hypotheses": r7_registry / "hypotheses.jsonl",
+        "r7_experiments": r7_registry / "experiments.jsonl",
+        "r7_cycle_report": discover_latest_r7_cycle_report(repo),
+        "report_html_index": discover_report_html_files(runs),
         "newer_incomplete_runs": discover_newer_incomplete_runs(
             runs, run_dir.name if run_dir else None),
     }

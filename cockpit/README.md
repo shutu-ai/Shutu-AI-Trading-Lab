@@ -1,4 +1,4 @@
-# Trading Cockpit — 只读运营控制台（R5–R7 D 线 · 阶段 2：最新运行发现）
+# Trading Cockpit — 只读运营控制台（R5–R7 D 线 · 阶段 3：心跳 / 退化 / Challenger / R7 研究 / 报告索引）
 
 单文件 HTML 运营控制台，由 `cockpit/generate.py` 从本机**真实产物**一次性生成。
 无外部 CDN、无打包器、无前端框架；页面仅依赖 Python 标准库生成（内联 CSS + 极少量内联 JS 主题切换）。
@@ -21,6 +21,36 @@ pwsh -File cockpit\refresh.ps1 -NoOpen    # 只重新生成（供流程接线使
 生成失败时退出码 2 且不动旧报告。说明：把刷新接进 `daily_run.ps1` 的接线由主线（A 线）负责，
 本目录只交付入口；接线方式即在其流程末尾调用 `refresh.ps1 -NoOpen`。
 数据随产物更新，重新运行同一命令即刷新；生成器绝不缓存旧状态。
+
+## 运行后自动刷新入口（阶段 3，供 A 线接线）
+
+```powershell
+pwsh -File cockpit\post_run_refresh.ps1        # 重新生成（默认不弹浏览器）
+pwsh -File cockpit\post_run_refresh.ps1 -Open  # 重新生成并打开页面
+```
+
+`post_run_refresh.ps1` 是 `refresh.ps1` 的薄封装（复用同一生成入口，退出码 0/2 原样透传），
+专为流程尾部接线交付：A 线 `daily_run.ps1` 的所有者在其主线末尾（全部产物落盘之后）加一行
+
+```powershell
+pwsh -File cockpit\post_run_refresh.ps1
+```
+
+即可让 Cockpit 每次日循环后自动刷新。本目录不改任何 A 线文件；建议 A 线以 fail-soft
+方式调用（Cockpit 刷新失败不拖垮日循环主流程）。
+
+## 阶段 3 新增区块（全部只读、全部可溯源）
+
+| 区块 | 数据源与规则 |
+|---|---|
+| 心跳与最后更新（heartbeat） | `state\daily_r4\daily_state.json` 的文件系统 mtime + `cycle_counter`/`completed_cycles`/`blocked_cycles` 计数 + 最新 `forward_evidence_*.json` 的 mtime。规则（页面声明式标注）：最新更新距今 **>48h** 判 `STALE (last: <ts>)`（恰好 48h 不算）；无任何数据显示 `NOT_STARTED`。mtime 为文件系统元数据（UTC），由 `discovery.mtime_iso` 统一渲染，生成器与无虚构测试共用同一字符串 |
+| 学习退化（degradation） | `state\learning\degradation_daily.json` **存在才显示**（任意生产者字段按 status 芯片 + 标量 kv + 列表原文渲染，不发明结构）；`versions.json` 的 `degradation_last` 与按版本附着的 `degradation` 字段 → `OK / DEGRADED / NOT_EVALUABLE` 芯片；登记存在但无退化字段 → `UNKNOWN`（不虚构状态）；登记缺失 → `NOT_STARTED` |
+| Champion–Challenger（升级） | `state\learning\challenger.json`（`challenger_state_v1`）：`CHALLENGER_LEADING / INCUMBENT_LEADING / INSUFFICIENT_DATA` 状态芯片 + 双方 sharpe + 比较窗口 + 判定依据与「仅记录、禁止自动晋升」原文 + 判定历史（最新 10 条）；**文件缺失 = NOT_STARTED**。研究窗口历史排名保留为标注参考（非前向） |
+| R7 研究闭环（r7-research） | 仓库内 `artifacts\evidence\r7\registry\hypotheses.jsonl` + `experiments.jsonl`（append-only，每假设取最新登记）：`HYPOTHESIZED / PASS / FAIL / INCONCLUSIVE` 计数芯片 + 假设生命周期表（含失败原因原文）；`artifacts\evidence\r7\cycle_*\research_report.json`（目录名时间戳最新）的 `next_research_inputs`：被证伪方向（原因原文）、未测组合数、晋升边界原文。登记与报告均缺失 = `NOT_STARTED` |
+| 历史报告索引（report-index） | 枚举 `C:\shutu\runs\` 树下全部 `report.html` / `research.html`（stat-only，不读内容），按 mtime 新者优先列出（目录、文件名、mtime）；链接为**相对路径**（相对本 HTML 所在目录，本机可直接打开）；空 = `NOT_STARTED`；超过 50 份只显示最新 50 并如实披露总数 |
+
+R7 证据路径解析：`artifacts/evidence/r7` 相对**包含本 cockpit 模块的检出根**（无硬编码绝对路径）。
+
 
 ## 最新运行发现机制（阶段 2 核心变化）
 

@@ -25,15 +25,40 @@ Pinned contracts:
   module or network imports.
 - Refresh entrypoint: cockpit/refresh.ps1 regenerates the report and opens
   it; README documents the one-command refresh and the manual open commands.
+- Phase 3 contracts:
+  * heartbeat block — daily_state.json mtime + cycle counts + the newest
+    forward-evidence mtime; >48h without updates renders STALE (last: ts),
+    no data renders NOT_STARTED. Filesystem mtimes are real metadata and
+    must round-trip through the same mtime_iso helper in the generator and
+    the no-fabrication corpus.
+  * degradation block — state/learning/degradation_daily.json is shown ONLY
+    when the file exists; versions.json degradation fields render as
+    OK / DEGRADED / NOT_EVALUABLE chips; a register without degradation
+    fields renders UNKNOWN (no invented status).
+  * challenger block — state/learning/challenger.json renders the real
+    competition (CHALLENGER_LEADING / INCUMBENT_LEADING / INSUFFICIENT_DATA
+    + both Sharpes + the verbatim no-auto-promotion note); missing file =
+    NOT_STARTED.
+  * R7 research block — artifacts/evidence/r7/registry/*.jsonl counts
+    (HYPOTHESIZED / PASS / FAIL / INCONCLUSIVE) plus the newest cycle
+    report's next_research_inputs; nothing registered = NOT_STARTED.
+  * report index block — report.html / research.html files under the runs
+    root with mtimes, newest first, linked by RELATIVE href (opens on this
+    machine); none found = NOT_STARTED.
+  * post_run_refresh.ps1 — thin wiring entrypoint that reuses refresh.ps1
+    (defaults to -NoOpen for flow tails); README documents the handoff to
+    the A-line daily_run.ps1 owner.
 """
 
 from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -57,8 +82,9 @@ _SPEC.loader.exec_module(cockpit_generate)  # noqa: E402
 mod = cockpit_generate
 
 EXPECTED_BLOCK_IDS = [
-    "run-status", "data-quality", "competition", "shadow", "deepseek",
-    "learning", "champion", "alerts", "milestones",
+    "run-status", "heartbeat", "data-quality", "competition", "shadow",
+    "deepseek", "degradation", "learning", "champion", "r7-research",
+    "alerts", "report-index", "milestones",
 ]
 
 COCKPIT_SOURCES = sorted((REPO_ROOT / "cockpit").glob("*.py"))
@@ -208,10 +234,204 @@ def make_versions_register(path: Path, versions: list[dict]) -> None:
     path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
 
 
+# ---------------------------------------------------------------------------
+# Phase 3 fixtures (heartbeat / degradation / challenger / r7 / report index)
+# ---------------------------------------------------------------------------
+
+
+def make_daily_state(root: Path, *, completed: int = 0, blocked: int = 1,
+                     cycle_counter: int = 1) -> Path:
+    p = root / "state" / "daily_r4" / "daily_state.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema": "daily-state-v2",
+        "strategy_version": "V2",
+        "halted": False,
+        "cycle_counter": cycle_counter,
+        "completed_cycles": [{"cycle_id": f"c{i}"} for i in range(completed)],
+        "blocked_cycles": [{"cycle_id": f"b{i}"} for i in range(blocked)],
+    }
+    p.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    return p
+
+
+def make_forward_evidence(root: Path, name: str = "forward_evidence_20261130.json") -> Path:
+    p = root / "state" / "daily_r4" / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"forward_run_evidence": {"runs": []}}), encoding="utf-8")
+    return p
+
+
+def set_mtime(path: Path, *, hours_ago: float) -> None:
+    ts = time.time() - hours_ago * 3600.0
+    os.utime(path, (ts, ts))
+
+
+def make_degradation_daily(path: Path, *, status: str = "OK") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema": "degradation-daily-v1",
+        "as_of": "2026-12-01",
+        "status": status,
+        "version": "v-test0001",
+        "reasons": [],
+        "evaluated_at": "2026-12-01T09:00:00+00:00",
+    }
+    path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    return path
+
+
+def make_versions_with_degradation(path: Path, *, status: str = "OK") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    note = {"version": "v-prev0001", "status": status,
+            "reason": "sharpe window check on the closed application period",
+            "applied_window": ["2026-10-31", "2026-11-30"],
+            "evaluated_at": "2026-12-01T09:00:00+00:00"}
+    versions = [
+        {"version": "v-new00001", "method": "anti-vol-blend-v1",
+         "train_end": "2026-11-30", "weights": {"QQQ": 0.5, "SPY": 0.5}},
+        {**{"version": "v-prev0001", "method": "anti-vol-blend-v1",
+            "train_end": "2026-10-31", "weights": {"QQQ": 0.5, "SPY": 0.5}},
+         "degradation": note},
+    ]
+    payload = {"schema": "learning-versions-v1",
+               "learning_method": "anti-vol-blend-v1",
+               "versions": versions, "degradation_last": note}
+    path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    return path
+
+
+def make_challenger_state(path: Path, *, status: str = "CHALLENGER_LEADING",
+                          challenger_sharpe: float | None = 0.42,
+                          incumbent_sharpe: float | None = 0.17,
+                          history: list[dict] | None = None) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema": "challenger_state_v1",
+        "as_of": "2026-12-01",
+        "updated_at": "2026-12-01T09:00:00+00:00",
+        "status": status,
+        "reason": (f"trailing 20-day Sharpe: challenger {challenger_sharpe} "
+                   f"vs incumbent {incumbent_sharpe} -> {status}"),
+        "window_days": 20,
+        "evaluation_days": 20,
+        "comparison_window": ["2026-11-01", "2026-11-28"],
+        "challenger": {"id": "learning_blend", "version": "v-new00001",
+                       "sharpe": challenger_sharpe},
+        "incumbent": {"id": "core_satellite_70_30", "sharpe": incumbent_sharpe},
+        "promotion": ("PROHIBITED: this competition only RECORDS status — "
+                      "auto-promotion is disabled"),
+        "history": history if history is not None else [
+            {"as_of": "2026-12-01", "status": status,
+             "challenger_sharpe": challenger_sharpe,
+             "incumbent_sharpe": incumbent_sharpe, "evaluation_days": 20}],
+    }
+    path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    return path
+
+
+def _hyp_record(seq: int, hid: str, factor: str, symbol: str, *,
+                status: str = "HYPOTHESIZED", verdict: str | None = None,
+                reasons: list[str] | None = None) -> dict:
+    return {"seq": seq, "digest": f"d{seq}" * 4, "prev_digest": "GENESIS",
+            "hypothesis_id": hid, "factor_name": factor, "symbol": symbol,
+            "statement": f"{symbol} {factor} statement",
+            "status": status, "verdict": verdict, "reasons": reasons or [],
+            "note": "", "ts_utc": f"2026-12-01T08:10:0{seq}.000000+00:00",
+            "evidence_path": ""}
+
+
+def _exp_record(seq: int, hid: str, factor: str, verdict: str) -> dict:
+    return {"seq": seq, "hypothesis_id": hid, "factor_name": factor,
+            "verdict": verdict, "note": f"note {seq}",
+            "evidence_path": f"evidence/{hid}.json",
+            "ts_utc": f"2026-12-01T08:20:0{seq}.000000+00:00",
+            "digest": f"e{seq}" * 4, "prev_digest": "GENESIS"}
+
+
+def make_r7_registry(registry_dir: Path, *, hypotheses: list[dict],
+                     experiments: list[dict]) -> Path:
+    registry_dir.mkdir(parents=True, exist_ok=True)
+    hp = registry_dir / "hypotheses.jsonl"
+    ep = registry_dir / "experiments.jsonl"
+    hp.write_text("".join(json.dumps(h) + "\n" for h in hypotheses),
+                  encoding="utf-8")
+    ep.write_text("".join(json.dumps(e) + "\n" for e in experiments),
+                  encoding="utf-8")
+    return registry_dir
+
+
+def default_r7_records() -> tuple[list[dict], list[dict]]:
+    """3 hypotheses (1 archived-FAIL, 1 validated-PASS, 1 still HYPOTHESIZED)
+    and 2 experiment verdicts (PASS + FAIL)."""
+    h_fail = "aaaa0001", "momentum_20d", "QQQ"
+    h_pass = "bbbb0002", "mean_reversion_zscore_5d", "SPY"
+    h_open = "cccc0003", "momentum_20d", "SPY"
+    hypotheses = [
+        _hyp_record(1, *h_fail, status="HYPOTHESIZED"),
+        _hyp_record(2, *h_pass, status="HYPOTHESIZED"),
+        _hyp_record(3, *h_open, status="HYPOTHESIZED"),
+        _hyp_record(4, *h_fail, status="ARCHIVED", verdict="FAIL",
+                    reasons=["OOS_SHARPE_BELOW_FLOOR"]),
+        _hyp_record(5, *h_pass, status="VALIDATED", verdict="PASS"),
+    ]
+    experiments = [
+        _exp_record(1, h_fail[0], h_fail[1], "FAIL"),
+        _exp_record(2, h_pass[0], h_pass[1], "PASS"),
+    ]
+    return hypotheses, experiments
+
+
+def make_r7_cycle(root: Path, name: str = "cycle_20261215") -> Path:
+    d = root / "artifacts" / "evidence" / "r7" / name
+    d.mkdir(parents=True, exist_ok=True)
+    report = {
+        "study_id": "r7-c-line-research-cycle",
+        "conclusion_label": "HIST-EXP-UNVERIFIED",
+        "honesty_note": "历史实验 ≠ 策略有效性",
+        "llm_participation": "NONE",
+        "trial_budget": {"cap_per_round": 12, "registered_this_round": 3,
+                         "deferred": 0},
+        "universe": {"symbols": ["QQQ", "SPY"],
+                     "window_start": "2020-07-27", "window_end": "2026-11-27"},
+        "verdict_distribution": {"PASS": 1, "FAIL": 1, "INCONCLUSIVE": 0},
+        "hypotheses": [],
+        "next_research_inputs": {
+            "falsified": [
+                {"hypothesis_id": "aaaa0001", "factor_name": "momentum_20d",
+                 "symbol": "QQQ", "verdict": "FAIL",
+                 "reasons": ["OOS_SHARPE_BELOW_FLOOR"]},
+            ],
+            "open_combinations": [
+                {"factor_name": "momentum_20d", "symbol": "SPY",
+                 "hypothesis_id": "cccc0003"},
+            ],
+            "promotion_note": "PASS 的下一站是影子账户前向观察，需另行授权",
+        },
+        "limitations": ["raw prices, no corporate actions"],
+    }
+    (d / "research_report.json").write_text(json.dumps(report, indent=1),
+                                            encoding="utf-8")
+    return d
+
+
+def make_report_files(root: Path,
+                      entries: list[tuple[str, str]]) -> list[Path]:
+    """entries: (run_dir_name, html_filename) created under root/runs/."""
+    out = []
+    for dir_name, fname in entries:
+        p = root / "runs" / dir_name / fname
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("<html><body>report</body></html>", encoding="utf-8")
+        out.append(p)
+    return out
+
+
 def base_sources(root: Path) -> dict[str, Path | None]:
     """A coherent fixture source map over a tmp tree (all rotating slots set
-    to what discovery would find in that tree; stable slots point inside it)."""
-    return discovery_mod.discover_sources(root)
+    to what discovery would find in that tree; stable slots — including the
+    repo-tree R7 evidence — point inside it, fully hermetic)."""
+    return discovery_mod.discover_sources(root, repo_root=root)
 
 
 # ---------------------------------------------------------------------------
@@ -332,11 +552,14 @@ def test_discover_sources_composes_fixture_root(tmp_path):
 def test_missing_sources_render_not_started_blocks():
     html = mod.generate_html(sources=_all_none_sources(), generated_at="FIXED")
     statuses = _sections(html)
-    assert set(statuses) == set(EXPECTED_BLOCK_IDS), "all nine blocks must still render"
+    assert set(statuses) == set(EXPECTED_BLOCK_IDS), "all blocks must still render"
     assert statuses["shadow"] == "NOT_STARTED"
     assert statuses["run-status"] == "NOT_STARTED"
-    for bid in ("data-quality", "competition", "learning", "champion"):
+    for bid in ("data-quality", "competition", "learning"):
         assert statuses[bid] == "UNKNOWN", (bid, statuses[bid])
+    for bid in ("heartbeat", "degradation", "r7-research", "report-index",
+                "champion"):
+        assert statuses[bid] == "NOT_STARTED", (bid, statuses[bid])
     assert "NOT_STARTED" in html
     assert "等待数据" in html
 
@@ -506,7 +729,8 @@ def test_readonly_and_independence_guarantees():
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
         allowed = {"__future__", "argparse", "datetime", "html", "json",
-                   "re", "sqlite3", "pathlib", "discovery", "page", "sys"}
+                   "os", "re", "sqlite3", "pathlib", "discovery", "page",
+                   "sys"}
         unexpected = imported - allowed
         assert not unexpected, f"{py.name}: unexpected imports: {unexpected}"
 
@@ -579,12 +803,20 @@ def _corpus_parts(src: dict[str, Path | None]) -> list[str]:
         if path is None:
             continue
         if isinstance(path, list):
-            parts.extend(path)  # disclosed run-directory names are real names
+            # disclosed run-directory names / report-index entries are real;
+            # the index entries carry filesystem mtimes the page may show
+            for item in path:
+                ip = Path(item)
+                parts.append(str(ip))
+                if ip.exists() and ip.is_file():
+                    parts.append(discovery_mod.mtime_iso(ip) or "")
             continue
         parts.append(str(path))
         p = Path(path)
         if not p.exists() or p.is_dir():
             continue
+        # filesystem mtimes are real, sourceable metadata the page may display
+        parts.append(discovery_mod.mtime_iso(p) or "")
         if p.suffix == ".sqlite3":
             parts.append(_dump_sqlite_all_tables(p))
         else:
@@ -604,6 +836,7 @@ def _assert_no_fabrication(src: dict[str, Path | None], html: str) -> None:
     visible = html_lib.unescape(visible)
 
     derived: set[str] = {str(mod.TRIGGER_MIN_GAP_DAYS)}
+    derived |= {str(mod.HEARTBEAT_STALE_HOURS), str(mod.REPORT_INDEX_CAP)}
     # counts derived from real sources are allowed (rank/index columns, sums)
     req = src.get("daily_requests_sqlite")
     if req is not None and Path(req).exists():
@@ -613,6 +846,47 @@ def _assert_no_fabrication(src: dict[str, Path | None], html: str) -> None:
         derived |= {str(u["reserved_rows"]) for u in usage}
         derived |= {str(u["completed_rows"]) for u in usage}
         derived |= {str(len(rows)), str(len(usage))}
+    ds = src.get("daily_state")
+    if ds is not None and Path(ds).exists():
+        try:
+            dstate = json.loads(Path(ds).read_text(encoding="utf-8"))
+        except ValueError:
+            dstate = {}
+        derived |= {str(len(dstate.get("completed_cycles") or [])),
+                    str(len(dstate.get("blocked_cycles") or []))}
+        cc = dstate.get("cycle_counter")
+        if cc is not None:
+            derived.add(str(cc))
+    hyp = src.get("r7_hypotheses")
+    if hyp is not None and Path(hyp).exists():
+        rows, _ = mod.read_jsonl(Path(hyp))
+        latest: dict[str, dict] = {}
+        for r in rows:
+            hid = str(r.get("hypothesis_id"))
+            if hid and hid != "None":
+                latest[hid] = r
+        derived |= {str(len(rows)), str(len(latest))}
+        derived |= {str(i) for i in range(len(latest) + 1)}
+        derived.add(str(sum(1 for r in latest.values()
+                            if r.get("status") == "HYPOTHESIZED")))
+    exps = src.get("r7_experiments")
+    if exps is not None and Path(exps).exists():
+        rows, _ = mod.read_jsonl(Path(exps))
+        derived |= {str(len(rows))}
+        derived |= {str(i) for i in range(len(rows) + 1)}
+        for verdict in ("PASS", "FAIL", "INCONCLUSIVE"):
+            derived.add(str(sum(1 for r in rows if r.get("verdict") == verdict)))
+    idx = src.get("report_html_index") or []
+    derived |= {str(len(idx))}
+    derived |= {str(i) for i in range(len(idx) + 1)}
+    chal = src.get("challenger_state")
+    if chal is not None and Path(chal).exists():
+        try:
+            ch = json.loads(Path(chal).read_text(encoding="utf-8"))
+        except ValueError:
+            ch = {}
+        derived |= {str(len(ch.get("history") or []))}
+        derived |= {str(i) for i in range(min(10, len(ch.get("history") or [])) + 1)}
     for key, inner in (("competition_report", "ranking"),
                        ("learning_replay", "versions")):
         p = src.get(key)
@@ -730,3 +1004,298 @@ def test_discovery_module_never_imports_production_modules():
                   "from risk", "from brokers", "import requests",
                   "urllib", "http.client", "socket"):
         assert token not in src, f"discovery.py must stay standalone: {token}"
+
+
+# ---------------------------------------------------------------------------
+# 13. Phase 3 — heartbeat (mtime + cycles + forward evidence, 48h staleness)
+# ---------------------------------------------------------------------------
+
+
+def test_mtime_iso_shapes_and_missing():
+    import datetime as dt
+    p = Path(REPO_ROOT / "cockpit" / "discovery.py")
+    iso = discovery_mod.mtime_iso(p)
+    assert iso is not None and iso.endswith("Z") and "T" in iso
+    dt.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")
+    assert discovery_mod.mtime_iso(p.parent / "nope.json") is None
+    assert discovery_mod.mtime_iso(None) is None
+
+
+def test_heartbeat_verdict_rule():
+    now = 1_000_000_000.0
+    assert mod.heartbeat_verdict(None, now) == "NOT_STARTED"
+    assert mod.heartbeat_verdict(now - 47 * 3600, now) == "FRESH"
+    assert mod.heartbeat_verdict(now - mod.HEARTBEAT_STALE_HOURS * 3600, now) \
+        == "FRESH", "exactly 48h is not yet stale (超 48h 才 STALE)"
+    assert mod.heartbeat_verdict(now - mod.HEARTBEAT_STALE_HOURS * 3600 - 1,
+                                 now) == "STALE"
+
+
+def test_heartbeat_block_renders_mtimes_and_cycle_counts(tmp_path):
+    state = make_daily_state(tmp_path, completed=2, blocked=1, cycle_counter=3)
+    fwd = make_forward_evidence(tmp_path)
+    set_mtime(state, hours_ago=2)
+    set_mtime(fwd, hours_ago=3)
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    hb = re.search(r'<section class="block[^"]*" id="heartbeat".*?</section>',
+                   html, re.S).group(0)
+    assert "FRESH" in hb
+    assert "daily_state.json" in hb and "cycle_counter" in hb
+    assert "forward_evidence_20261130.json" in hb
+    # counts straight from daily_state.json
+    assert ">3<" in hb  # cycle_counter
+    assert ">2<" in hb  # completed cycles
+    assert ">1<" in hb  # blocked cycles
+
+
+def test_heartbeat_block_stale_after_48h(tmp_path):
+    state = make_daily_state(tmp_path)
+    make_forward_evidence(tmp_path)
+    set_mtime(state, hours_ago=72)
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    hb = re.search(r'<section class="block[^"]*" id="heartbeat".*?</section>',
+                   html, re.S).group(0)
+    assert "STALE" in hb, "72h-old state must render STALE"
+    assert "48" in hb, "the declared staleness threshold must be disclosed"
+    iso = discovery_mod.mtime_iso(state)
+    assert iso in hb, "STALE (last: <ts>) must carry the real mtime"
+
+
+def test_heartbeat_block_not_started_without_sources():
+    html = mod.generate_html(sources=_all_none_sources(), generated_at="FIXED")
+    hb = re.search(r'<section class="block[^"]*" id="heartbeat".*?</section>',
+                   html, re.S).group(0)
+    assert "NOT_STARTED" in hb
+
+
+# ---------------------------------------------------------------------------
+# 14. Phase 3 — degradation display (OK / DEGRADED / NOT_EVALUABLE chips)
+# ---------------------------------------------------------------------------
+
+
+def test_degradation_renders_when_sources_exist(tmp_path):
+    make_degradation_daily(tmp_path / "state" / "learning" / "degradation_daily.json",
+                           status="DEGRADED")
+    make_versions_with_degradation(
+        tmp_path / "state" / "learning" / "versions.json", status="OK")
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    dg = re.search(r'<section class="block[^"]*" id="degradation".*?</section>',
+                   html, re.S).group(0)
+    assert "DEGRADED" in dg, "degradation_daily status must chip verbatim"
+    assert "OK" in dg, "degradation_last chip from versions.json"
+    assert "degradation_daily.json" in dg and "versions.json" in dg
+    assert "v-prev0001" in dg, "the evaluated version must be named"
+
+
+def test_degradation_missing_sources_are_honest(tmp_path):
+    make_daily_run(tmp_path, "daily_2026-11-30_r1", cycle_id="r1")
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    dg = re.search(r'<section class="block[^"]*" id="degradation".*?</section>',
+                   html, re.S).group(0)
+    assert "NOT_STARTED" in dg
+    assert "degradation_daily.json" in dg, "probed path disclosed"
+    assert "versions.json" in dg
+
+
+def test_degradation_register_without_fields_is_unknown(tmp_path):
+    # register exists but predates degradation fields → UNKNOWN, no invented status
+    make_versions_register(
+        tmp_path / "state" / "learning" / "versions.json",
+        [{"version": "v-plain01", "train_end": "2026-10-31"}])
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    dg = re.search(r'<section class="block[^"]*" id="degradation".*?</section>',
+                   html, re.S).group(0)
+    assert "UNKNOWN" in dg
+    assert "DEGRADED" not in dg and "NOT_EVALUABLE" not in dg
+
+
+def test_degradation_daily_entries_table_rendered(tmp_path):
+    # observed real producer shape: top-level summary + a list of per-day
+    # note dicts, each carrying its own status — rendered as a verbatim table
+    path = tmp_path / "state" / "learning" / "degradation_daily.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "as_of": "2024-09-17",
+        "evaluated_at": "2026-12-01T12:50:03+00:00",
+        "reason": "no return stream exists yet (EMPTY_SHADOW_STREAM)",
+        "entries": [
+            {"as_of": "2024-09-17", "status": "NOT_EVALUABLE",
+             "version": None, "applied_days": 0,
+             "stream_source": "shadow_learning_blend_engine_flow"},
+            {"as_of": "2024-09-18", "status": "OK",
+             "version": "v-abc00001", "applied_days": 20,
+             "stream_source": "shadow_learning_blend_engine_flow"},
+        ],
+    }
+    path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    dg = re.search(r'<section class="block[^"]*" id="degradation".*?</section>',
+                   html, re.S).group(0)
+    assert "NOT_EVALUABLE" in dg and ">OK<" in dg, "per-entry status chips"
+    assert "shadow_learning_blend_engine_flow" in dg, "fields verbatim"
+    assert "EMPTY_SHADOW_STREAM" in dg, "top-level reason verbatim"
+    assert "v-abc00001" in dg
+
+
+# ---------------------------------------------------------------------------
+# 15. Phase 3 — challenger real competition
+# ---------------------------------------------------------------------------
+
+
+def test_challenger_renders_real_competition(tmp_path):
+    make_challenger_state(
+        tmp_path / "state" / "learning" / "challenger.json",
+        status="CHALLENGER_LEADING", challenger_sharpe=0.42, incumbent_sharpe=0.17)
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    ch = re.search(r'<section class="block[^"]*" id="champion".*?</section>',
+                   html, re.S).group(0)
+    assert "CHALLENGER_LEADING" in ch
+    assert "0.42" in ch and "0.17" in ch, "both Sharpes must render"
+    assert "learning_blend" in ch and "core_satellite_70_30" in ch
+    assert "PROHIBITED" in ch, "the no-auto-promotion note must render verbatim"
+
+
+def test_challenger_insufficient_data_renders(tmp_path):
+    make_challenger_state(
+        tmp_path / "state" / "learning" / "challenger.json",
+        status="INSUFFICIENT_DATA", challenger_sharpe=None, incumbent_sharpe=None)
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    ch = re.search(r'<section class="block[^"]*" id="champion".*?</section>',
+                   html, re.S).group(0)
+    assert "INSUFFICIENT_DATA" in ch
+
+
+def test_challenger_missing_is_not_started(tmp_path):
+    make_daily_run(tmp_path, "daily_2026-11-30_r1", cycle_id="r1")
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    ch = re.search(r'<section class="block[^"]*" id="champion".*?</section>',
+                   html, re.S).group(0)
+    assert "NOT_STARTED" in ch
+    assert "challenger.json" in ch, "the probed state path must be disclosed"
+
+
+# ---------------------------------------------------------------------------
+# 16. Phase 3 — R7 research registry + cycle report block
+# ---------------------------------------------------------------------------
+
+
+def test_r7_block_renders_registry_counts_and_cycle(tmp_path):
+    hyps, exps = default_r7_records()
+    make_r7_registry(tmp_path / "artifacts" / "evidence" / "r7" / "registry",
+                     hypotheses=hyps, experiments=exps)
+    make_r7_cycle(tmp_path, "cycle_20261215")
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    r7 = re.search(r'<section class="block[^"]*" id="r7-research".*?</section>',
+                   html, re.S).group(0)
+    assert "HYPOTHESIZED 1" in r7, "latest-per-id ledger status counts"
+    assert "PASS 1" in r7 and "FAIL 1" in r7 and "INCONCLUSIVE 0" in r7
+    assert "OOS_SHARPE_BELOW_FLOOR" in r7, "failure reasons verbatim"
+    assert "cycle_20261215" in r7, "selected cycle report labelled"
+    assert "promotion_note" in r7.lower() or "影子账户前向观察" in r7
+    assert "momentum_20d" in r7
+
+
+def test_r7_block_missing_is_not_started(tmp_path):
+    make_daily_run(tmp_path, "daily_2026-11-30_r1", cycle_id="r1")
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    r7 = re.search(r'<section class="block[^"]*" id="r7-research".*?</section>',
+                   html, re.S).group(0)
+    assert "NOT_STARTED" in r7
+    assert "registry" in r7
+
+
+# ---------------------------------------------------------------------------
+# 17. Phase 3 — historical report index (relative links, newest first)
+# ---------------------------------------------------------------------------
+
+
+def test_report_index_lists_relative_links_newest_first(tmp_path):
+    files = make_report_files(tmp_path, [
+        ("daily_2026-11-28", "report.html"),
+        ("daily_2026-11-30_r1", "report.html"),
+        ("r2_research_20261128", "research.html"),
+    ])
+    set_mtime(files[0], hours_ago=50)
+    set_mtime(files[1], hours_ago=1)
+    set_mtime(files[2], hours_ago=25)
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED",
+                             html_dir=tmp_path / "cockpit")
+    ri = re.search(r'<section class="block[^"]*" id="report-index".*?</section>',
+                   html, re.S).group(0)
+    assert "daily_2026-11-30_r1" in ri and "r2_research_20261128" in ri
+    # newest first
+    assert ri.index("daily_2026-11-30_r1") < ri.index("r2_research_20261128")
+    # relative href that opens on this machine from the report's own directory
+    rel = os.path.relpath(files[1], tmp_path / "cockpit")
+    assert f"href='{rel}'" in html
+    # real mtime displayed
+    assert discovery_mod.mtime_iso(files[1]) in ri
+
+
+def test_report_index_empty_is_not_started(tmp_path):
+    make_daily_run(tmp_path, "daily_2026-11-30_r1", cycle_id="r1")
+    html = mod.generate_html(sources=base_sources(tmp_path), generated_at="FIXED")
+    ri = re.search(r'<section class="block[^"]*" id="report-index".*?</section>',
+                   html, re.S).group(0)
+    assert "NOT_STARTED" in ri
+
+
+# ---------------------------------------------------------------------------
+# 18. Phase 3 — post-run refresh wiring entrypoint
+# ---------------------------------------------------------------------------
+
+
+def test_post_run_refresh_entrypoint_and_readme_wiring():
+    entry = REPO_ROOT / "cockpit" / "post_run_refresh.ps1"
+    assert entry.exists(), "cockpit/post_run_refresh.ps1 must exist"
+    text = entry.read_text(encoding="utf-8")
+    assert "refresh.ps1" in text, "must reuse the phase-2 refresh entrypoint"
+    assert "-NoOpen" in text, "wiring default must not pop a browser window"
+    assert "daily_run.ps1" in text, "document the A-line wiring target in-script"
+
+    readme = (REPO_ROOT / "cockpit" / "README.md").read_text(encoding="utf-8")
+    assert "post_run_refresh" in readme
+    assert "daily_run.ps1" in readme, "README must explain the A-line handoff"
+
+
+# ---------------------------------------------------------------------------
+# 19. Phase 3 — discovery of r7 + report index slots
+# ---------------------------------------------------------------------------
+
+
+def test_discover_r7_slots(tmp_path):
+    hyps, exps = default_r7_records()
+    make_r7_registry(tmp_path / "artifacts" / "evidence" / "r7" / "registry",
+                     hypotheses=hyps, experiments=exps)
+    newest = make_r7_cycle(tmp_path, "cycle_20261215")
+    make_r7_cycle(tmp_path, "cycle_20261201")
+    src = discovery_mod.discover_sources(tmp_path, repo_root=tmp_path)
+    assert src["r7_hypotheses"] == \
+        tmp_path / "artifacts/evidence/r7/registry/hypotheses.jsonl"
+    assert src["r7_experiments"] == \
+        tmp_path / "artifacts/evidence/r7/registry/experiments.jsonl"
+    assert src["r7_cycle_report"] == newest / "research_report.json"
+
+
+def test_discover_r7_slots_missing(tmp_path):
+    src = discovery_mod.discover_sources(tmp_path, repo_root=tmp_path)
+    assert src["r7_cycle_report"] is None
+    assert src["r7_hypotheses"] == \
+        tmp_path / "artifacts/evidence/r7/registry/hypotheses.jsonl"
+    assert set(mod.SOURCE_KEYS) == set(src)
+
+
+def test_discover_report_html_files(tmp_path):
+    files = make_report_files(tmp_path, [
+        ("daily_2026-11-28", "report.html"),
+        ("daily_2026-11-30_r1", "report.html"),
+        ("r2_research_20261128", "research.html"),
+        ("first_forward_20261130", "other.html"),  # not an indexed name
+    ])
+    set_mtime(files[0], hours_ago=50)
+    set_mtime(files[1], hours_ago=1)
+    set_mtime(files[2], hours_ago=25)
+    out = discovery_mod.discover_report_html_files(tmp_path / "runs")
+    assert [p.parent.name for p in out] == [
+        "daily_2026-11-30_r1", "r2_research_20261128", "daily_2026-11-28"]
+    assert discovery_mod.discover_report_html_files(tmp_path / "nope") == []
