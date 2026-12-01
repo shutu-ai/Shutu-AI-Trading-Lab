@@ -164,7 +164,37 @@ Phase 2 纪律（先声明后执行）：
 
 ## 6. 下一步（Phase 3 建议）
 
-1. S1 LLM 通道：假设提示词模板经 DeepSeek 网关四道防线（LLMClientFactory 默认拒绝 / CostLedger / sanitize_prompt / analyzers 输出拒绝），LLM 输出仍是文本假设、永不成为可执行代码；
+1. S1 LLM 通道：假设提示词模板经 DeepSeek 网关四道防线（LLMClientFactory 默认拒绝 / CostLedger / sanitize_prompt / analyzers 输出拒绝），LLM 输出仍是文本假设、永不成为可执行代码——**Phase 3 已交付，见 §7**；
 2. 登记簿外部 anchor 导出（堵住整文件替换/尾部截断的诚实边界缺口）；
 3. 前向接入：PASS（HIST-EXP）因子挂影子账户观察（R5 影子线；AUTH 需另行审批）；
 4. S5 进化环：把 next_research_inputs 与 LLM 提议合并为下一轮候选清单（仍是 PR 预注册才成为代码）。
+
+## 7. Phase 3 交付（本轮，2026-12-01）— LLM 结构化参与（受控研究 DSL）
+
+S1 LLM 通道落地：LLM_PARTICIPATION 从 NONE 升级为 STRUCTURED_DSL。
+预注册：``configs/r7_ai_prereg.yaml``（``r7-c-line-ai-prereg-v1``，
+commit 先于任何运行）。
+
+| 文件 | 内容 | 状态 |
+|---|---|---|
+| `configs/r7_ai_prereg.yaml` | AI 轮预注册：每轮 ≤6 个 AI 假设、DSL 词表/边界、防线清单、继承 Phase 2 判据 | DEV ✓ |
+| `src/trading_lab/research_agent/dsl.py` | 受控研究 DSL：pydantic 闭集 schema（`DslHypothesis`，extra=forbid）+ 参数化因子纯函数族 + 编译器（规则闭包，无 eval/exec）+ 驱动器（B2 状态机同形）+ 等基独立实验（验证层只读复用） | DEV ✓ |
+| `src/trading_lab/research_agent/hypothesis_gen.py` | AI 假设生成：研究历史读取（verify-before-read，负证据一等公民）+ DATA-FENCE prompt + 输出侧严格解析（fail-closed，逐条拒绝并披露）+ 每名额独立调用（≤6）+ HYPOTHESIFIED 登记 | DEV ✓ |
+| `scripts/run_r7_ai_cycle.py` | 一条命令 AI 闭环：历史 → AI 假设（≤6）→ 独立等基 WF 实验 → 双账本登记 → JSON+HTML 报告（LLM 次数/费用经网关账本、授权核对清单、拒绝原因全披露）；`--dry-run` 产出 prompt 预览不花预算 | DEV ✓ |
+| `tests/realops/test_ai_cycle.py` | 66 离线测试 + 1 可选真实冒烟（默认 skip）：DSL schema/编译手工推导、无 eval/exec AST 扫描、恶意越界回复 fail-closed、预算门（SQLite 账本跨进程/预调用超支拒/调用上限）、端到端闭环 | DEV ✓ |
+
+Phase 3 纪律（先声明后执行）：
+
+- **硬边界**：AI 只经既有 DeepSeek 网关（CostedDeepSeekClient + SQLite
+  预算事务 + sanitize_prompt DATA-FENCE + 输出侧严格解析）——未新增
+  任何 LLM 通道；假设必须落在受控研究 DSL 内，DSL 外输出 fail-closed
+  为 UNKNOWN，绝不解释执行；独立验证层（validate.py/basis_contract）
+  本轮零修改（git diff 可证）；研究失败（CLIENT_ERROR/全拒/
+  INCONCLUSIVE）是合法结果，如实进报告。
+- **登记预算**：每轮 ≤ 6 个 AI 假设（``AI_HYPOTHESIS_CAP_PER_ROUND``）；
+  同规则重提 = 同 hypothesis_id = 拒绝重复；调用费用/次数以网关
+  SQLite 账本为准逐轮披露。真实 LLM 调用不在本轮执行——首次
+  ai_cycle 真实运行属既有授权范围（1000 次/$20，经网关计费），运行
+  前核对 ``configs/r7_ai_prereg.yaml`` 与 attested activation 文档。
+- **AI 假设 ≠ 人工预注册假设的结论等级**：同一判据、同一等基契约、
+  同一 HIST-EXP-UNVERIFIED 标签；PASS ≠ 盈利证据。

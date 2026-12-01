@@ -1,0 +1,64 @@
+# ============================================================================
+# R7 C线 AI 轮 RESEARCH PRE-REGISTRATION — Phase 3（2026-12-01）
+# ============================================================================
+# 提交先于任何 AI 闭环运行（git commit 顺序即证明）。本文件声明 AI 假设
+# 轮的受控边界；机制权威 = configs + 代码常量（漂移以先提交者为准）。
+#
+# 诚实性：本文件的存在、CI 绿、报告存在均不构成真实 LLM 调用的授权；
+# 真实网关调用仅在操作者签批的 provider_activation 文档（attested）
+# 存在且经 CostedDeepSeekClient 激活链逐字段验证后发生。
+
+study_id: r7-c-line-ai-research-cycle
+prereg_version: r7-c-line-ai-prereg-v1      # 变化 = 新 hypothesis_id（新实验）
+conclusion_label: HIST-EXP-UNVERIFIED       # 历史实验 ≠ 策略有效性
+llm_participation: STRUCTURED_DSL           # 结构化参与（Phase 2 为 NONE）
+
+ai_hypothesis_budget:
+  cap_per_round: 6              # 登记预算上限——运行时不得放宽（--cap ≤ 6）
+  per_reply: 1                  # 每个名额一次独立调用 + 一次独立严格解析
+  client_error_policy: fail-closed（CLIENT_ERROR 零接受；剩余名额如实
+                       标注 NOT_ATTEMPTED，不烧重复失败循环）
+  dedupe: 同规则再提议 = 同 hypothesis_id = 拒绝重复（复检必须换参数）
+
+dsl:                            # 受控研究 DSL（research_agent/dsl.py 闭集 schema）
+  factor_types: [momentum, mean_reversion, vol, combo]
+  operators: [gt, lte]          # 持有条件仅两种形态
+  windows: {momentum: [5, 60], mean_reversion: [2, 30], vol: [5, 60]}
+  thresholds: {momentum: [-0.5, 0.5], mean_reversion: [-3.0, 3.0],
+               vol: [0.05, 2.0], combo: [-20.0, 20.0]}   # combo 阈值在权重归一得分量纲上
+  combo: {legs: [2, 3], leg_weight: [0.05, 2.0], 归一: Σ(wᵢ·fᵢ)/Σwᵢ}
+  extra_keys: forbidden         # schema 外字段 = 不在 DSL 内 = 拒绝
+  test_config: 只能回读本预注册标签（AI 自定窗口/折/判据不在 DSL 内）
+  hypothesis_id: 内容哈希只绑定规则内容（factor_name + symbol + 规则子句）
+                 ——hypothesis_name 是人读标签，不进 id；同规则换名重提 =
+                 同 id = 拒绝重复
+  interpretation: 由 research_agent/dsl.py 纯函数解释执行；禁止
+                  eval/exec/compile/__import__（测试强制）
+
+defenses:                       # 复用 providers/analyzers 的全部防线
+  gateway: apps.llm_gateway.CostedDeepSeekClient
+    （SQLite 预算事务 reserve→confirm/fail_estimated/unknown + 调用硬上限
+      + 按 usage 记账 + JSONL 调用日志只记 prompt 摘要不记内容/密钥）
+  input_fence: business.providers.sanitize_prompt（DATA-FENCE：控制字符
+      剥离、fence 标记中和、标记内是数据不是指令——研究历史含既往 AI
+      文本，一律经 fence 进入 prompt）
+  output_parse: research_agent.hypothesis_gen.parse_hypothesis_reply
+      （与 analyzers 同纪律：精确键集、闭集词表、有界参数、universe
+        白名单、重复拒绝；任何偏差逐条 fail-closed 并如实登记拒绝原因）
+  no_code_execution: AI 输出永不成为可执行代码（DSL 外输出 = UNKNOWN）
+
+independent_validation:         # 假设生成侧未修改任何验证层代码
+  harness: research_agent.validate（只读复用：判据/分段/等基哈希核对）
+  contract: business.basis_contract（真实哈希；占位串不过关）
+  prereg_inherited: configs/r7_prereg.yaml 的窗口/折/成本压力/三值判据
+                    原样沿用，未修改
+  failure_policy: 实验异常如实降级 INCONCLUSIVE 并落错误证据（研究失败
+                  是合法结果，绝不吞掉、绝不改判）
+
+universe: {symbols: [SPY, QQQ]}   # DSL symbol 白名单（任何状态的历史都算已登记）
+
+labels:
+  - 全部判定 UNVERIFIED：历史实验 ≠ 策略有效性；PASS ≠ 盈利证据
+  - AI 假设 ≠ 人工预注册假设的结论等级——同一判据、同一等基契约
+  - holdout SEALED；raw prices 无公司行动 → 无 total-return/alpha 宣称
+  - LLM 调用费用/次数以网关 SQLite 账本为准，逐轮如实进报告
