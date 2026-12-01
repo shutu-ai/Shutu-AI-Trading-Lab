@@ -692,7 +692,7 @@ class TestLifecycle:
         restored = load_machine(state_path)
         assert restored == machine
         assert restored.current_state == "PROMOTION_PENDING_APPROVAL"
-        assert [h["to"] for h in restored.history] == list(STATES[1:])
+        assert [h["to"] for h in restored.history] == list(STATES[:5][1:])
 
     def test_inconsistent_or_corrupt_state_fails_closed(self,
                                                         tmp_path: Path):

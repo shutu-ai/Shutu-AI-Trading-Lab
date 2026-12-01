@@ -1,18 +1,23 @@
 """Controlled learning-version lifecycle (R6 B线): the five-state machine
 from ``configs/r4_learning_prereg.yaml`` (``status_states``) with
-code-checkable entry conditions on every transition.
+code-checkable entry conditions on every transition, PLUS the two
+OPERATOR-GATED TERMINAL PATHS (Phase 3):
 
 LEARNING_NOT_STARTED -> LEARNING_REPLAY_VERIFIED -> LEARNING_FORWARD_OBSERVED
     -> CHALLENGER_VALIDATED -> PROMOTION_PENDING_APPROVAL
 
+    (any non-terminal state) -> RETIRED      [degradation + operator]
+    (any non-terminal state) -> ROLLBACK     [operator + version switch]
+
 Rules enforced here (fail closed):
 
-- strictly linear: only the immediate next state is reachable; skips,
-  repeats and backward moves raise :class:`LifecycleError`;
-- every transition must carry machine-verifiable evidence: version
-  hashes are RECOMPUTED from (method, train_end, weights) and compared,
-  dates are compared against the real current date, counts and windows
-  are checked — an unmet entry condition rejects the transition;
+- the linear chain is strictly linear: only the immediate next state is
+  reachable; skips, repeats and backward moves raise :class:`LifecycleError`;
+- every linear transition must carry machine-verifiable evidence:
+  version hashes are RECOMPUTED from (method, train_end, weights) and
+  compared, dates are compared against the real current date, counts
+  and windows are checked — an unmet entry condition rejects the
+  transition;
 - ``LEARNING_FORWARD_OBSERVED`` requires a version record whose
   ``train_end`` is a genuinely ARRIVED forward date (after the replay
   cutoff, not in the future) whose recorded hash matches the recomputed
@@ -20,12 +25,27 @@ Rules enforced here (fail closed):
   refused;
 - ``PROMOTION_PENDING_APPROVAL`` is TERMINAL: promotion to live requires
   separate operator approval outside this machine (no auto-promotion);
+- ``RETIRED`` (terminal) requires BOTH the preregistered degradation
+  evidence (at least :data:`DEGRADED_STREAK_FOR_RETIREMENT` consecutive
+  DEGRADED verdicts for the named version — the daily watchdog of
+  ``daily_degradation.py`` produces them) AND an explicit operator
+  request (``requested_by`` + a ``request_date`` no later than today);
+- ``ROLLBACK`` (terminal) requires an explicit operator request AND the
+  version switch itself (``active_version`` = the previous version
+  rolled back TO, ``from_version`` = the abandoned one, both non-empty
+  and different); the machine's persisted evidence map IS the state
+  file's record of the active-version switch (``active_version_of``);
+- AUTO-TRIGGERING IS PROHIBITED: neither path fires on degradation data
+  alone, an operator request alone, or any schedule — every attempt
+  without the complete evidence is refused;
+- ``RETIRED`` / ``ROLLBACK`` / ``PROMOTION_PENDING_APPROVAL`` are
+  terminal — no transition leaves them;
 - persistence is explicit (``save_machine`` / ``load_machine``); a
   missing state file means the fresh ``LEARNING_NOT_STARTED`` machine, a
   corrupt or vocabulary-drifted file fails closed on load, and the
-  recorded history must re-walk as the legal linear chain ending at the
-  recorded state (a state file that claims a state its history does not
-  support is refused).
+  recorded history must re-walk as a legal chain (linear +1 steps or an
+  operator-gated terminal step, never leaving a terminal state) ending
+  at the recorded state.
 
 State transitions are pure: :meth:`LifecycleMachine.transition` returns
 a NEW machine and never mutates the one it was called on.
@@ -48,7 +68,10 @@ from trading_lab.strategy_learning.weight_learner import (
 
 __all__ = [
     "STATES", "INITIAL_STATE", "STATE_FILE_SCHEMA", "MIN_EVALUATION_DAYS",
-    "LifecycleError", "LifecycleMachine", "load_machine", "save_machine",
+    "RETIRED", "ROLLBACK", "TERMINAL_STATES",
+    "DEGRADED_STREAK_FOR_RETIREMENT",
+    "LifecycleError", "LifecycleMachine", "active_version_of",
+    "load_machine", "save_machine",
 ]
 
 STATES: tuple[str, ...] = (
@@ -57,8 +80,23 @@ STATES: tuple[str, ...] = (
     "LEARNING_FORWARD_OBSERVED",
     "CHALLENGER_VALIDATED",
     "PROMOTION_PENDING_APPROVAL",
+    # the two OPERATOR-GATED TERMINAL PATHS (Phase 3) — reachable from
+    # any non-terminal state, never left once entered
+    "RETIRED",
+    "ROLLBACK",
 )
 INITIAL_STATE = STATES[0]
+#: the linear five-state chain (configs/r4_learning_prereg.yaml)
+LINEAR_STATES: tuple[str, ...] = STATES[:5]
+#: states no transition may leave
+TERMINAL_STATES: tuple[str, ...] = ("PROMOTION_PENDING_APPROVAL",
+                                    "RETIRED", "ROLLBACK")
+RETIRED = "RETIRED"
+ROLLBACK = "ROLLBACK"
+#: module-declared retirement bar: this many CONSECUTIVE DEGRADED daily
+#: verdicts (the daily watchdog's vocabulary) are the degradation half
+#: of a legal retirement — the operator request is the other half
+DEGRADED_STREAK_FOR_RETIREMENT = 3
 STATE_FILE_SCHEMA = "learning_lifecycle_v1"
 #: module-declared minimum challenger evaluation window (trading days)
 #: — declared conservatively; a challenger cannot be "validated" on a
@@ -220,11 +258,75 @@ def _entry_promotion_request(evidence: Mapping[str, Any],
             "request_date": request_date.isoformat()}
 
 
+def _operator_request(evidence: Mapping[str, Any], path: str,
+                      today: dt.date) -> dict[str, Any]:
+    """The operator half of both terminal paths: a named requester and a
+    request date no later than today (a future-dated request is a
+    fabricated one)."""
+    requested_by = _require_nonempty_str(evidence.get("requested_by"),
+                                         f"{path}.requested_by")
+    request_date = _require_date(evidence.get("request_date"),
+                                 f"{path}.request_date")
+    if request_date > today:
+        raise LifecycleError(
+            f"{path} entry condition unmet: request_date "
+            f"{request_date.isoformat()} is in the future (today "
+            f"{today.isoformat()}) — auto-triggering is prohibited")
+    return {"requested_by": requested_by,
+            "request_date": request_date.isoformat()}
+
+
+def _entry_retired(evidence: Mapping[str, Any],
+                   today: dt.date) -> dict[str, Any]:
+    """RETIRED: BOTH halves required — the preregistered degradation
+    evidence (>= DEGRADED_STREAK_FOR_RETIREMENT consecutive DEGRADED
+    daily verdicts for the named version) AND the operator request.
+    Auto-triggering is prohibited: degradation data alone never retires
+    a version."""
+    version = _require_nonempty_str(evidence.get("version"),
+                                    "version")
+    streak = evidence.get("consecutive_degraded_days")
+    if (not isinstance(streak, int) or isinstance(streak, bool)
+            or streak < DEGRADED_STREAK_FOR_RETIREMENT):
+        raise LifecycleError(
+            "RETIRED entry condition unmet: consecutive_degraded_days "
+            "must be an int >= "
+            f"{DEGRADED_STREAK_FOR_RETIREMENT} (consecutive DEGRADED "
+            f"daily verdicts), got {streak!r} — degradation data alone "
+            "never retires a version (auto-trigger prohibited)")
+    return {"version": version,
+            "consecutive_degraded_days": streak,
+            **_operator_request(evidence, "RETIRED", today)}
+
+
+def _entry_rollback(evidence: Mapping[str, Any],
+                    today: dt.date) -> dict[str, Any]:
+    """ROLLBACK: the operator request AND the version switch itself —
+    ``active_version`` (the previous version rolled back TO) and
+    ``from_version`` (the abandoned one), both non-empty and different.
+    The normalized evidence is what the persisted state file records as
+    the active-version switch."""
+    active_version = _require_nonempty_str(evidence.get("active_version"),
+                                           "active_version")
+    from_version = _require_nonempty_str(evidence.get("from_version"),
+                                         "from_version")
+    if active_version == from_version:
+        raise LifecycleError(
+            "ROLLBACK entry condition unmet: active_version and "
+            "from_version must differ — a rollback to the running "
+            "version is not a rollback")
+    return {"active_version": active_version,
+            "from_version": from_version,
+            **_operator_request(evidence, "ROLLBACK", today)}
+
+
 _ENTRY_CHECKS = {
     "LEARNING_REPLAY_VERIFIED": _entry_replay_verified,
     "LEARNING_FORWARD_OBSERVED": _entry_forward_observed,
     "CHALLENGER_VALIDATED": _entry_challenger_validated,
     "PROMOTION_PENDING_APPROVAL": _entry_promotion_request,
+    RETIRED: _entry_retired,
+    ROLLBACK: _entry_rollback,
 }
 
 
@@ -235,9 +337,10 @@ _ENTRY_CHECKS = {
 
 @dataclass(frozen=True)
 class LifecycleMachine:
-    """Immutable five-state lifecycle. ``transition`` validates and
-    returns a NEW machine; ``evidence`` maps each reached state to its
-    normalized (verified) entry evidence."""
+    """Immutable lifecycle (linear chain + the two operator-gated
+    terminal paths). ``transition`` validates and returns a NEW machine;
+    ``evidence`` maps each reached state to its normalized (verified)
+    entry evidence."""
 
     current_state: str = INITIAL_STATE
     history: tuple[dict[str, str], ...] = ()
@@ -253,7 +356,10 @@ class LifecycleMachine:
     def transition(self, to_state: str, *, evidence: Mapping[str, Any],
                    today: dt.date) -> "LifecycleMachine":
         """Validate the transition and return the new machine (the
-        current one is never mutated)."""
+        current one is never mutated). Linear targets must be the
+        immediate next state; RETIRED / ROLLBACK are reachable from any
+        non-terminal state with their full evidence; terminal states
+        accept no outgoing transitions."""
         if to_state not in STATES:
             raise LifecycleError(
                 f"unknown target state {to_state!r}, expected one of "
@@ -261,20 +367,21 @@ class LifecycleMachine:
         if to_state == self.current_state:
             raise LifecycleError(
                 f"illegal transition: already at {to_state}")
-        current_index = STATES.index(self.current_state)
-        if current_index + 1 >= len(STATES):
+        if self.current_state in TERMINAL_STATES:
             raise LifecycleError(
                 f"illegal transition: {self.current_state} is terminal — "
-                "no further transition exists (promotion requires a "
-                "separate operator sign-off, never this machine)")
-        if STATES.index(to_state) != current_index + 1:
+                "no transition leaves it (promotion requires a separate "
+                "operator sign-off, never this machine)")
+        if today is None:
+            raise LifecycleError(
+                "transition requires the real current date (today)")
+        if to_state in (RETIRED, ROLLBACK):
+            pass   # operator-gated terminal path: any non-terminal origin
+        elif STATES.index(to_state) != STATES.index(self.current_state) + 1:
             raise LifecycleError(
                 f"illegal transition: {self.current_state} -> {to_state} "
                 "(only the immediate next state is reachable; skips, "
                 "repeats and backward moves are rejected)")
-        if today is None:
-            raise LifecycleError(
-                "transition requires the real current date (today)")
         checked = _ENTRY_CHECKS[to_state](evidence or {}, today)
         digest = hashlib.sha256(
             json.dumps(checked, sort_keys=True, ensure_ascii=False)
@@ -318,8 +425,10 @@ def load_machine(path: Path) -> LifecycleMachine:
     """Load the machine from ``path``. A missing file is the fresh
     ``LEARNING_NOT_STARTED`` machine (never transitioned). A corrupt,
     wrong-schema, unknown-state or internally inconsistent file raises
-    :class:`LifecycleError` — the recorded history must re-walk as the
-    legal linear chain ending exactly at the recorded state."""
+    :class:`LifecycleError` — the recorded history must re-walk as a
+    legal chain (linear +1 steps or an operator-gated terminal step,
+    never leaving a terminal state) ending exactly at the recorded
+    state."""
     path = Path(path)
     if not path.is_file():
         return LifecycleMachine()
@@ -358,7 +467,14 @@ def load_machine(path: Path) -> LifecycleMachine:
                 f"lifecycle history inconsistent at {step!r}: recorded "
                 f"state {state!r} is not supported by the recorded "
                 "transition chain (fail closed)")
-        if STATES.index(step_to) != STATES.index(step_from) + 1:
+        if expected in TERMINAL_STATES:
+            raise LifecycleError(
+                f"lifecycle history contains a transition OUT of the "
+                f"terminal state {expected!r} at {step!r} — terminal "
+                "states are never left (fail closed)")
+        if step_to in (RETIRED, ROLLBACK):
+            pass   # operator-gated terminal path: legal from anywhere
+        elif STATES.index(step_to) != STATES.index(step_from) + 1:
             raise LifecycleError(
                 f"lifecycle history contains an illegal transition at "
                 f"{step!r} — skips/backward moves are not part of the "
@@ -374,3 +490,14 @@ def load_machine(path: Path) -> LifecycleMachine:
     return LifecycleMachine(
         current_state=state, history=tuple(history),
         evidence=evidence_raw)
+
+
+def active_version_of(machine: LifecycleMachine) -> str | None:
+    """The active version recorded at the ROLLBACK transition (None
+    while no rollback happened) — the state file's own record of the
+    active-version switch."""
+    checked = machine.evidence.get(ROLLBACK)
+    if not isinstance(checked, Mapping):
+        return None
+    active = checked.get("active_version")
+    return str(active) if isinstance(active, str) and active else None

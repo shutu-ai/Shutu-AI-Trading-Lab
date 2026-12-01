@@ -16,7 +16,12 @@ writes NOTHING and exits 0 with the real status — learning is never
 fabricated. A corrupt register, unusable snapshot, or refused blend is
 an infrastructure failure (exit 5). Each run also updates the
 Champion–Challenger state (``strategy_learning.challenger``; status
-recording only — no auto-promotion), fail-soft.
+recording only — no auto-promotion) and drives the DAILY degradation
+watchdog (``strategy_learning.daily_degradation``: the account's own
+engine-flow stream judged for the active version, appended to
+``state\\learning\\degradation_daily.json`` with NOT_EVALUABLE recorded
+honestly) — both fail-soft, so a watchdog failure never fails the
+shadow account.
 
 Exit codes: 0 = cycle completed (or honestly untrained); 2 = usage
 refusal; 5 = infrastructure failure.
@@ -47,6 +52,10 @@ from trading_lab.strategy_learning.blend import (  # noqa: E402
 from trading_lab.strategy_learning.challenger import (  # noqa: E402
     DEFAULT_STATE_PATH as CHALLENGER_DEFAULT_STATE,
     run_challenger_evaluation,
+)
+from trading_lab.strategy_learning.daily_degradation import (  # noqa: E402
+    DEFAULT_STATE_PATH as DEGRADATION_DEFAULT_STATE,
+    run_daily_degradation,
 )
 from trading_lab.strategy_learning.daily_loop import (  # noqa: E402
     VersionsStateError,
@@ -96,6 +105,10 @@ def main(argv=None) -> int:
                     help="skip the Champion-Challenger state update")
     ap.add_argument("--challenger-state",
                     default=str(CHALLENGER_DEFAULT_STATE))
+    ap.add_argument("--skip-degradation", action="store_true",
+                    help="skip the DAILY degradation evaluation")
+    ap.add_argument("--degradation-state",
+                    default=str(DEGRADATION_DEFAULT_STATE))
     ap.add_argument("--today", default=None,
                     help="ISO date for the challenger clock "
                          "(default the real current date)")
@@ -203,6 +216,23 @@ def main(argv=None) -> int:
         rec = result.record
         summary = wf.close()
 
+        # -- DAILY degradation watchdog (fail-soft; the account's own
+        # engine-flow stream judged for the active version, decoupled
+        # from the learning cycle) ------------------------------------
+        degradation_result: dict[str, object] = {"skipped": True}
+        if not args.skip_degradation:
+            try:
+                degradation_result = run_daily_degradation(
+                    shadow_state_dir=state_dir,
+                    versions_path=versions_path,
+                    state_path=Path(args.degradation_state),
+                    today=today)
+            except Exception as exc:  # noqa: BLE001 — fail-soft by design
+                degradation_result = {"error": f"{type(exc).__name__}: {exc}"}
+                print(f"[learning-shadow] daily degradation FAILED: {exc} "
+                      "(fail-soft; the shadow account still ran)",
+                      file=sys.stderr)
+
         out.update({
             "status": "APPLIED",
             "version": version_id,
@@ -230,6 +260,7 @@ def main(argv=None) -> int:
             "ledger_ok": summary.get("ledger", {}).get("ok"),
             "idempotent_replay": result.replayed,
             "challenger": challenger_result,
+            "degradation_daily": degradation_result,
             "wrote": True,
         })
 

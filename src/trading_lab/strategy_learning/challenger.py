@@ -3,6 +3,18 @@ blend (``learning_blend`` — the CHALLENGER) versus the fixed 70/30
 core-satellite account (``core_satellite_70_30`` — the INCUMBENT),
 compared on the SAME window's daily return streams.
 
+UNIFIED METHODOLOGY (Phase 3): both streams are ENGINE streams — the
+same ``BacktestEngine`` (``DEFAULT_COST`` fees + ``DEFAULT_EXECUTION``
+T+2 settlement) over the same research-window snapshot, produced by the
+same ``strategy_daily_returns`` run (the incumbent via the
+``incumbent_engine`` core-satellite driver, the challenger via the
+causal blend of the library strategies' engine streams). The deleted
+cost-free rule stream (``BASIS_RULE_LEGACY``) never enters a verdict
+again: a comparison is legal ONLY between two streams carrying
+:data:`BASIS_ENGINE`; anything else is ``NOT_COMPARABLE`` — no Sharpe,
+no comparison window, and never a LEADING conclusion (the zero-denominator
+honesty rule: an incomparable basis is not a loss for either side).
+
 Preregistered comparison (declared here, before any live application):
 the trailing :data:`COMPARISON_WINDOW_DAYS` (20) trading-day Sharpe of
 the challenger stream is compared with the incumbent's on the common
@@ -10,15 +22,6 @@ trading days — CHALLENGER_LEADING when strictly greater, otherwise
 INCUMBENT_LEADING (a tie goes to the incumbent). Fewer common trading
 days than the window -> INSUFFICIENT_DATA with the real count: a
 verdict is never fabricated from a window that does not exist.
-
-Streams (both over the snapshot's research window):
-- challenger: the causal application stream of the REGISTERED versions
-  (``blend.causal_blend_stream`` — each date blended with the weights
-  of the version active on it, replay semantics, costs included via
-  the library strategies' engine streams);
-- incumbent: the fixed 70/30 core-satellite rule stream over SPY/QQQ
-  closes (core 35/35 SPY/QQQ + 30% SPY satellite held while trailing
-  20d vol <= 25%, else cash — the same rule as the R5 shadow account).
 
 RECORDING ONLY: the result is written to the challenger state JSON
 (default ``C:\\shutu\\state\\learning\\challenger.json``). This module
@@ -34,17 +37,13 @@ import datetime as dt
 import json
 import math
 import os
-from decimal import Decimal
 from pathlib import Path
 from typing import Mapping, Sequence
 
 from trading_lab.business.snapshot_source import load_historical_snapshot
 from trading_lab.strategy_learning.blend import (
-    SAT_VOL_THRESHOLD,
-    VOL_WINDOW,
     causal_blend_stream,
     latest_version,
-    trailing_vol,
 )
 from trading_lab.strategy_learning.daily_loop import (
     VersionsStateError,
@@ -52,12 +51,17 @@ from trading_lab.strategy_learning.daily_loop import (
     strategy_daily_returns,
 )
 from trading_lab.strategy_learning.degradation import rolling_sharpe
+from trading_lab.strategy_learning.incumbent_engine import (
+    run_core_satellite_70_30,
+)
 
 __all__ = [
     "CHALLENGER_ID", "INCUMBENT_ID", "COMPARISON_WINDOW_DAYS",
     "STATE_SCHEMA", "STATUS_CHALLENGER_LEADING", "STATUS_INCUMBENT_LEADING",
-    "STATUS_INSUFFICIENT_DATA", "DEFAULT_STATE_PATH", "HISTORY_CAP",
-    "ChallengerStateError", "incumbent_daily_returns",
+    "STATUS_INSUFFICIENT_DATA", "STATUS_NOT_COMPARABLE",
+    "BASIS_ENGINE", "BASIS_RULE_LEGACY",
+    "DEFAULT_STATE_PATH", "HISTORY_CAP",
+    "ChallengerStateError", "incumbent_engine_stream",
     "evaluate_challenger", "update_challenger_state",
     "run_challenger_evaluation",
 ]
@@ -71,23 +75,35 @@ STATE_SCHEMA = "challenger_state_v1"
 STATUS_CHALLENGER_LEADING = "CHALLENGER_LEADING"
 STATUS_INCUMBENT_LEADING = "INCUMBENT_LEADING"
 STATUS_INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
+#: the verdict when the two streams' bases differ — never a LEADING one
+STATUS_NOT_COMPARABLE = "NOT_COMPARABLE"
 DEFAULT_STATE_PATH = Path(r"C:\shutu\state\learning\challenger.json")
 #: rolling history entries kept in the state file
 HISTORY_CAP = 60
 
-#: the fixed incumbent legs (shadow.py core_satellite_70_30)
-_CORE_SPY = Decimal("0.35")
-_CORE_QQQ = Decimal("0.35")
-_SAT_SPY = Decimal("0.30")
+#: the ONE legal comparison basis: both streams are BacktestEngine runs
+#: under DEFAULT_COST (+ DEFAULT_EXECUTION's T+2 settlement) — engine
+#: fees inside the daily returns, the same dataset/code contract
+BASIS_ENGINE = "engine_default_cost_v1"
+#: the DELETED legacy basis (a cost-free weighted-log rule stream) —
+#: kept as a named constant only so tests and disclosures can name what
+#: is no longer comparable; production never produces it again
+BASIS_RULE_LEGACY = "rule_stream_cost_free_v1"
 
+#: both bases are disclosed on every recorded evaluation
 BASES_DISCLOSURE = {
-    "challenger": (
+    "challenger": BASIS_ENGINE,
+    "incumbent": BASIS_ENGINE,
+    "challenger_detail": (
         "causal application stream of the registered learning versions "
-        "over the library strategies' engine streams (costs included)"),
-    "incumbent": (
-        "fixed 70/30 core-satellite rule stream over SPY/QQQ closes "
-        "(core 35/35 + 30% satellite while 20d vol <= 25%, else cash; "
-        "trade-cost-free rule stream)"),
+        "over the library strategies' ENGINE streams (BacktestEngine, "
+        "DEFAULT_COST fees, T+2 settlement)"),
+    "incumbent_detail": (
+        "fixed 70/30 core-satellite rule driven through the SAME engine "
+        "(incumbent_engine.run_core_satellite_70_30: core 35/35 SPY/QQQ "
+        "+ 30% satellite while 20d vol <= 25%, else cash; ENGINE fees "
+        "included — the legacy cost-free rule stream is deleted)"),
+    "legacy_basis_not_comparable": BASIS_RULE_LEGACY,
 }
 PROMOTION_NOTE = (
     "PROHIBITED: this competition only RECORDS status — auto-promotion "
@@ -101,36 +117,25 @@ class ChallengerStateError(RuntimeError):
 
 
 # ---------------------------------------------------------------------------
-# the incumbent rule stream (fixed 70/30 core-satellite)
+# the incumbent ENGINE stream (same run as the library strategies)
 # ---------------------------------------------------------------------------
 
 
-def incumbent_daily_returns(
-    spy_closes: Sequence[tuple[dt.date, Decimal]],
-    qqq_closes: Sequence[tuple[dt.date, Decimal]],
-) -> list[tuple[dt.date, float]]:
-    """The fixed 70/30 core-satellite's daily log-return stream over the
-    COMMON dates of the two close series (the same window as the
-    challenger). Per day: satellite invested iff the trailing
-    20d (21-close) annualized vol is available and <= 25% — before that
-    history exists the satellite sits in cash (the shadow account's own
-    ``vol is None`` behaviour), never guessed."""
-    spy_by = {d: c for d, c in spy_closes}
-    qqq_by = {d: c for d, c in qqq_closes}
-    common = sorted(set(spy_by) & set(qqq_by))
-    out: list[tuple[dt.date, float]] = []
-    for i in range(1, len(common)):
-        date, prev = common[i], common[i - 1]
-        ret_spy = math.log(float(spy_by[date]) / float(spy_by[prev]))
-        ret_qqq = math.log(float(qqq_by[date]) / float(qqq_by[prev]))
-        window = [spy_by[d] for d in common[max(0, i - VOL_WINDOW):
-                                            i + 1]]
-        vol = trailing_vol(window, VOL_WINDOW)
-        invested = vol is not None and vol <= SAT_VOL_THRESHOLD
-        spy_weight = _CORE_SPY + (_SAT_SPY if invested else Decimal("0"))
-        out.append((date, float(spy_weight) * ret_spy
-                    + float(_CORE_QQQ) * ret_qqq))
-    return out
+def incumbent_engine_stream(
+    snapshot_dir: Path, *, repo_root: Path,
+    window_start: dt.date = dt.date(2020, 7, 27),
+    bundle=None,
+) -> tuple[list[tuple[dt.date, float]], dict[str, str], dt.date]:
+    """The fixed 70/30 core-satellite incumbent's daily log-return
+    stream over the research window — produced by the SAME
+    ``strategy_daily_returns`` run machinery as the challenger's library
+    streams (one snapshot, one window, one engine configuration, fees
+    inside). Returns (stream, contract, window_end)."""
+    streams, contract, window_end = strategy_daily_returns(
+        snapshot_dir, repo_root=repo_root, window_start=window_start,
+        bundle=bundle,
+        extra_drivers={INCUMBENT_ID: run_core_satellite_70_30})
+    return streams[INCUMBENT_ID], contract, window_end
 
 
 # ---------------------------------------------------------------------------
@@ -142,6 +147,8 @@ def evaluate_challenger(
     challenger_stream: Sequence[tuple[dt.date, float]],
     incumbent_stream: Sequence[tuple[dt.date, float]],
     *,
+    challenger_basis: str,
+    incumbent_basis: str,
     today: dt.date,
     window_days: int = COMPARISON_WINDOW_DAYS,
 ) -> dict[str, object]:
@@ -149,7 +156,30 @@ def evaluate_challenger(
     COMMON trading days of both streams (pure — no IO). ``today`` is
     the declared clock: a comparison window reaching beyond it is
     refused (sessions that have not genuinely arrived are never
-    evaluated)."""
+    evaluated). BOTH bases must be :data:`BASIS_ENGINE` — any other
+    pairing is ``NOT_COMPARABLE`` with no Sharpe and no window, and can
+    never yield a LEADING verdict."""
+    if challenger_basis != BASIS_ENGINE \
+            or incumbent_basis != BASIS_ENGINE:
+        offending = [b for b, name in (
+            (challenger_basis, "challenger"),
+            (incumbent_basis, "incumbent")) if b != BASIS_ENGINE]
+        return {
+            "status": STATUS_NOT_COMPARABLE,
+            "reason": (
+                f"NOT_COMPARABLE:bases {[challenger_basis, incumbent_basis]!r}"
+                f" are not both {BASIS_ENGINE!r} (offending: "
+                f"{offending}) — the comparison is only legal between "
+                "two ENGINE-caliber streams; no Sharpe, no window, no "
+                "LEADING verdict is produced"),
+            "challenger_sharpe": None,
+            "incumbent_sharpe": None,
+            "evaluation_days": 0,
+            "window_days": window_days,
+            "comparison_window": None,
+            "bases": {"challenger": challenger_basis,
+                      "incumbent": incumbent_basis},
+        }
     challenger_by = {d: r for d, r in challenger_stream}
     incumbent_by = {d: r for d, r in incumbent_stream}
     common = sorted(set(challenger_by) & set(incumbent_by))
@@ -170,6 +200,8 @@ def evaluate_challenger(
             "evaluation_days": len(common),
             "window_days": window_days,
             "comparison_window": None,
+            "bases": {"challenger": challenger_basis,
+                      "incumbent": incumbent_basis},
         }
     trailing = common[-window_days:]
     challenger_sharpe = rolling_sharpe(
@@ -191,6 +223,8 @@ def evaluate_challenger(
         "window_days": window_days,
         "comparison_window": [trailing[0].isoformat(),
                               trailing[-1].isoformat()],
+        "bases": {"challenger": challenger_basis,
+                  "incumbent": incumbent_basis},
     }
 
 
@@ -247,6 +281,7 @@ def update_challenger_state(
         "incumbent_sharpe": evaluation.get("incumbent_sharpe"),
         "evaluation_days": evaluation.get("evaluation_days"),
     })
+    bases = dict(evaluation.get("bases") or {})
     state: dict[str, object] = {
         "schema": STATE_SCHEMA,
         "as_of": today.isoformat(),
@@ -267,7 +302,14 @@ def update_challenger_state(
             "id": INCUMBENT_ID,
             "sharpe": evaluation.get("incumbent_sharpe"),
         },
-        "bases": dict(BASES_DISCLOSURE),
+        "bases": {
+            "challenger": bases.get("challenger", BASIS_ENGINE),
+            "incumbent": bases.get("incumbent", BASIS_ENGINE),
+            "challenger_detail": BASES_DISCLOSURE["challenger_detail"],
+            "incumbent_detail": BASES_DISCLOSURE["incumbent_detail"],
+            "legacy_basis_not_comparable":
+                BASES_DISCLOSURE["legacy_basis_not_comparable"],
+        },
         "promotion": PROMOTION_NOTE,
         "history": history[:history_cap],
     }
@@ -297,7 +339,10 @@ def run_challenger_evaluation(
     """One Champion–Challenger evaluation over the research-window
     snapshot and the version register, persisted to the state JSON.
     A snapshot whose window extends beyond ``today`` is refused (the
-    same fail-closed clock rule as the daily learning loop)."""
+    same fail-closed clock rule as the daily learning loop). Both
+    streams are produced by ONE ``strategy_daily_returns`` run (the
+    library strategies + the incumbent engine driver) — the unified
+    engine caliber is structural, not a convention."""
     if today is None:
         raise ValueError("today must be the real current date (explicit)")
     state_path = Path(state_path) if state_path is not None \
@@ -318,9 +363,8 @@ def run_challenger_evaluation(
             "on sessions that have not genuinely arrived (fail closed)")
 
     streams, _contract, _window_end = strategy_daily_returns(
-        snapshot_dir, repo_root=repo_root, bundle=bundle)
-
-
+        snapshot_dir, repo_root=repo_root, bundle=bundle,
+        extra_drivers={INCUMBENT_ID: run_core_satellite_70_30})
     challenger_version = None
     if versions:
         challenger_version = str(latest_version(versions)["version"])
@@ -337,15 +381,14 @@ def run_challenger_evaluation(
             "evaluation_days": 0,
             "window_days": window_days,
             "comparison_window": None,
+            "bases": {"challenger": BASIS_ENGINE,
+                      "incumbent": BASIS_ENGINE},
         }
     else:
         challenger_stream = causal_blend_stream(streams, versions)
-        spy = sorted((b.ts_event_utc.date(), b.close)
-                     for b in bundle.bars.get("SPY", ()))
-        qqq = sorted((b.ts_event_utc.date(), b.close)
-                     for b in bundle.bars.get("QQQ", ()))
         evaluation = evaluate_challenger(
-            challenger_stream, incumbent_daily_returns(spy, qqq),
+            challenger_stream, streams[INCUMBENT_ID],
+            challenger_basis=BASIS_ENGINE, incumbent_basis=BASIS_ENGINE,
             today=today, window_days=window_days)
 
     return update_challenger_state(

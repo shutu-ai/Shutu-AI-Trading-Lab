@@ -434,6 +434,45 @@ class TestRunLearningShadow:
         assert aggregate["idempotent_replay"] is True
         assert first   # output still honest on the replay
 
+    def test_daily_degradation_mounted_fail_soft_and_recorded(
+            self, snapshot: Path, tmp_path: Path, capsys):
+        """R6 Phase 3: the run also drives the DAILY degradation
+        watchdog (decoupled from the learning cycle). With one markable
+        session the verdict is honestly NOT_EVALUABLE — recorded to the
+        daily file, never fabricated into OK; a watchdog failure is
+        fail-soft and never fails the shadow account."""
+        from run_learning_shadow import main
+        versions_path = tmp_path / "learning" / "versions.json"
+        _write_register(versions_path)
+        degradation_state = tmp_path / "learning" / "degradation_daily.json"
+        argv = self._argv(snapshot, tmp_path, versions_path)
+        argv += ["--degradation-state", str(degradation_state)]
+        assert main(argv) == 0
+        aggregate = json.loads(
+            (tmp_path / "runs" / "learning_blend.json").read_text(
+                encoding="utf-8"))
+        daily = aggregate["degradation_daily"]
+        assert daily["status"] == "NOT_EVALUABLE"
+        assert "EMPTY_SHADOW_STREAM" in daily["reason"]
+        on_disk = json.loads(degradation_state.read_text(encoding="utf-8"))
+        assert on_disk["schema"] == "learning_degradation_daily_v1"
+        assert on_disk["entries"][0]["evaluated_at"]
+
+    def test_daily_degradation_skippable(
+            self, snapshot: Path, tmp_path: Path, capsys):
+        from run_learning_shadow import main
+        versions_path = tmp_path / "learning" / "versions.json"
+        _write_register(versions_path)
+        degradation_state = tmp_path / "learning" / "degradation_daily.json"
+        argv = self._argv(snapshot, tmp_path, versions_path)
+        argv += ["--skip-degradation"]
+        assert main(argv) == 0
+        aggregate = json.loads(
+            (tmp_path / "runs" / "learning_blend.json").read_text(
+                encoding="utf-8"))
+        assert aggregate["degradation_daily"] == {"skipped": True}
+        assert not degradation_state.exists()
+
     def test_corrupt_register_is_infra_failure(
             self, snapshot: Path, tmp_path: Path):
         from run_learning_shadow import main

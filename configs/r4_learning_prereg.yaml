@@ -23,4 +23,11 @@ verification:
   - no-increment verdict allowed (blend <= baseline => NO_INCREMENT)
 status_states: [LEARNING_NOT_STARTED, LEARNING_REPLAY_VERIFIED,
                 LEARNING_FORWARD_OBSERVED, CHALLENGER_VALIDATED,
-                PROMOTION_PENDING_APPROVAL]
+                PROMOTION_PENDING_APPROVAL,
+                # R6 Phase 3 — the two OPERATOR-GATED TERMINAL PATHS
+                # (lifecycle.py; reachable from any non-terminal state,
+                # never left; auto-trigger prohibited: RETIRED needs
+                # consecutive DEGRADED daily verdicts AND an operator
+                # request, ROLLBACK needs an operator request AND the
+                # recorded active-version switch)
+                RETIRED, ROLLBACK]

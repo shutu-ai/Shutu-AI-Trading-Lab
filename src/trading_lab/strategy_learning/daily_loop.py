@@ -201,6 +201,7 @@ def strategy_daily_returns(
     snapshot_dir: Path, *, repo_root: Path,
     window_start: dt.date = RESEARCH_WINDOW_START,
     bundle=None,
+    extra_drivers: Mapping[str, object] | None = None,
 ) -> tuple[dict[str, list[tuple[dt.date, float]]], dict[str, str],
            dt.date]:
     """Run the three library strategies over the research-window
@@ -209,7 +210,10 @@ def strategy_daily_returns(
     engine configuration, same equal-basis contract), with the window
     end taken from the snapshot's own data end. ``bundle`` accepts an
     already-loaded snapshot bundle (callers that also need the raw bars
-    load the snapshot once)."""
+    load the snapshot once). ``extra_drivers`` adds further named
+    research-driver callables (``fn(eng, rec)``) run under the SAME
+    engine configuration and contract — the mechanism that keeps the
+    challenger's incumbent stream on one unified engine caliber."""
     snapshot_dir = Path(snapshot_dir)
     if bundle is None:
         bundle = load_historical_snapshot(snapshot_dir)
@@ -236,17 +240,21 @@ def strategy_daily_returns(
         window_start=window_start, window_end=window_end,
         initial_cash=Decimal("100000"))
 
+    drivers: list[tuple[str, object]] = [
+        ("B1_buy_hold_50_50",
+         lambda eng, rec: run_buy_hold(
+             eng, symbols=("SPY", "QQQ"), record=rec)),
+        ("long_trend_200",
+         lambda eng, rec: run_long_trend(
+             eng, symbol="SPY", ma_n=200, record=rec)),
+        ("vol_target_10",
+         lambda eng, rec: run_vol_target(
+             eng, symbol="SPY", record=rec, spy_closes=spy_closes))]
+    if extra_drivers:
+        drivers.extend((name, fn) for name, fn in extra_drivers.items())
+
     streams: dict[str, list[tuple[dt.date, float]]] = {}
-    for name, driver in (
-            ("B1_buy_hold_50_50",
-             lambda eng, rec: run_buy_hold(
-                 eng, symbols=("SPY", "QQQ"), record=rec)),
-            ("long_trend_200",
-             lambda eng, rec: run_long_trend(
-                 eng, symbol="SPY", ma_n=200, record=rec)),
-            ("vol_target_10",
-             lambda eng, rec: run_vol_target(
-                 eng, symbol="SPY", record=rec, spy_closes=spy_closes))):
+    for name, driver in drivers:
         eng = BacktestEngine(bars=bars, initial_cash=Decimal("100000"),
                              seed=0, dataset_hash=contract["dataset_hash"],
                              code_hash=contract["code_sha"])
