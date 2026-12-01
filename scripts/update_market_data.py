@@ -190,6 +190,7 @@ def _summary(report: UpdateReport) -> Mapping[str, object]:
 
 def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None,
          now_et: dt.datetime | None = None) -> int:
+    env = environ if environ is not None else dict(os.environ)
     args = build_parser().parse_args(argv)
     try:
         supply = load_supply_from_config(args.calendar_config)
@@ -237,11 +238,33 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
             return EXIT_AUTHORIZATION_REFUSED
 
     # R5 §2: deterministic pre-checks come BEFORE the day-counter
-    # reservation — an environment-config failure sends no network request
+    # reservation — authorization (signature/record/scope) and credential
+    # presence are pre-checks too; failures here send no network request
     # and must NOT consume GET quota. (R4-failure rows stay as logged.)
-    if args.transport == "live":
+    daily_ledger = None
+    if args.transport == "live" and authorization_record is not None:
+        from apps.market_gateway.update_session import (
+            BlockedEnv, resolve_update_authorization,
+        )
+        try:
+            resolve_update_authorization(
+                args.transport,
+                symbols=tuple(args.symbol),
+                start=start,
+                end=end,
+                budget=args.budget,
+                environ=env,
+                authorization_record=authorization_record,
+            )
+        except AuthorizationRefused as exc:
+            _print_json({"status": "AUTHORIZATION_REFUSED", "reason": str(exc)})
+            return EXIT_AUTHORIZATION_REFUSED
+        except BlockedEnv as exc:
+            # resolve's own credential check: zero requests sent, zero quota
+            _print_json({"status": "BLOCKED_ENV", "reason": str(exc)})
+            return EXIT_BLOCKED_ENV
         missing_creds = [n for n in ("APCA_API_KEY_ID", "APCA_API_SECRET_KEY")
-                         if not os.environ.get(n)]
+                         if not env.get(n)]
         if missing_creds:
             _print_json({"status": "BLOCKED_ENV",
                          "reason": "credential env names not visible "
