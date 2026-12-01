@@ -167,7 +167,8 @@ Phase 2 纪律（先声明后执行）：
 1. S1 LLM 通道：假设提示词模板经 DeepSeek 网关四道防线（LLMClientFactory 默认拒绝 / CostLedger / sanitize_prompt / analyzers 输出拒绝），LLM 输出仍是文本假设、永不成为可执行代码——**Phase 3 已交付，见 §7**；
 2. 登记簿外部 anchor 导出（堵住整文件替换/尾部截断的诚实边界缺口）；
 3. 前向接入：PASS（HIST-EXP）因子挂影子账户观察（R5 影子线；AUTH 需另行审批）；
-4. S5 进化环：把 next_research_inputs 与 LLM 提议合并为下一轮候选清单（仍是 PR 预注册才成为代码）。
+4. S5 进化环：把 next_research_inputs 与 LLM 提议合并为下一轮候选清单（仍是 PR 预注册才成为代码）；
+5. **命名统一（跟踪项）**：两个运行器（`run_r7_research_cycle.py` 与 `run_r7_ai_cycle.py`）的 `next_research_inputs.falsified` 桶与 HTML "被证伪方向" 标题目前把 FAIL 与 INCONCLUSIVE 合并归档——INCONCLUSIVE（零分母/实验错误）不是证伪，三值语义被标签弱化（数据本身诚实：每条携带真实 verdict + reasons）。统一改为 archived/negative_evidence 或拆分 FAIL/INCONCLUSIVE 两列，需同时改 `hypothesis_gen.load_research_history.falsified_directions`（喂给 AI prompt 的负证据标签）——属 Phase 2+3 全线改名，不在单轮内局部改以免两报告形态分叉。
 
 ## 7. Phase 3 交付（本轮，2026-12-01）— LLM 结构化参与（受控研究 DSL）
 
