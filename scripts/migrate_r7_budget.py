@@ -20,6 +20,7 @@ LEGACY_DBS = [
          r"\artifacts\evidence\r7\ai_cycle_20261202_round1\llm_calls.sqlite3"),
     Path(r"C:\dev-projects\Shutu-AI-Trading-Lab\.claude\worktrees\business-mvp-v01"
          r"\artifacts\evidence\r7\ai_cycle_20261202_round2\llm_calls.sqlite3"),
+    Path(r"C:\shutu\state\llm\llm_calls.sqlite3"),
 ]
 
 
