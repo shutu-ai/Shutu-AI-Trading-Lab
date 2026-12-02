@@ -1,0 +1,20 @@
+{
+  "action": "R5 git-history remediation (operator-approved 2026-12-02, force-with-lease)",
+  "scope": "repair/r4-research-integrity-learning ONLY (main untouched)",
+  "old_tip": "dfce344 (pre-rewrite line: contained 2 commits touching artifacts/evidence/r7/cycle_20261201/evidence — bar-level detail)",
+  "new_tip": "9c4e42f (rewritten line: 13 commits rewritten, restricted blobs purged from all trees; functional tree diff vs pre-rewrite = EMPTY)",
+  "restricted_files_removed_from_history": [
+    "artifacts/evidence/r7/cycle_20261201/evidence/*.json (6 files, 87-145KB each, market-data level detail)"
+  ],
+  "preserved": [
+    "registry summaries (hypotheses/experiments JSONL, metadata only)",
+    "aggregate research report (no curve arrays, verified)",
+    "backup/pre-rewrite-20261202 LOCAL branch (original history retained as legitimate evidence + fingerprints, never pushed)"
+  ],
+  "sha_mapping_note": "old->new mapping recorded in commit history of the rewrite (13 rewritten commits); full mapping available via git log backup/pre-rewrite-20261202 (local)",
+  "honest_disclosure": {
+    "github_retention": "old blobs MAY persist in GitHub refs/pull/6/head, PR timeline caches and CDN caches — complete remote erasure is NOT claimed; GitHub support/GC would be required (separate proposal if operator demands)",
+    "operator_venv_warning": "pip install -e . registered trading_lab -> the repair worktree path in the shared venv (authorized by the phase-3 directive section 2; other checkouts on this machine must not rely on that venv's trading_lab resolution)"
+  },
+  "prevention": ".gitignore rule blocks artifacts/evidence/r7/**/evidence/ from re-entering git"
+}
