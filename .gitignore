@@ -27,3 +27,6 @@ artifacts/state/
 *.egg-info/
 build/
 dist/
+
+# R5-R7: full experiment evidence (bar-level detail) stays in the authorized local dir; registry summaries + fingerprints remain in git
+artifacts/evidence/r7/**/evidence/

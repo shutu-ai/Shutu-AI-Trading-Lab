@@ -284,9 +284,9 @@ def _run_daily(args: argparse.Namespace, config: BusinessConfig) -> int:
     if llm_client is not None:
         ledger = llm_client.ledger
         print(f"  llm      : {llm_client.calls_made} call(s), "
-              f"spent ${ledger.spent_usd} of "
-              f"${ledger.budget_usd} (remaining "
-              f"${ledger.remaining_usd}); log: {llm_client.call_log_path}")
+              f"spent ${llm_client.spent_usd} of "
+              f"${llm_client.budget_usd} (remaining "
+              f"${llm_client.remaining_usd}); log: {llm_client.call_log_path}")
     print(f"  labels   : SYNTHETIC_OFFLINE_ONLY / EXPLORATORY · "
           f"AI_PROVIDER={ai_provider} · "
           "EXECUTION_BACKEND=FAKE_BROKER/MOCK_ONLY")

@@ -1,0 +1,60 @@
+{
+  "task_id": "R4-RESEARCH-INTEGRITY-FORWARD-LEARNING-20261129",
+  "created": "2026-11-29",
+  "baseline": {
+    "origin_main": "cede7db (Merge PR #5, CI verified at merge time)",
+    "r3_branch": "feat/r2-research-and-ops @ 1c457f6 (b665616 parent)",
+    "fork_relation": "R3 branch is strictly ahead of main by 2 commits (b665616, 1c457f6) — ALL R3 research code lives there; repair branch is based on the R3 branch, NOT main",
+    "repair_branch": "repair/r4-research-integrity-learning @ origin/feat/r2-research-and-ops"
+  },
+  "evidence_fingerprints": {
+    "r1_summary_json_sha256": "da4c2f2f6422974a36501404151aa8357ac8035839f56958e856078494efc019",
+    "r2_research_report_json_sha256": "0d984d6de7467ece9f7a3ef7e3a018dd033c1f4c505b3a9db473d2836040333c",
+    "r3_competition_report_json_sha256": "4fc2df2b97099f076a77afb451320436d057d5d271a2dca1e5ac15f537df9b27",
+    "note": "R1/R2/R3 original reports and manifests preserved untouched at C:\\shutu\\runs\\ (never overwritten or renamed)"
+  },
+  "champion_selection": {
+    "status": "CHAMPION_SELECTION_INVALIDATED_PENDING_REPAIR",
+    "invalidated_at": "2026-11-29",
+    "reason": "R3 T1.1 defect: run_core_satellite sells the WHOLE account SPY position (core + satellite mixed in one account-level counter) on satellite exit — the champion (core_satellite_60_40) metrics are unreliable pending the position-isolation repair and the R4 re-run (A1)",
+    "prior_champion": "core_satellite_60_40 (R3 development ranking, in-sample)"
+  },
+  "defect_register": {
+    "T1.1": {
+      "id": "CORE_SATELLITE_POSITION_BLEED",
+      "severity": "P0",
+      "status": "OPEN",
+      "detail": "satellite exit submits sell qty = account-level symbol position (core included); strategy state updates on submit intent, not on fill terminal states"
+    },
+    "T1.2": {
+      "id": "BUDGET_TX_SCOPE",
+      "severity": "P0",
+      "status": "OPEN",
+      "detail": "budget lock is per-call around the transport only; no persisted reservation, no crash-safe zero-consumption protection, no cross-process re-read of the ledger inside the transaction"
+    },
+    "T1.3": {
+      "id": "IMPLICIT_DATAROOT_DERIVATION",
+      "severity": "P1",
+      "status": "OPEN",
+      "detail": "daily_run.ps1 derives LLM state root from SnapshotDir parent; fixed roots required (data=C:\\shutu\\data, state=C:\\shutu\\state, llm=C:\\shutu\\state\\llm)"
+    },
+    "T1.4": {
+      "id": "NO_EQUAL_BASIS_CONTRACT",
+      "severity": "P1",
+      "status": "OPEN",
+      "detail": "R3 competition compared candidates without a machine-checked basis contract; placeholder dataset_hash/code_hash strings in the arms runner"
+    },
+    "T1.5": {
+      "id": "METRIC_ENTRY_POINTS_DIVERGE",
+      "severity": "P1",
+      "status": "OPEN",
+      "detail": "candidate (replay) and fixed arms (research) use different metric code paths; single formal close per day, risk-free-rate and return-form disclosure missing"
+    }
+  },
+  "holds": {
+    "holdout": "SEALED (untouched)",
+    "paper_write": "NOT_AUTHORIZED",
+    "live": "PROHIBITED",
+    "authorizations_pending": ["AUTH-A continuous market data", "AUTH-B DeepSeek $5/month", "AUTH-C scheduler install"]
+  }
+}

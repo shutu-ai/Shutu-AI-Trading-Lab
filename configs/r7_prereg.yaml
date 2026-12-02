@@ -1,0 +1,69 @@
+# ============================================================================
+# R7 C线 RESEARCH PRE-REGISTRATION — 自主研究闭环 Phase 2（2026-12-01）
+# ============================================================================
+# 提交先于任何 R7 闭环运行（git commit 顺序即证明）。本轮假设全部来自
+# 预注册模板库（research_agent/hypothesis.py STATEMENT_TEMPLATES）——
+# LLM 参与：NONE（S1 的 LLM 通道经 DeepSeek 网关是 Phase 3，另行审批，
+# 如实标注）。机制权威：configs + 代码常量（本文件与
+# research_agent.validate 的预注册常量一致；漂移以先提交者为准）。
+
+study_id: r7-c-line-research-cycle
+prereg_version: r7-c-line-prereg-v1        # 变化 = 新 hypothesis_id（新实验）
+conclusion_label: HIST-EXP-UNVERIFIED      # 历史实验 ≠ 策略有效性
+llm_participation: NONE
+
+universe: {symbols: [SPY, QQQ], start: "2020-07-27", end: "2026-11-27"}
+capital: {initial_cash: "100000.00", cost: formal-defaults, sizing_buffer: "0.995"}
+
+hypothesis_enumeration:
+  # 确定性枚举：factor_library 注册因子 × universe 符号 − 登记簿已登记
+  # 组合（任何状态都算已登记）。同一输入永远同一枚举。
+  factors: [momentum_20d, mean_reversion_zscore_5d, realized_vol_20d]
+  trial_cap_per_round: 12        # 预注册上限；超出组合如实披露 deferred
+  # 预注册规则（每因子一条固定因果规则，无参数搜索，一次运行）：
+  rules:
+    momentum_20d: {enter: "factor > 0", exit: "factor <= 0"}
+    mean_reversion_zscore_5d: {enter: "factor > 0 (负号 z-score)", exit: "factor <= 0"}
+    realized_vol_20d: {enter: "factor <= 0.25 (年化)", exit: "factor > 0.25"}
+
+walk_forward:   # 复用 R3 分段方法（scripts/run_r3_competition.py）
+  folds: [{id: F1, train_end: "2022-07-25", test_end: "2023-07-25"},
+          {id: F2, train_end: "2023-07-25", test_end: "2024-07-24"},
+          {id: F3, train_end: "2024-07-24", test_end: "2025-07-24"}]
+  final_oos_start: "2025-07-25"
+  scoring: 段首净值为基、段内费用/换手/回撤、预热不计入；
+           pooled OOS = 各计分段段内相邻 stamp 对数收益拼接（段间不跨接）
+
+comparisons:
+  cost_stress_factors: [1, 2, 3]   # stressed_cost：spread+slippage 缩放
+  baseline: B1 50/50 SPY+QQQ 买入持有（同一等基契约）——仅描述性对照，
+            不进入判定输入
+  full_window: FULL_WINDOW_DEVELOPMENT——开发内全窗口结果单独标注，
+            结构上不进入判定输入，不得改称 OOS/未见数据
+
+verdict_criteria:   # 三值判定，先声明后执行，失败后不得降低
+  denominators:     # 任一不满足 → INCONCLUSIVE（零分母绝不报 100%）
+    - 计分段 stamps >= 2（每一参与判定的分段）
+    - pooled OOS 收益数 >= 2（x1 与 x3 各自）
+    - pooled OOS (x1) 样本标准差 > 0
+  PASS: pooled OOS Sharpe(x1) > 0 且 pooled OOS 收益(x3) >= 0
+  FAIL: 分母有效但任一判据不成立（reasons 逐条给出）
+equal_basis:
+  contract: business.basis_contract（真实哈希：snapshot/dataset/sessions/git SHA，
+            占位串不过关）
+  enforcement: 判定前机械核对每个 arm 分段记录的 dataset_hash；
+            不匹配 → BasisMismatch → 不出判定
+
+registry:
+  experiments: registry/experiments.jsonl   # 判定行（append-only 哈希链）
+  hypotheses: registry/hypotheses.jsonl     # 生命周期 HYPOTHESIZED →
+                                            # VALIDATED(PASS)/ARCHIVED(FAIL|
+                                            # INCONCLUSIVE + reasons)
+next_research_inputs:
+  falsified: ARCHIVED 假设的 factor/symbol/reasons（负证据回流 S5）
+  deferred: 本轮未测组合（下一轮确定性重枚举）
+  promotion: PASS(HIST-EXP) 的下一站是影子前向观察（需另行授权，本轮无晋升）
+
+labels:
+  - 全部判定 UNVERIFIED：历史实验 ≠ 策略有效性；PASS ≠ 盈利证据
+  - holdout SEALED；raw prices 无公司行动 → 无 total-return/alpha 宣称

@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Mapping
@@ -189,6 +190,7 @@ def _summary(report: UpdateReport) -> Mapping[str, object]:
 
 def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None,
          now_et: dt.datetime | None = None) -> int:
+    env = environ if environ is not None else dict(os.environ)
     args = build_parser().parse_args(argv)
     try:
         supply = load_supply_from_config(args.calendar_config)
@@ -235,6 +237,72 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
             _print_json({"status": "AUTHORIZATION_REFUSED", "reason": str(exc)})
             return EXIT_AUTHORIZATION_REFUSED
 
+    # R5 §2: deterministic pre-checks come BEFORE the day-counter
+    # reservation — authorization (signature/record/scope) and credential
+    # presence are pre-checks too; failures here send no network request
+    # and must NOT consume GET quota. (R4-failure rows stay as logged.)
+    daily_ledger = None
+    if args.transport == "live" and authorization_record is not None:
+        from apps.market_gateway.update_session import (
+            BlockedEnv, resolve_update_authorization,
+        )
+        try:
+            resolve_update_authorization(
+                args.transport,
+                symbols=tuple(args.symbol),
+                start=start,
+                end=end,
+                budget=args.budget,
+                environ=env,
+                authorization_record=authorization_record,
+            )
+        except AuthorizationRefused as exc:
+            _print_json({"status": "AUTHORIZATION_REFUSED", "reason": str(exc)})
+            return EXIT_AUTHORIZATION_REFUSED
+        except BlockedEnv as exc:
+            # resolve's own credential check: zero requests sent, zero quota
+            _print_json({"status": "BLOCKED_ENV", "reason": str(exc)})
+            return EXIT_BLOCKED_ENV
+        missing_creds = [n for n in ("APCA_API_KEY_ID", "APCA_API_SECRET_KEY")
+                         if not env.get(n)]
+        if missing_creds:
+            _print_json({"status": "BLOCKED_ENV",
+                         "reason": "credential env names not visible "
+                         f"(missing: {', '.join(missing_creds)}) — "
+                         "day-counter NOT consumed (nothing was sent); "
+                         "values are never read here"})
+            return EXIT_BLOCKED_ENV
+
+    # R5 §2: AUTH-A per-trading-day counter hardened — SQLite atomic
+    # RESERVED-before-run (the reservation is written only after the
+    # deterministic checks above; from that point the request budget is
+    # conservatively occupied even if the run later aborts or crashes)
+    daily_ledger = None
+    if args.transport == "live" and authorization_record is not None \
+            and authorization_record.kind == "continuous_trading_days":
+        from apps.market_gateway.daily_requests import DailyRequestLedger
+        daily_ledger = DailyRequestLedger(
+            Path(r"C:\shutu\state\market_data\daily_requests.sqlite3"))
+        per_day = authorization_record.scope.per_trading_day_budget or 0
+        ref = authorization_record.authorization_ref
+        day_key = str(end)
+        used = daily_ledger.used(ref, day_key)
+        if used + args.budget > per_day:
+            daily_ledger.close()
+            _print_json({"status": "AUTHORIZATION_REFUSED",
+                         "reason": f"PER_TRADING_DAY_BUDGET_EXCEEDED:"
+                         f"{ref} already occupies {used} GET(s) on "
+                         f"{day_key}; requested {args.budget} more would "
+                         f"exceed the per-trading-day budget {per_day}"})
+            return EXIT_AUTHORIZATION_REFUSED
+        reservation_rid = daily_ledger.reserve(
+            ref=ref, trading_day=day_key, count=args.budget, day_cap=per_day)
+        print(f"[update] AUTH-A day-counter reservation id={reservation_rid} "
+              f"({ref} on {day_key}: used={used}, reserved={args.budget}, "
+              f"cap={per_day})")
+    else:
+        daily_ledger = None
+
     try:
         config = UpdateConfig(
             symbols=tuple(args.symbol),
@@ -263,6 +331,10 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         _print_json({"status": "CONFIG_REFUSED", "reason": str(exc)})
         return EXIT_CONFIG_REFUSED
     if report.ok:
+        if daily_ledger is not None and args.transport == "live":
+            spent = int(report.manifest["budget"]["spent"])
+            daily_ledger.complete(reservation_rid, actual_spent=spent)
+            print(f"[update] AUTH-A day-counter completed: actual={spent}")
         _print_json(_summary(report))
         return EXIT_OK
     assert report.partial_audit is not None  # ABORTED implies audit dump

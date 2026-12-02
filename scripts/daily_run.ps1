@@ -51,7 +51,7 @@
 param(
     [string]$Asof = "",
     [Parameter(Mandatory = $true)][string]$SnapshotDir,
-    [Parameter(Mandatory = $true)][string]$StateDir,
+    [string]$StateDir = "C:\shutu\state\daily",
     [Parameter(Mandatory = $true)][string]$OutputDir,
     [string]$InfoFile = "",
     [string]$RepoRoot = "",
@@ -59,9 +59,15 @@ param(
     [string]$UpdateRecord = "",
     [string]$UpdateStart = "",
     [string]$UpdateEnd = "",
-    [string]$DataRoot = "",
+    # R4 T1.3: FIXED roots (never derived from SnapshotDir). The only
+    # override is these explicit parameters — one controlled entry.
+    [string]$DataRoot = "C:\shutu\data",
+    [string]$StateRoot = "C:\shutu\state",
     [string]$LLMActivation = "",
-    [switch]$FetchInfo
+    [switch]$FetchInfo,
+    [switch]$Shadow,
+    [switch]$Learning,
+    [switch]$LearningShadow
 )
 
 $ErrorActionPreference = "Stop"
@@ -102,7 +108,7 @@ if ($Update) {
     }
     if (-not $DataRoot) {
         # default: sibling of the base snapshot dir (C:\shutu\data)
-        $DataRoot = (Resolve-Path (Join-Path $SnapshotDir "..")).Path
+        $DataRoot = $DataRoot   # fixed root (R4 T1.3; no SnapshotDir derivation)
     }
     $Stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss")
     $UpdateDir = Join-Path $DataRoot "updates\$Stamp"
@@ -153,37 +159,46 @@ $ArgList = @(
     "--state-dir", $StateDir,
     "--output-dir", $OutputDir
 )
-if ($InfoFile) { $ArgList += @("--info-file", $InfoFile) }
-if ($FetchInfo) {
-    # R2 B4: fetch the newest Fed monetary release into the private data
-    # root and feed it to this cycle (public-domain source; one feed GET
-    # + one page GET). Explicit -InfoFile overrides the fresh fetch.
-    if (-not $InfoFile) {
-        if (-not $DataRoot) {
-            $DataRoot = (Resolve-Path (Join-Path $SnapshotDir "..")).Path
-        }
-        $InfoStamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss")
-        $InfoDir = Join-Path $DataRoot "info\$InfoStamp"
-        Write-Host "[daily_run] fetching information events -> $InfoDir"
-        & $VenvPython (Join-Path $RepoRoot "scripts\fetch_info_events.py") `
-            --output-dir $InfoDir --max-items 1
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "information fetch failed (exit=$LASTEXITCODE) — the cycle continues with NO_INFORMATION (the quantitative path is unaffected)."
-        } else {
-            $ArgList += @("--info-file", (Join-Path $InfoDir "events.jsonl"))
-        }
+# R3 B1 fix: resolve the info file FIRST (explicit -InfoFile wins, else the
+# fresh fetch), and gate -LLMActivation on the RESOLVED file — gating on the
+# parameter rejected `-FetchInfo -LLMActivation` even though the fetch was
+# about to produce the file, and an info-source failure now degrades to
+# NO_INFORMATION instead of refusing the whole cycle.
+$ResolvedInfoFile = $InfoFile
+if (-not $ResolvedInfoFile -and $FetchInfo) {
+    if (-not $DataRoot) {
+        $DataRoot = $DataRoot   # fixed root (R4 T1.3; no SnapshotDir derivation)
+    }
+    $InfoStamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss")
+    $InfoDir = Join-Path $DataRoot "info\$InfoStamp"
+    Write-Host "[daily_run] fetching information events -> $InfoDir"
+    & $VenvPython (Join-Path $RepoRoot "scripts\fetch_info_events.py") `
+        --output-dir $InfoDir --max-items 1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "information fetch failed (exit=$LASTEXITCODE) — the cycle continues with NO_INFORMATION (the quantitative path is unaffected)."
+    } else {
+        $ResolvedInfoFile = Join-Path $InfoDir "events.jsonl"
     }
 }
+if ($ResolvedInfoFile) { $ArgList += @("--info-file", $ResolvedInfoFile) }
 if ($LLMActivation) {
-    if (-not $InfoFile) {
-        Write-Error "-LLMActivation requires -InfoFile (the LLM analyzes information events)."
-        exit 2
-    }
-    if (-not (Test-Path $LLMActivation)) {
+    if (-not $ResolvedInfoFile) {
+        Write-Warning "-LLMActivation given but no information events are available (-InfoFile not passed, -FetchInfo not passed or fetch failed) — continuing WITHOUT the LLM analyzer (RULE-only, honestly labeled); pass -InfoFile to enable."
+    } elseif (-not (Test-Path $LLMActivation)) {
         Write-Error "LLM activation file not found: $LLMActivation"
         exit 2
+    } else {
+        $ArgList += @("--llm-activation", $LLMActivation)
+        # R3 B2: FIXED private persistent paths (cross-date, cross-process
+        # budget + cache) unless explicitly overridden — never per-run dirs
+        if (-not $DataRoot) {
+            $DataRoot = $DataRoot   # fixed root (R4 T1.3; no SnapshotDir derivation)
+        }
+        $LlmState = Join-Path $StateRoot "llm"
+        New-Item -ItemType Directory -Force -Path $LlmState | Out-Null
+        $ArgList += @("--llm-call-log", (Join-Path $LlmState "llm_calls.jsonl"))
+        $ArgList += @("--llm-cache", (Join-Path $LlmState "assessment_cache.jsonl"))
     }
-    $ArgList += @("--llm-activation", $LLMActivation)
 }
 
 Write-Host "[daily_run] $VenvPython $($ArgList -join ' ')"
@@ -198,6 +213,46 @@ $pending = Start-Process -FilePath $VenvPython -ArgumentList $ArgList `
     -RedirectStandardOutput $LogPath -RedirectStandardError "$LogPath.err"
 
 Write-Host "[daily_run] exit=$($pending.ExitCode) log=$LogPath"
+
+# --- R5 multi-strategy shadow accounts (independent, fail-soft) ---------------
+if ($Shadow) {
+    $ShadowAsof = if ($Asof) { $Asof } else { (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") }
+    Write-Host "[daily_run] shadow accounts (asof $ShadowAsof)"
+    & $VenvPython (Join-Path $RepoRoot "scripts\run_shadow_accounts.py") `
+        --snapshot-dir $SnapshotDir --asof $ShadowAsof `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --output-root (Join-Path $OutputDir "shadow")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "shadow accounts failed (exit=$LASTEXITCODE) — main cycle evidence unaffected"
+    }
+}
+
+# --- R6 learning trigger evaluation (monthly batch; NOT_DUE is a normal outcome) ---
+if ($Learning) {
+    Write-Host "[daily_run] learning trigger evaluation"
+    & $VenvPython (Join-Path $RepoRoot "scripts\run_learning_daily.py") `
+        --snapshot-dir $SnapshotDir `
+        --today ((Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")) `
+        --state-dir (Join-Path $StateRoot "learning")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "learning daily failed (exit=$LASTEXITCODE) — main cycle evidence unaffected"
+    }
+}
+
+# --- R6 learning-blend shadow account (independent, fail-soft) ------------------
+# B线: the registered learning version's blend through its own state dir
+# (shadow\learning_blend); untrained (no version yet) honestly exits 0.
+if ($LearningShadow) {
+    $LSAsof = if ($Asof) { $Asof } else { (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") }
+    Write-Host "[daily_run] learning-blend shadow account (asof $LSAsof)"
+    & $VenvPython (Join-Path $RepoRoot "scripts\run_learning_shadow.py") `
+        --snapshot-dir $SnapshotDir --asof $LSAsof `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --output-root (Join-Path $OutputDir "shadow")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "learning-blend shadow failed (exit=$LASTEXITCODE) — main cycle evidence unaffected"
+    }
+}
 
 # --- summarize what happened (never claim a trade from exit 0) ----------------
 $SummaryPath = Join-Path $OutputDir "summary.json"

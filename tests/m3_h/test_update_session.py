@@ -1354,5 +1354,71 @@ class TestLicenseDocAttestation:
         assert "market_data_authorization_ref" not in doc
 
 
+class TestContinuousAuthorizationKind:
+    """R4 AUTH-A: continuous_trading_days records — validity window,
+    single-trading-day invocations, per-trading-day budget."""
+
+    def _continuous_doc(self, *, start="2026-11-30", end="2026-12-31",
+                        budget=6, per_day=6, **overrides) -> dict:
+        doc = {
+            "authorization_ref": "AUTH-A-CONTINUOUS-20261130",
+            "attested_by": "operator",
+            "attested_at": "2026-11-30T00:00:00+00:00",
+            "kind": "continuous_trading_days",
+            "scope": {"symbols": ["SPY", "QQQ"], "start": start,
+                      "end": end, "budget": budget,
+                      "per_trading_day_budget": per_day},
+        }
+        doc.update(overrides)
+        return doc
+
+    def test_continuous_record_parses(self) -> None:
+        rec = parse_authorization_record(self._continuous_doc(),
+                                         source="unit")
+        assert rec.kind == "continuous_trading_days"
+        assert rec.scope.per_trading_day_budget == 6
+
+    def test_continuous_accepts_single_day_inside_validity(
+            self, tmp_path) -> None:
+        rec = load_authorization_record(_auth_record(
+            tmp_path, raw=self._continuous_doc()))
+        auth = resolve_update_authorization(
+            "live", symbols=("SPY", "QQQ"),
+            start=dt.date(2026, 11, 30), end=dt.date(2026, 11, 30),
+            budget=6, environ=LIVE_ENV, authorization_record=rec)
+        assert auth.transport == "live"
+
+    def test_continuous_rejects_window_outside_validity(self, tmp_path) -> None:
+        rec = load_authorization_record(_auth_record(
+            tmp_path, raw=self._continuous_doc()))
+        with pytest.raises(AuthorizationRefused, match="AUTHORIZATION_SCOPE_MISMATCH"):
+            resolve_update_authorization(
+                "live", symbols=("SPY", "QQQ"),
+                start=dt.date(2027, 1, 4), end=dt.date(2027, 1, 4),
+                budget=6, environ=LIVE_ENV, authorization_record=rec)
+
+    def test_continuous_rejects_multi_day_invocation(self, tmp_path) -> None:
+        rec = load_authorization_record(_auth_record(
+            tmp_path, raw=self._continuous_doc()))
+        with pytest.raises(AuthorizationRefused, match="AUTHORIZATION_SCOPE_MISMATCH"):
+            resolve_update_authorization(
+                "live", symbols=("SPY", "QQQ"),
+                start=dt.date(2026, 11, 30), end=dt.date(2026, 12, 10),
+                budget=6, environ=LIVE_ENV, authorization_record=rec)
+
+    def test_per_day_budget_is_structurally_capped(self) -> None:
+        with pytest.raises(AuthorizationRefused,
+                           match="per_trading_day_budget"):
+            parse_authorization_record(
+                self._continuous_doc(per_day=10), source="unit")
+
+    def test_per_day_requires_continuous_kind(self) -> None:
+        doc = self._continuous_doc()
+        doc.pop("kind")
+        with pytest.raises(AuthorizationRefused,
+                           match="per_trading_day_budget is only valid"):
+            parse_authorization_record(doc, source="unit")
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))
