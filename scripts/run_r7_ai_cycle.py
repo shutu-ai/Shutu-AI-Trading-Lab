@@ -109,7 +109,9 @@ def _wire_client(activation_path: str | None,
                  output_dir: Path) -> tuple[CostedDeepSeekClient,
                                             Mapping[str, object]]:
     """Real-gateway path: activation → attested client（预算/调用上限
-    全部来自签批文件；调用日志与预算 SQLite 落在本轮 output_dir）。"""
+    全部来自签批文件；R5 §2 修复：预算 SQLite 与调用日志固定在全局
+    私有状态路径 C:\\shutu\\state\\llm\\，与市场信息分析共享同一实际
+    有效授权额度——每轮研究不再各自持有隔离账本）。"""
     if not activation_path:
         raise ValueError(
             "no LLM client: offline runs must inject a client "
@@ -117,8 +119,12 @@ def _wire_client(activation_path: str | None,
             "pointing at an attested provider_activation document")
     activation = load_activation(Path(activation_path))   # fail-closed
     output_dir.mkdir(parents=True, exist_ok=True)
+    global_state = Path(r"C:\shutu\state\llm")
+    global_state.mkdir(parents=True, exist_ok=True)
     client = CostedDeepSeekClient(
-        activation, call_log_path=output_dir / "llm_calls.jsonl")
+        activation,
+        call_log_path=global_state / "llm_calls.jsonl",
+        budget_db_path=global_state / "budget.sqlite3")
     auth_block: dict[str, object] = {
         "authorization_ref": activation.authorization_ref,
         "attested_by": activation.attested_by,
