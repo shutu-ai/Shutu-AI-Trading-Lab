@@ -227,7 +227,11 @@ class CostedDeepSeekClient:
                        if cache_path is not None else None)
         if budget_db_path is None:
             if call_log_path is not None:
-                budget_db_path = Path(call_log_path).with_suffix(".sqlite3")
+                # R5-R7 closure fix: unify on <log-dir>/budget.sqlite3 so
+                # every caller (daily cycle, R7 research) shares ONE
+                # ledger — with_suffix() previously split the daily
+                # client onto llm_calls.sqlite3, fragmenting the budget.
+                budget_db_path = Path(call_log_path).parent / "budget.sqlite3"
             else:
                 budget_db_path = Path("budget.sqlite3")
         self._caps = Caps(total_usd=activation.budget_usd,
