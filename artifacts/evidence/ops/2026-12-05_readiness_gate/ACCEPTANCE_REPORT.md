@@ -17,9 +17,9 @@
 | SCHEDULER_PREFLIGHT_GATE | **PASS** | `-VerifyOnly` 退出 0（目标 2026-12-03、无网络、零写入）；授权范围核验纳入预检；记录缺失/窗口不含目标/种类错/额度不足均 BLOCKED(5) 且零阶段调用。 |
 | DEPLOYMENT_GATE | **PENDING_APPROVAL** | 部署前核验全项记录（`deployment_readiness_checks.json`）：RepoRoot=本工作树、HEAD=93bf715、venv 3.13.15、pwsh 7.7.0 实路径、凭据仅 value-blind、部署后哈希核验程序已成文；**已部署 wrapper（0D687D09，旧版）≠ 正版本（53280337）**——部署一条命令待批准。 |
 | COCKPIT_UI_GATE | **PASS** | 真实浏览器（headless Chromium）明暗双主题截图在案（2 canvas ECharts 本地渲染、零 console 错误）；Disabled 状态如实渲染（"已禁用（不会触发）"警示 chip，陈旧 NextRunTime 不再显示为绿色）；LogonType 归一化为任务 XML 词汇（双 PowerShell 版本一致），InteractiveToken 披露在 pwsh 渲染下同样触发。 |
-| REGRESSION_GATE | **PASS** | 全量 `pytest tests/`：2172 passed / 1 failed → 该唯一失败（仓库自扫描器 value-blind 命中夹具占位环境对）已修复复验；M2 pid-churn 证据日志已按惯例还原后提交。 |
-| CI_GATE | **见 PR #8**（推送后双平台运行中；结论以 PR 检查为准） | ubuntu + windows；本分支此前全绿，本轮 8 个新提交后重跑。 |
-| PR8_STATUS | **OPEN / UPDATED**（未合并） | cb118fb..931f1bd 已推送至现有 PR #8；合并门未动。 |
+| REGRESSION_GATE | **PASS** | 修复通过后全量 `pytest tests/`：**2176 passed / 0 failed / 1 skipped（810.9s）**；M2 pid-churn 证据日志按惯例还原后提交；凭据审计干净。 |
+| CI_GATE | **PASS**（双平台绿，run 47389176268 @ head 5e303ff） | ubuntu 1m50s + windows 11m5s；https://github.com/shutu-ai/Shutu-AI-Trading-Lab/actions/runs/47389176268 |
+| PR8_STATUS | **OPEN / UPDATED**（未合并） | cb118fb..5e303ff 已推送至现有 PR #8；正文已更新为 readiness-gate 摘要；合并门未动。 |
 | CODE_MERGE_GATE | **USER_PENDING** | 阶段门纪律：不代签、不提前合并。 |
 | AUTONOMOUS_OPERATION_VERIFIED | **NOT_STARTED** | 任务从未真实触发（注册以来未运行；现处 Disabled）；按指令不以测试代替运营证据。 |
 | LEARNING_BLEND_FORWARD_STATUS | **NOT_STARTED** | `state/shadow/learning_blend/daily_state.json` 0 个已完成周期（首笔 PENDING 待其 fill session 开盘结算）。 |
@@ -27,6 +27,14 @@
 | NEXT_ACTION | 见下节 | — |
 
 ## 代码验收（本轮交付）
+
+0. **终审（fresh-context reviewer）**：1 Critical + 5 Important + 10 minors。
+   Critical/Important 全部以 RED→GREEN 测试修复（统一 NORMAL 夜恢复循环、
+   LLM 与信息文件成对降级、每次运行独立抓取目录、影子账本逐会话跟进、
+   撤除瞄准真实账本的活弹测试、refresh 以 Disabled 键控）；10 minors 记录
+   在案不修复（单次修复纪律）。终审复核确认：PIT 无前视、授权顺序不可绕
+   过、v2 interlock 单元+子进程双证、canonical sha 与 PR head 一致。
+   修复通过后全量回归 2176/0 + 双平台 CI 绿。
 
 1. **§2 调度安全**：ShutuDailyRun Disabled（XML+前后状态证据、定义保留、恢复路径成文）；`CURRENT_DATA_AUTHORIZED=SIGNED` 仅在 value-blind 记录核验（kind/symbols/窗口/每日额度）通过后设置——顺序 pin 进合同测试；记录缺失/不覆盖目标 → BLOCKED(5) 零调用。
 2. **§3 时间语义**：六字段入证据（target_session / execution_started_at / decision_asof / information_available_at / market_data_cutoff / pending_execution_session）；12-05 周六触发补 12-03 场景经真实执行路径离线证明；发现并修复 `ConvertFrom-Json` 本地时区静默改写 asof 的严重缺陷（14:30Z → 16:30 本地）。
