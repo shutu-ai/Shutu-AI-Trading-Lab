@@ -59,9 +59,9 @@ def build_fixture_repo(tmp_path: Path) -> Path:
     expects, and an empty scripts dir. No python inside — python comes
     from the shim."""
     repo = tmp_path / "repo"
-    (repo / "configs").mkdir(parents=True)
-    (repo / "scripts").mkdir()
-    (repo / "cockpit").mkdir()
+    (repo / "configs").mkdir(parents=True, exist_ok=True)
+    (repo / "scripts").mkdir(exist_ok=True)
+    (repo / "cockpit").mkdir(exist_ok=True)
     (repo / "configs" / "current_calendar.yaml").write_text(
         "# fixture calendar (content unused by shimmed runs)\n",
         encoding="utf-8")
@@ -179,8 +179,13 @@ def main() -> int:
     if os.path.isfile(log):
         with open(log, "r", encoding="utf-8") as fh:
             seq = sum(1 for line in fh if line.strip())
+    # env NAMES visible to the stage (authorization facts for tests;
+    # secret VALUES never travel through this log)
+    env_note = {"CURRENT_DATA_AUTHORIZED":
+                os.environ.get("CURRENT_DATA_AUTHORIZED")}
     with open(log, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"script": name, "argv": argv, "seq": seq}) + "\\n")
+        fh.write(json.dumps({"script": name, "argv": argv, "seq": seq,
+                             "env": env_note}) + "\\n")
     cfg_path = os.path.join(shim_dir, "shim_config.json")
     with open(cfg_path, "r", encoding="utf-8") as fh:
         responses = json.load(fh).get("responses", {})
@@ -193,6 +198,17 @@ def main() -> int:
         json.dump({"responses": responses}, fh)
     for key, value in (entry.get("env") or {}).items():
         os.environ[key] = value
+    write = entry.get("write")
+    if write:
+        # write the artifact the wrapper reads back, next to the
+        # directory named after the given argv flag (e.g. --output-dir)
+        flag = write["argv_flag"]
+        target_dir = argv[argv.index(flag) + 1]
+        os.makedirs(target_dir, exist_ok=True)
+        path = os.path.join(target_dir, write["filename"])
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(write.get("text") if "text" in write
+                     else json.dumps(write.get("content"), sort_keys=True))
     out = entry.get("stdout", "")
     if out:
         sys.stdout.write(out)

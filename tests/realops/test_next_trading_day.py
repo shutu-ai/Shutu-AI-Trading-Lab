@@ -194,3 +194,30 @@ def test_non_trading_session_refused(tmp_path):
     rc, out = _run(tmp_path, snap, cal, "--session", "2026-12-25")
     assert rc == 1
     assert "error" in out
+
+
+def test_list_sessions_emits_sorted_event_dates(tmp_path):
+    """--list-sessions returns the snapshot's session dates (bar event
+    dates, sorted, unique) — the wrapper's catch-up loop iterates this
+    list to decide every unprocessed session oldest-first."""
+    snap = tmp_path / "merged"
+    (snap / "SPY").mkdir(parents=True)
+    (snap / "collection_manifest.json").write_text(json.dumps({
+        "schema": "collection_manifest_v1",
+        "window": {"start": "2026-12-01", "end": "2026-12-03"},
+    }), encoding="utf-8")
+    rows = [
+        {"asset_id": "SPY", "ts_event_utc": "2026-12-01T21:00:00Z",
+         "ts_available_utc": "2026-12-02T14:30:00Z"},
+        {"asset_id": "SPY", "ts_event_utc": "2026-12-02T21:00:00Z",
+         "ts_available_utc": "2026-12-03T14:30:00Z"},
+        {"asset_id": "SPY", "ts_event_utc": "2026-12-03T21:00:00Z",
+         "ts_available_utc": "2026-12-04T14:30:00Z"},
+    ]
+    (snap / "SPY" / "bars.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    cal = _calendar(tmp_path, valid_from="2026-12-01",
+                    valid_until="2026-12-31", holidays=("2026-12-25",))
+    rc, out = _run(tmp_path, snap, cal, "--list-sessions")
+    assert rc == 0
+    assert out["sessions"] == ["2026-12-01", "2026-12-02", "2026-12-03"]

@@ -56,12 +56,39 @@ def test_catch_up_guard_replaces_equality_noop():
         "publication wait anchor must stay defined"
 
 
-def test_cycle_exit_is_captured_for_evidence():
+def test_stage_exit_codes_are_captured_into_evidence():
+    """2026-12-04 fix, restated for the readiness-gate structure: the old
+    defect was $CycleExit referenced-but-never-assigned (evidence said
+    cycle_exit: null). The wrapper now captures EVERY stage's exit at
+    invocation (Add-Stage ... $rc) and writes the evidence at least at
+    run start and at completion — the harness tests pin the behavior."""
     code = _script_code()
-    assert "$CycleExit = $LASTEXITCODE" in code
-    assert "cycle_exit = $CycleExit" in code
-    # and the abort path reports the captured code, not a bare status
-    assert 'stage="daily_cycle"; exit=$CycleExit' in code
+    assert "Add-Stage $Name $rc" in code, \
+        "every stage invocation records its exit code"
+    assert code.count("Write-Evidence") >= 4, \
+        "evidence is written incrementally (crash leaves stages-so-far)"
+    assert '"cycle_exit"' not in code.replace("cycle_exit = $CycleExit", ""), \
+        "the null-prone legacy field is gone"
+
+
+def test_current_data_authorized_set_only_after_scope_check():
+    """Readiness-gate §2 ordering pin: the signed environment may be set
+    ONLY after the operator record's scope was verified (index of the
+    scope gate < index of the env assignment, in code order)."""
+    code = _script_code()
+    gate = code.find("Test-AuthorizationScope $Target")
+    env_set = code.find('$env:CURRENT_DATA_AUTHORIZED = "SIGNED"')
+    assert gate != -1 and env_set != -1
+    assert gate < env_set, \
+        "CURRENT_DATA_AUTHORIZED=SIGNED must come AFTER the scope check"
+    # and the VerifyOnly path (which never runs stages) must not set it:
+    # between the VerifyOnly branch and the post-gate assignment the env
+    # var name appears exactly once in the whole script — at the gate's
+    # single assignment site AFTER it
+    verify_pos = code.find("if ($VerifyOnly)")
+    assert verify_pos < env_set
+    assert code[verify_pos:env_set].count("CURRENT_DATA_AUTHORIZED") == 0, \
+        "nothing between VerifyOnly and the gate signs the environment"
 
 
 def test_canonical_copy_documents_deployment_target():

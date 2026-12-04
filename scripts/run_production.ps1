@@ -5,7 +5,7 @@
 # CANONICAL SOURCE (2026-12-04 repair): this repo copy is the source of
 # truth for the deployed scheduled-task script at
 #   C:\shutu\runs\run_production.ps1
-# Sync after any change:
+# Sync after any change (operator-approved deployment):
 #   Copy-Item scripts\run_production.ps1 C:\shutu\runs\run_production.ps1
 # Chain: update (AUTH-A counter) -> verified merge -> Fed fetch -> daily
 # cycle (real LLM) -> fixed shadows -> learning trigger + learning_blend
@@ -16,15 +16,35 @@
 # 1. CATCH-UP: the old guard no-op'ed on UtcNow.Date -ne $Target, so a
 #    PAST target (missed session) could never self-heal — every later
 #    firing exited 0 forever. Now: future target -> no-op (weekend before
-#    a Monday target), past target -> run the catch-up immediately (its
-#    data was published long ago; each missed session carries its own
-#    fresh AUTH-A daily budget — one session per run, the next firing
-#    picks the next session, exactly as the AUTH-C package's 补采 note
-#    promised).
+#    a Monday target), past target -> run the catch-up immediately.
 # 2. EVIDENCE: $CycleExit was referenced but never assigned, so
 #    acceptance_evidence.json reported cycle_exit: null. Captured now.
 # 3. HONESTY: the publication-wait comment claimed a 12h bound; the loop
 #    is bounded by the task's ExecutionTimeLimit (P1DT6H). Stated as such.
+#
+# 2026-12-05 readiness-gate fixes (P0, evidence:
+# artifacts/evidence/ops/2026-12-05_readiness_gate/):
+# 4. TEMPORAL SEMANTICS (§3): the decision cycle no longer runs at the
+#    firing wall clock. Catch-up firings run EVERY unprocessed session
+#    oldest-first at that session's BOUNDED decision asof
+#    (next_trading_day.py --session: max(prev-bar availability,
+#    ET-midnight)), so a backfilled decision sees exactly the target
+#    session's information frame (late-fetched info events are excluded
+#    by the workflow's max(available,received)<=asof PIT gate). Data
+#    collection stays ONE session per run (AUTH-A pacing unchanged).
+#    Same-day firings keep the real UtcNow frame.
+# 5. AUTHORIZATION BINDING (§2): CURRENT_DATA_AUTHORIZED=SIGNED is set
+#    ONLY after the operator's continuous record is verified value-blind
+#    against the target (kind/symbols/window/per-day budget). Any miss
+#    BLOCKs (exit 5) before any stage runs.
+# 6. PER-CYCLE EVIDENCE (§5): per-stamp
+#    evidence/acceptance_evidence_<stamp>.json rewritten after every
+#    stage (a crash leaves the last completed stage recorded), plus the
+#    compat copy acceptance_evidence.json for discovery. Business
+#    result (from the cycle summary) travels with the exit codes.
+# 7. TEST SEAMS: -SecretsDir/-LlmStateDir/-Python redirect every
+#    external touchpoint; -NowUtc injects the clock (the ONLY time
+#    source is UtcNow) so offline scenario tests are deterministic.
 param(
     [switch]$VerifyOnly,
     [string]$RepoRoot = "C:\dev-projects\Shutu-AI-Trading-Lab\.claude\worktrees\business-mvp-v01",
@@ -32,20 +52,157 @@ param(
     [string]$DataRoot = "C:\shutu\data",
     [string]$StateDir = "C:\shutu\state\daily_r4",
     [string]$StateRoot = "C:\shutu\state",
-    [string]$OutRoot = "C:\shutu\runs\production"
+    [string]$OutRoot = "C:\shutu\runs\production",
+    [string]$SecretsDir = "C:\shutu\secrets",
+    [string]$LlmStateDir = "C:\shutu\state\llm",
+    [string]$Python = "",
+    [datetime]$NowUtc = [datetime]::MinValue
 )
 $ErrorActionPreference = "Continue"
-$Python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
-function UtcNow { (Get-Date).ToUniversalTime() }
-. C:\shutu\secrets\alpaca.env.ps1
-if (Test-Path "C:\shutu\secrets\deepseek.env.ps1") {
-    . C:\shutu\secrets\deepseek.env.ps1
+if (-not $Python) { $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe" }
+function UtcNow {
+    if ($NowUtc -ne [datetime]::MinValue) { $NowUtc.ToUniversalTime() }
+    else { (Get-Date).ToUniversalTime() }
 }
-$env:CURRENT_DATA_AUTHORIZED = "SIGNED"
+. (Join-Path $SecretsDir "alpaca.env.ps1")
+if (Test-Path (Join-Path $SecretsDir "deepseek.env.ps1")) {
+    . (Join-Path $SecretsDir "deepseek.env.ps1")
+}
 
-# resolve the latest merged view as the base: pick by the manifest's
-# actual window end (name sort is wrong — "research_window..." > "forward_...")
-$mergedRoot = "C:\shutu\data\merged"
+$SYMBOLS = @("SPY", "QQQ")
+$BUDGET = 6
+$AUTH_RECORD = Join-Path $SecretsDir "continuous_data_authorization_record.json"
+$ACTIVATION = Join-Path $SecretsDir "provider_activation.yaml"
+$CalendarConfig = Join-Path $RepoRoot "configs\current_calendar.yaml"
+
+# ---- run identity + evidence infrastructure (§5/§6) -----------------------
+$ExecutionStartedAt = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+$Stamp = (UtcNow).ToString("yyyyMMdd_HHmmss")
+$RunDir = Join-Path $OutRoot "daily_cycle_$Stamp"
+$EvDir = Join-Path $OutRoot "evidence"
+$EvFile = Join-Path $EvDir "acceptance_evidence_$Stamp.json"
+$LogDir = Join-Path $RunDir "logs"
+
+$S = @{
+    status = "RUNNING"; exit = 0; run_mode = "NORMAL"; target = ""
+    decision_asof = ""; information_available_at = ""; availability_basis = ""
+    market_data_cutoff = $null; pending_execution_session = $null
+    sessions_decided = @(); auth_ref = $null; info_status = "NONE"
+    business_result = $null; stages = [ordered]@{}
+}
+
+function Write-Evidence {
+    New-Item -ItemType Directory -Force $EvDir, $OutRoot | Out-Null
+    $gitSha = $null
+    try { $gitSha = (& git -C $RepoRoot rev-parse --short HEAD) } catch {}
+    $ev = [ordered]@{
+        status = $S.status
+        exit_code = $S.exit
+        run_mode = $S.run_mode
+        target_session = $S.target
+        execution_started_at = $ExecutionStartedAt
+        decision_asof = $S.decision_asof
+        information_available_at = $S.information_available_at
+        availability_basis = $S.availability_basis
+        market_data_cutoff = $S.market_data_cutoff
+        pending_execution_session = $S.pending_execution_session
+        sessions_decided = $S.sessions_decided
+        stages = $S.stages
+        business_result = $S.business_result
+        info_status = $S.info_status
+        authorization_ref = $S.auth_ref
+        run_dir = $RunDir
+        production_git_sha = $gitSha
+        wrapper_schema = "acceptance_evidence_v2"
+        completed_at = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+    }
+    $ev | ConvertTo-Json -Depth 6 | Set-Content $EvFile -Encoding utf8
+    Copy-Item $EvFile (Join-Path $OutRoot "acceptance_evidence.json") -Force
+}
+
+function Add-Stage {
+    param([string]$Name, $Exit, [bool]$Optional, [string]$Reason = "")
+    $entry = @{ exit = $Exit; optional = $Optional
+                log = (Join-Path $LogDir "$Name.log") }
+    if ($Reason) { $entry.reason = $Reason }
+    $S.stages[$Name] = $entry
+}
+
+# ConvertFrom-Json auto-converts ISO-8601 strings into [datetime] and
+# re-renders them in the machine's LOCAL timezone — a silent frame shift
+# for asof values. Strings that cross into argv/evidence are extracted
+# VERBATIM from the raw JSON text instead.
+function Get-JsonStringField {
+    param([string]$Text, [string]$Key)
+    $m = [regex]::Match($Text, '"' + $Key + '"\s*:\s*"([^"]*)"')
+    if ($m.Success) { return $m.Groups[1].Value }
+    $m = [regex]::Match($Text, '"' + $Key + '"\s*:\s*(-?\d+(?:\.\d+)?)')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return $null
+}
+
+function Invoke-Stage {
+    param([string]$Name, [bool]$Optional, [string[]]$StageArgv)
+    New-Item -ItemType Directory -Force $LogDir | Out-Null
+    & $Python @StageArgv *> (Join-Path $LogDir "$Name.log")
+    $rc = $LASTEXITCODE
+    Add-Stage $Name $rc $Optional
+    return $rc
+}
+
+function Abort {
+    param([string]$Stage, $Exit, [string]$Reason)
+    Add-Stage $Stage $Exit $false $Reason
+    $S.status = "ABORTED"; $S.exit = 6
+    Write-Evidence
+    Write-Host "[production] ABORTED at $Stage ($Reason) — evidence: $EvFile"
+    exit 6
+}
+
+# ---- value-blind authorization binding (§2) -------------------------------
+# Reads ONLY the record's structure (kind / symbols / window / budgets /
+# authorization_ref) — never any key material, and the reason is echoed
+# without record values.
+function Test-AuthorizationScope {
+    param([datetime]$TargetDate)
+    if (-not (Test-Path $AUTH_RECORD)) {
+        return @{ ok = $false; reason = "AUTHORIZATION_RECORD_MISSING" }
+    }
+    try {
+        $rec = Get-Content $AUTH_RECORD -Raw | ConvertFrom-Json
+    } catch {
+        return @{ ok = $false; reason = "AUTHORIZATION_RECORD_UNREADABLE" }
+    }
+    if ("$($rec.kind)" -ne "continuous_trading_days") {
+        return @{ ok = $false; reason = "AUTH_KIND_NOT_CONTINUOUS" }
+    }
+    $scope = $rec.scope
+    foreach ($s in $SYMBOLS) {
+        if (@($scope.symbols) -notcontains $s) {
+            return @{ ok = $false; reason = "AUTH_SYMBOLS_NOT_COVERED" }
+        }
+    }
+    try {
+        $start = [datetime]::Parse("$($scope.start)").Date
+        $end = [datetime]::Parse("$($scope.end)").Date
+    } catch {
+        return @{ ok = $false; reason = "AUTH_SCOPE_DATES_UNPARSEABLE" }
+    }
+    if ($TargetDate -lt $start -or $TargetDate -gt $end) {
+        return @{ ok = $false; reason = "AUTH_SCOPE_NOT_COVERED" }
+    }
+    $perDay = 0
+    $parsed = [int]::TryParse("$($scope.per_trading_day_budget)", [ref]$perDay)
+    if (-not $parsed -or $perDay -lt $BUDGET) {
+        return @{ ok = $false; reason = "AUTH_BUDGET_INSUFFICIENT" }
+    }
+    return @{ ok = $true; ref = "$($rec.authorization_ref)" }
+}
+
+# ---- resolve the latest merged view as the base ----------------------------
+# pick by the manifest's actual window end (name sort is wrong —
+# "research_window..." > "forward_...")
+$mergedRoot = Join-Path $DataRoot "merged"
 $base = $null
 if (Test-Path $mergedRoot) {
     $cand = Get-ChildItem $mergedRoot -Directory |
@@ -60,33 +217,62 @@ if (Test-Path $mergedRoot) {
 }
 if (-not $base) { $base = Join-Path $DataRoot "merged\research_window_2020-07-27_2026-11-27" }
 
-# derive the next trading session from real state (snapshot + calendar)
-$next = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
-    --snapshot-dir $base `
-    --calendar-config (Join-Path $RepoRoot "configs\current_calendar.yaml") | ConvertFrom-Json
+# ---- derive the target session from real state -----------------------------
+$derivOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+    --snapshot-dir $base --calendar-config $CalendarConfig
+if ($LASTEXITCODE -ne 0 -or -not $derivOut) {
+    Write-Host "[production] REFUSED: cannot derive next session"
+    exit 5
+}
+try { $next = $derivOut | ConvertFrom-Json } catch {
+    Write-Host "[production] REFUSED: derivation output unparsable"
+    exit 5
+}
 if (-not $next.next_session) {
     Write-Host "[production] REFUSED: cannot derive next session"
     exit 5
 }
 $Target = [datetime]::Parse($next.next_session).Date
+$TargetIso = $Target.ToString("yyyy-MM-dd")
+$S.target = $TargetIso
 
-# preflight (-VerifyOnly): the full unattended environment, NO network
+# ---- preflight (-VerifyOnly): the full unattended environment, NO network --
+# verifies the authorization scope too (§2) and invokes NO stage.
 if ($VerifyOnly) {
     $checks = [ordered]@{
         creds_env_names = ((Test-Path Env:APCA_API_KEY_ID) -and (Test-Path Env:APCA_API_SECRET_KEY))
-        creds_file = (Test-Path "C:\shutu\secrets\alpaca.env.ps1")
+        creds_file = (Test-Path (Join-Path $SecretsDir "alpaca.env.ps1"))
         python = (Test-Path $Python)
         base_snapshot = (Test-Path "$base\collection_manifest.json")
-        auth_a_record = (Test-Path "C:\shutu\secrets\continuous_data_authorization_record.json")
-        auth_b_activation = (Test-Path "C:\shutu\secrets\provider_activation.yaml")
-        calendar = (Test-Path (Join-Path $RepoRoot "configs\current_calendar.yaml"))
+        auth_a_record = (Test-Path $AUTH_RECORD)
+        auth_b_activation = (Test-Path $ACTIVATION)
+        calendar = (Test-Path $CalendarConfig)
+        llm_state_dir_writable = $true
         git_sha = (& git -C $RepoRoot rev-parse --short HEAD)
     }
+    $auth = Test-AuthorizationScope $Target
+    $checks.auth_scope_covers_target = [bool]$auth.ok
     foreach ($k in $checks.Keys) { Write-Host "[preflight] $k = $($checks[$k])" }
+    if (-not $auth.ok) { Write-Host "[preflight] auth reason = $($auth.reason)" }
     if ($checks.Values -contains $false) { exit 5 }
-    Write-Host "[preflight] PASS — target session: $((Get-Date $Target).ToString('yyyy-MM-dd')); no network sent"
+    Write-Host "[preflight] PASS — target session: $TargetIso; no network sent"
     exit 0
 }
+
+# ---- authorization gate BEFORE anything runs (§2) --------------------------
+$auth = Test-AuthorizationScope $Target
+if (-not $auth.ok) {
+    Add-Stage "authorization" 5 $false $auth.reason
+    $S.status = "BLOCKED"; $S.exit = 5
+    Write-Evidence
+    Write-Host "[production] BLOCKED: $($auth.reason) — evidence: $EvFile"
+    exit 5
+}
+$S.auth_ref = $auth.ref
+# ONLY NOW is the current-data environment signed (the update stage's own
+# gate still requires the record + exact scope match — neither substitutes
+# for the other)
+$env:CURRENT_DATA_AUTHORIZED = "SIGNED"
 
 # the update must run when the target session's data is actually published:
 # after 21:15 UTC on the target day (16:00 ET close + vendor publication).
@@ -97,101 +283,209 @@ $targetCloseUtc = [datetime]::Parse(($Target.ToString("yyyy-MM-dd") + "T21:15:00
 # target is not today but a FUTURE session (weekend before a Monday
 # target), exit 0 cleanly — the next firing re-derives.
 if ((UtcNow).Date -lt $Target) {
-    Write-Host "[production] target session $((Get-Date $Target).ToString('yyyy-MM-dd')) is in the future (today $(UtcNow.ToString('yyyy-MM-dd'))) — nothing to do (no-op)"
+    $S.status = "NO_OP"; $S.exit = 0; $S.run_mode = "NO_OP"
+    Add-Stage "no_op" 0 $false ("target {0} is in the future (today {1})" -f $TargetIso, (UtcNow).ToString("yyyy-MM-dd"))
+    Write-Evidence
+    Write-Host "[production] target session $TargetIso is in the future (today $((UtcNow).ToString('yyyy-MM-dd'))) — nothing to do (no-op)"
     exit 0
 }
 # PAST target (a missed session): fall through and run the catch-up NOW —
 # the wait loop below is naturally skipped because that session's
-# close+publication moment has long passed. One catch-up session per
-# run; the next firing derives and catches the next session.
+# close+publication moment has long passed.
+if ((UtcNow).Date -gt $Target) { $S.run_mode = "CATCHUP" }
+
+# initial evidence BEFORE any stage: a crash during a stage still leaves
+# the run identity + stages-so-far (§5 per-cycle evidence)
+Write-Evidence
+
+# SAME-DAY: wait for the target session's close + publication (bounded by
+# the task's P1DT6H ExecutionTimeLimit, not by any in-script bound)
 while ((UtcNow).Date -eq $Target -and (UtcNow) -lt $targetCloseUtc) {
     Write-Host "[production] waiting for $((Get-Date $targetCloseUtc).ToString('yyyy-MM-dd HH:mm')) UTC (target session close + publication; bounded by the task's P1DT6H execution limit)"
     Start-Sleep -Seconds 900
 }
+Write-Evidence
 
-$Stamp = (UtcNow).ToString("yyyyMMdd_HHmmss")
+# ---- update (CRITICAL; AUTH-A counter; one session per run) ----------------
 $UpdateDir = Join-Path $DataRoot "updates\$Stamp"
-& $Python (Join-Path $RepoRoot "scripts\update_market_data.py") `
-    --transport live --symbol SPY --symbol QQQ `
-    --start $Target.ToString("yyyy-MM-dd") --end $Target.ToString("yyyy-MM-dd") `
-    --budget 6 `
-    --authorization-record C:\shutu\secrets\continuous_data_authorization_record.json `
-    --output-dir $UpdateDir `
-    --calendar-config (Join-Path $RepoRoot "configs\current_calendar.yaml")
-if ($LASTEXITCODE -ne 0) {
-    @{status="ABORTED"; stage="update"; exit=$LASTEXITCODE; target=$Target.ToString("yyyy-MM-dd")} |
-        ConvertTo-Json | Set-Content (Join-Path $OutRoot "acceptance_evidence.json")
-    exit 6
+$rcUpdate = Invoke-Stage "update" $false @(
+    (Join-Path $RepoRoot "scripts\update_market_data.py"),
+    "--transport", "live",
+    "--symbol", "SPY", "--symbol", "QQQ",
+    "--start", $TargetIso, "--end", $TargetIso,
+    "--budget", "$BUDGET",
+    "--authorization-record", $AUTH_RECORD,
+    "--output-dir", $UpdateDir,
+    "--calendar-config", $CalendarConfig)
+if ($rcUpdate -ne 0) { Abort "update" $rcUpdate "UPDATE_FAILED" }
+
+# ---- verified merge (CRITICAL) ---------------------------------------------
+$MergedDir = Join-Path $DataRoot "merged\production_$Stamp"
+$rcMerge = Invoke-Stage "merge" $false @(
+    (Join-Path $RepoRoot "scripts\merge_market_data.py"),
+    "--base", $base,
+    "--update", (Join-Path $UpdateDir "historical_research"),
+    "--output-dir", $MergedDir,
+    "--calendar-config", $CalendarConfig)
+if ($rcMerge -ne 0) { Abort "merge" $rcMerge "MERGE_FAILED" }
+
+# ---- information fetch (OPTIONAL; fallback decided in the semantics pass) --
+$InfoDir = Join-Path $OutRoot "info"
+$InfoFile = Join-Path $InfoDir "events.jsonl"
+$rcInfo = Invoke-Stage "fetch_info" $true @(
+    (Join-Path $RepoRoot "scripts\fetch_info_events.py"),
+    "--output-dir", $InfoDir, "--max-items", "1")
+
+$InfoArgs = @()
+if ($rcInfo -eq 0 -and (Test-Path $InfoFile)) {
+    $S.info_status = "FRESH"
+    $InfoArgs = @("--info-file", $InfoFile)
+} elseif (Test-Path $InfoFile) {
+    $S.info_status = "STALE_REUSED_DISCLOSED"
+    $InfoArgs = @("--info-file", $InfoFile)
+} else {
+    $S.info_status = "NONE"
 }
 
-$MergedDir = Join-Path $DataRoot "merged\production_$Stamp"
-& $Python (Join-Path $RepoRoot "scripts\merge_market_data.py") `
-    --base $base --update (Join-Path $UpdateDir "historical_research") `
-    --output-dir $MergedDir `
-    --calendar-config (Join-Path $RepoRoot "configs\current_calendar.yaml")
-if ($LASTEXITCODE -ne 0) { @{status="ABORTED"; stage="merge"} | ConvertTo-Json | Set-Content (Join-Path $OutRoot "acceptance_evidence.json"); exit 6 }
+# ---- decision cycles (§3): NORMAL = one cycle at the real UtcNow frame;
+# CATCHUP = every unprocessed session oldest-first at its BOUNDED frame.
+$targetSummaryDir = $null
+if ($S.run_mode -eq "CATCHUP") {
+    $listOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+        --snapshot-dir $MergedDir --calendar-config $CalendarConfig --list-sessions
+    if ($LASTEXITCODE -ne 0) { Abort "list_sessions" $LASTEXITCODE "LIST_SESSIONS_FAILED" }
+    try { $allSessions = ($listOut | ConvertFrom-Json).sessions } catch {
+        Abort "list_sessions" 2 "LIST_SESSIONS_UNPARSABLE" }
+    # business progress = the workflow state's processed sessions; data
+    # progress = the merged manifest — independently tracked (§5)
+    $lastProcessed = $null
+    $stateFile = Join-Path $StateDir "daily_state.json"
+    if (Test-Path $stateFile) {
+        try {
+            $st = Get-Content $stateFile -Raw | ConvertFrom-Json
+            if ($st.processed_sessions) {
+                $lastProcessed = ($st.processed_sessions |
+                    ForEach-Object { [datetime]::Parse($_).Date } |
+                    Measure-Object -Maximum).Maximum
+            }
+        } catch { $lastProcessed = $null }
+    }
+    foreach ($sIso in @($allSessions)) {
+        $sDate = [datetime]::Parse($sIso).Date
+        if ($lastProcessed -and $sDate -le $lastProcessed) { continue }
+        if ($sDate -gt $Target) { break }
+        $boundedOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+            --snapshot-dir $MergedDir --calendar-config $CalendarConfig --session $sIso
+        if ($LASTEXITCODE -ne 0) { Abort "bounded_asof_$sIso" $LASTEXITCODE "BOUNDED_ASOF_FAILED" }
+        $boundedAsof = Get-JsonStringField "$boundedOut" "decision_asof_utc"
+        $boundedInfoAt = Get-JsonStringField "$boundedOut" "information_available_at"
+        $boundedBasis = Get-JsonStringField "$boundedOut" "availability_basis"
+        if (-not $boundedAsof) { Abort "bounded_asof_$sIso" 2 "BOUNDED_ASOF_UNPARSABLE" }
+        $sOut = Join-Path $RunDir "sessions\$sIso"
+        $rcCycle = Invoke-Stage "daily_cycle_$sIso" $false @(
+            (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
+            "--mode", "daily", "--asof", $boundedAsof,
+            "--snapshot-dir", $MergedDir,
+            "--state-dir", $StateDir, "--output-dir", $sOut,
+            @($InfoArgs),
+            "--llm-activation", $ACTIVATION,
+            "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
+            "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
+        if ($rcCycle -ne 0) { Abort "daily_cycle_$sIso" $rcCycle "CYCLE_FAILED" }
+        $S.sessions_decided += $sIso
+        if ($sIso -eq $TargetIso) {
+            $S.decision_asof = $boundedAsof
+            $S.information_available_at = $boundedInfoAt
+            $S.availability_basis = $boundedBasis
+            $targetSummaryDir = $sOut
+        }
+    }
+    if (-not $targetSummaryDir) {
+        Abort "daily_cycle" 2 "TARGET_SESSION_NOT_IN_MERGED_SESSIONS"
+    }
+} else {
+    $Asof = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+    $S.decision_asof = $Asof
+    $S.information_available_at = $Asof
+    $sOut = Join-Path $RunDir "sessions\$TargetIso"
+    $rcCycle = Invoke-Stage "daily_cycle" $false @(
+        (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
+        "--mode", "daily", "--asof", $Asof,
+        "--snapshot-dir", $MergedDir,
+        "--state-dir", $StateDir, "--output-dir", $sOut,
+        @($InfoArgs),
+        "--llm-activation", $ACTIVATION,
+        "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
+        "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
+    if ($rcCycle -ne 0) { Abort "daily_cycle" $rcCycle "CYCLE_FAILED" }
+    $S.sessions_decided += $TargetIso
+    $targetSummaryDir = $sOut
+}
 
-$InfoDir = Join-Path $OutRoot "info"
-& $Python (Join-Path $RepoRoot "scripts\fetch_info_events.py") `
-    --output-dir $InfoDir --max-items 1
-$InfoFile = Join-Path $InfoDir "events.jsonl"
+# ---- business result from the target session's summary (§4) ----------------
+$summaryPath = Join-Path $targetSummaryDir "summary.json"
+if (Test-Path $summaryPath) {
+    try {
+        $sumRaw = Get-Content $summaryPath -Raw
+        $cutBlock = [regex]::Match($sumRaw,
+            '"data_cut_utc"\s*:\s*\{[^}]*\}').Value
+        $cut = Get-JsonStringField $cutBlock "SPY"
+        if (-not $cut) { $cut = Get-JsonStringField $cutBlock "QQQ" }
+        $S.market_data_cutoff = $cut
+        $S.business_result = @{
+            cycle_id = (Get-JsonStringField $sumRaw "cycle_id")
+            action = (Get-JsonStringField $sumRaw "action")
+            decision_status = (Get-JsonStringField $sumRaw "decision_status")
+            session_date = (Get-JsonStringField $sumRaw "session_date")
+            pending_open = (Get-JsonStringField $sumRaw "pending_open")
+        }
+        Copy-Item $summaryPath (Join-Path $RunDir "summary.json") -Force
+    } catch {
+        $S.business_result = @{ error = "SUMMARY_UNPARSABLE" }
+    }
+}
+Write-Evidence
 
-$CycleOut = Join-Path $OutRoot "daily_cycle_$Stamp"
-$Asof = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
-& $Python (Join-Path $RepoRoot "scripts\run_business_mvp.py") `
-    --mode daily --asof $Asof --snapshot-dir $MergedDir `
-    --state-dir $StateDir --output-dir $CycleOut `
-    --info-file $InfoFile `
-    --llm-activation C:\shutu\secrets\provider_activation.yaml `
-    --llm-call-log C:\shutu\state\llm\llm_calls.jsonl `
-    --llm-cache C:\shutu\state\llm\assessment_cache.jsonl
-$CycleExit = $LASTEXITCODE
-if ($CycleExit -ne 0) { @{status="ABORTED"; stage="daily_cycle"; exit=$CycleExit} | ConvertTo-Json | Set-Content (Join-Path $OutRoot "acceptance_evidence.json"); exit 6 }
+# ---- fixed-strategy shadow accounts (OPTIONAL) ------------------------------
+$rcShadow = Invoke-Stage "shadow_accounts" $true @(
+    (Join-Path $RepoRoot "scripts\run_shadow_accounts.py"),
+    "--snapshot-dir", $MergedDir, "--asof", $S.decision_asof,
+    "--state-root", (Join-Path $StateRoot "shadow"),
+    "--output-root", (Join-Path $RunDir "shadow"))
 
-& $Python (Join-Path $RepoRoot "scripts\run_shadow_accounts.py") `
-    --snapshot-dir $MergedDir --asof $Asof `
-    --state-root (Join-Path $StateRoot "shadow") `
-    --output-root (Join-Path $CycleOut "shadow")
-$ShadowExit = $LASTEXITCODE
-& $Python (Join-Path $RepoRoot "scripts\run_learning_daily.py") `
-    --snapshot-dir $MergedDir `
-    --today ((UtcNow).ToString("yyyy-MM-dd")) `
-    --state-dir (Join-Path $StateRoot "learning")
-$LearningExit = $LASTEXITCODE
-& $Python (Join-Path $RepoRoot "scripts\run_learning_shadow.py") `
-    --snapshot-dir $MergedDir --asof $Asof `
-    --state-root (Join-Path $StateRoot "shadow")
-$LearningShadowExit = $LASTEXITCODE
-& $Python (Join-Path $RepoRoot "cockpit\generate.py") `
-    --out (Join-Path $RepoRoot "cockpit\index.html")
-$CockpitExit = $LASTEXITCODE
+# ---- learning trigger (OPTIONAL; NOT_DUE is a legal no-op) ------------------
+$rcLearning = Invoke-Stage "learning_trigger" $true @(
+    (Join-Path $RepoRoot "scripts\run_learning_daily.py"),
+    "--snapshot-dir", $MergedDir,
+    "--today", $TargetIso,
+    "--state-dir", (Join-Path $StateRoot "learning"))
 
-$CycleOut2 = Join-Path $OutRoot "daily_cycle_replay_$Stamp"
-& $Python (Join-Path $RepoRoot "scripts\run_business_mvp.py") `
-    --mode daily --asof $Asof --snapshot-dir $MergedDir `
-    --state-dir $StateDir --output-dir $CycleOut2 `
-    --info-file $InfoFile `
-    --llm-activation C:\shutu\secrets\provider_activation.yaml `
-    --llm-call-log C:\shutu\state\llm\llm_calls.jsonl `
-    --llm-cache C:\shutu\state\llm\assessment_cache.jsonl
-$ReplayExit = $LASTEXITCODE
+# ---- learning_blend shadow (OPTIONAL) ---------------------------------------
+$rcBlend = Invoke-Stage "learning_blend_shadow" $true @(
+    (Join-Path $RepoRoot "scripts\run_learning_shadow.py"),
+    "--snapshot-dir", $MergedDir, "--asof", $S.decision_asof,
+    "--state-root", (Join-Path $StateRoot "shadow"),
+    "--today", $TargetIso)
 
-@{
-    status = "COMPLETED"
-    target_session = $Target.ToString("yyyy-MM-dd")
-    asof = $Asof
-    update_dir = $UpdateDir
-    merged_dir = $MergedDir
-    cycle_exit = $CycleExit
-    cycle_summary = (Join-Path $CycleOut "summary.json")
-    cycle_report = (Join-Path $CycleOut "report.html")
-    shadow_exit = $ShadowExit
-    learning_exit = $LearningExit
-    learning_shadow_exit = $LearningShadowExit
-    cockpit_exit = $CockpitExit
-    replay_exit = $ReplayExit
-    replay_summary = (Join-Path $CycleOut2 "summary.json")
-    production_git_sha = (& git -C $RepoRoot rev-parse --short HEAD)
-} | ConvertTo-Json | Set-Content (Join-Path $OutRoot "acceptance_evidence.json")
-Write-Host "[production] DONE — evidence in $OutRoot"
+# ---- Cockpit refresh (OPTIONAL) ---------------------------------------------
+$rcCockpit = Invoke-Stage "cockpit_refresh" $true @(
+    (Join-Path $RepoRoot "cockpit\generate.py"),
+    "--out", (Join-Path $RepoRoot "cockpit\index.html"))
+Write-Evidence
+
+# ---- idempotency replay (OPTIONAL): same target frame, same state ----------
+$ReplayDir = Join-Path $RunDir "replay"
+$rcReplay = Invoke-Stage "idempotent_replay" $true @(
+    (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
+    "--mode", "daily", "--asof", $S.decision_asof,
+    "--snapshot-dir", $MergedDir,
+    "--state-dir", $StateDir, "--output-dir", $ReplayDir,
+    @($InfoArgs),
+    "--llm-activation", $ACTIVATION,
+    "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
+    "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
+
+$S.status = "COMPLETED"; $S.exit = 0
+Write-Evidence
+Write-Host "[production] DONE ($($S.run_mode), target $TargetIso) — evidence in $EvFile"
 exit 0

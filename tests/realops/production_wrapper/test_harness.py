@@ -109,6 +109,35 @@ def test_shim_records_invocations_and_serves_scripted_answers(tmp_path):
     assert calls[0]["seq"] == 0 and calls[3]["seq"] == 3
 
 
+def test_shim_writes_outputs_next_to_argv_flag_and_logs_env(tmp_path):
+    """Stage shims must be able to produce the artifacts the wrapper
+    reads back (e.g. the cycle summary written next to --output-dir),
+    and the log must carry the env facts tests assert on (which env
+    NAMES were visible to the stage — values of secrets never are)."""
+    shim = ShimPython(tmp_path)
+    shim.configure({"run_business_mvp.py": [
+        {"stdout": "ok", "exit": 0,
+         "write": {"argv_flag": "--output-dir", "filename": "summary.json",
+                   "content": {"action": "PENDING"}}},
+    ]})
+    env = {**os.environ, "SHUTU_SHIM_DIR": str(shim.dir),
+           "CURRENT_DATA_AUTHORIZED": "SIGNED"}
+    out_dir = tmp_path / "runs" / "daily_cycle_x"
+    proc = subprocess.run(
+        [shim.exe, "run_business_mvp.py", "--output-dir", str(out_dir),
+         "--asof", "2026-12-03T14:30:00+00:00"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=env, timeout=60)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    written = json.loads(
+        (out_dir / "summary.json").read_text(encoding="utf-8"))
+    assert written == {"action": "PENDING"}
+    call = shim.invocations()[0]
+    assert call["env"]["CURRENT_DATA_AUTHORIZED"] == "SIGNED"
+    assert call["argv"] == ["--output-dir", str(out_dir),
+                            "--asof", "2026-12-03T14:30:00+00:00"]
+
+
 def test_fixture_repo_is_a_real_git_repo(tmp_path):
     repo = build_fixture_repo(tmp_path)
     proc = subprocess.run(

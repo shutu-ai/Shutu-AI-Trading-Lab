@@ -97,6 +97,10 @@ def main(argv=None) -> int:
                     help="derive the BOUNDED DECISION ASOF for this "
                          "calendar trading session instead of only the "
                          "next session")
+    ap.add_argument("--list-sessions", action="store_true",
+                    help="emit the snapshot's session dates (bar event "
+                         "dates, sorted, unique) as {\"sessions\": [...]} "
+                         "— the wrapper's catch-up loop iterates this")
     args = ap.parse_args(argv)
 
     manifest = json.loads(
@@ -110,6 +114,18 @@ def main(argv=None) -> int:
     )
     supply = load_supply_from_config(Path(args.calendar_config))
     calendar = VersionedMarketCalendar.from_supply(supply)
+
+    if args.list_sessions:
+        sessions = sorted({
+            str(row["ts_event_utc"])[:10]
+            for bars_file in sorted(Path(args.snapshot_dir).glob("*/bars.jsonl"))
+            for row in (
+                json.loads(line)
+                for line in bars_file.read_text(encoding="utf-8")
+                .splitlines() if line.strip())
+        })
+        print(json.dumps({"sessions": sessions}))
+        return 0
 
     if args.session is not None:
         session = dt.date.fromisoformat(args.session)
