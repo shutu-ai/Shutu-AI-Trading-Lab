@@ -70,10 +70,17 @@ Rename-Item C:\shutu\runs\run_production.ps1 run_production.superseded_20261205.
 
 ## 操作者步骤（冻结部署完成后）
 
-### 1. 签署 AUTH-C 正式批准记录（repo 内回执）
+> ⚠️ **冻结树纪律**：从冻结部署起，**不得在 `C:\shutu\ops_repo` 内创建或修改
+> 任何文件**（包括编辑器临时文件）——工作树一旦变脏，下一次夜间运行会被
+> 冻结门以 `REPO_WORKTREE_DIRTY` BLOCKED(5)，直到恢复干净。
 
-创建 `artifacts/evidence/ops/2026-12-05_readiness_gate/AUTH-C_formal_approval_<日期>.md`，
-内容至少包含并签批（§5 要求：完整哈希、代码版本、运行范围、时限、停止条件）：
+### 1. 签署 AUTH-C 正式批准记录
+
+创建 **`C:\shutu\state\AUTH-C_formal_approval_<日期>.md`**（运营状态树，
+绝不放在冻结工作树内），随后可提交一份副本到开发工作树
+`C:\dev-projects\Shutu-AI-Trading-Lab\.claude\worktrees\business-mvp-v01\artifacts\evidence\ops\2026-12-05_readiness_gate\`
+作 repo 内回执。内容至少包含并签批（§5 要求：完整哈希、代码版本、
+运行范围、时限、停止条件）：
 
 > **AUTH-C 正式批准**
 > 批准人：jabin（账户所有者）　日期：2026-12-＿＿
@@ -125,6 +132,6 @@ pwsh -NoProfile -File C:\shutu\ops_repo\cockpit\refresh.ps1 -NoOpen
 Disable-ScheduledTask -TaskName "ShutuDailyRun"
 # 如需恢复旧动作（退役副本仍在）：
 #   Set-ScheduledTask -TaskName "ShutuDailyRun" -Action (New-ScheduledTaskAction -Execute "pwsh.exe" -Argument "-File C:\shutu\runs\run_production.deployed_before_readiness_gate.ps1")
-# 或恢复到本包之前的部署形态：
-Copy-Item "artifacts\evidence\ops\2026-12-05_readiness_gate\run_production.deployed_before_readiness_gate.ps1" C:\shutu\runs\run_production.ps1 -Force
+# 或恢复到本包之前的部署形态（从开发工作树根目录执行）：
+Copy-Item "C:\dev-projects\Shutu-AI-Trading-Lab\.claude\worktrees\business-mvp-v01\artifacts\evidence\ops\2026-12-05_readiness_gate\run_production.deployed_before_readiness_gate.ps1" C:\shutu\runs\run_production.ps1 -Force
 ```

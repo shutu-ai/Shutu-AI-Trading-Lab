@@ -521,3 +521,85 @@ def test_fixed_shadow_gap_recovered_by_book_intersection(tmp_path):
     assert _asofs_of(shim, "run_shadow_accounts.py") == [_B03, _B04], \
         "the session ANY fixed book lacks is recovered (idempotent for the rest)"
     assert _asofs_of(shim, "run_learning_shadow.py") == [_B04]
+
+
+def test_recovery_asof_failure_is_partial_not_abort(tmp_path):
+    """Final-review finding 1: a recovery candidate whose bounded asof
+    cannot be derived (e.g. a calendar revision reclassified an
+    already-decided session) must degrade the OPTIONAL book stage to a
+    disclosed PARTIAL — never Abort(6). A hard abort after the night's
+    critical decision consumed its budget, with the book never gaining
+    the session, would wedge EVERY later night at ABORTED(6) until
+    manual state surgery. The unrecoverable session is skipped for that
+    stage this night; the derived sessions still run."""
+    shim = ShimPython(tmp_path / "shim")
+    _state_with_processed(tmp_path, ["2026-12-01", "2026-12-02", "2026-12-03"])
+    deriv_entries = [
+        {"exit": 0, "stdout": deriv("2026-12-04", _B04, last="2026-12-03")},
+        {"exit": 0, "stdout": json.dumps(
+            {"sessions": ["2026-12-01", "2026-12-02", "2026-12-03",
+                          "2026-12-04"]})},
+        # the cycle's own --session 12-04
+        {"exit": 0, "stdout": json.dumps({
+            "target_session": "2026-12-04", "decision_asof_utc": _B04,
+            "information_available_at": _B04,
+            "availability_basis": "prev_bar_available_at"})},
+        # shadow recovery: 12-01 derives, 12-02 FAILS, 12-03 derives
+        {"exit": 0, "stdout": json.dumps({
+            "target_session": "2026-12-01", "decision_asof_utc": _B01,
+            "information_available_at": _B01,
+            "availability_basis": "prev_bar_available_at"})},
+        {"exit": 1, "stdout": "", "stderr": "NOT_A_TRADING_SESSION"},
+        {"exit": 0, "stdout": json.dumps({
+            "target_session": "2026-12-03", "decision_asof_utc": _B03,
+            "information_available_at": _B03,
+            "availability_basis": "prev_bar_available_at"})},
+        # blend stage re-derives 12-02 (still unmapped): fails again
+        {"exit": 1, "stdout": "", "stderr": "NOT_A_TRADING_SESSION"},
+    ]
+    base = cycle_summary(session="2026-12-04")
+    replay = dict(base)
+    replay["idempotent_replay"] = True
+    shim.configure({
+        "next_trading_day.py": deriv_entries,
+        "update_market_data.py": [
+            {"exit": 0, "stdout": '{"status": "COLLECTED"}',
+             "write": {"argv_flag": "--output-dir",
+                       "filename": "update_manifest.json",
+                       "content": {"status": "COLLECTED", "symbols": {
+                           "SPY": {"row_count": 1},
+                           "QQQ": {"row_count": 1}}}}}],
+        "merge_market_data.py": [{"exit": 0, "stdout": '{"status": "MERGED"}'}],
+        "fetch_info_events.py": [
+            {"exit": 0, "stdout": "", "write": {
+                "argv_flag": "--output-dir", "filename": "events.jsonl",
+                "content": []}}],
+        "run_business_mvp.py": [
+            {"exit": 0, "stdout": "ok",
+             "write": {"argv_flag": "--output-dir", "filename": "summary.json",
+                       "content": base}},
+            {"exit": 0, "stdout": "ok",
+             "write": {"argv_flag": "--output-dir", "filename": "summary.json",
+                       "content": replay}}],
+        "run_shadow_accounts.py": [
+            {"exit": 0, "stdout": "ok"} for _ in range(3)],
+        "run_learning_daily.py": [
+            {"exit": 0, "stdout": json.dumps({"verdict": "DUE"})}],
+        "run_learning_shadow.py": [
+            {"exit": 0, "stdout": "ok"} for _ in range(3)],
+        "generate.py": [{"exit": 0, "stdout": "ok"}],
+    })
+    run = _run(tmp_path, shim, now="2026-12-05T04:30:00Z")
+    assert run.returncode == 7, \
+        f"a recovery-asof failure is PARTIAL, never ABORTED(6): {run.output}"
+    ev = run.evidence
+    assert ev["status"] == "PARTIAL"
+    assert "shadow_accounts" in ev["failed_optional_stages"]
+    assert "learning_blend_shadow" in ev["failed_optional_stages"]
+    assert ev["stages"]["shadow_accounts"]["reason"] == \
+        "RECOVERY_ASOF_UNAVAILABLE(2026-12-02)", \
+        "the unrecoverable session is disclosed by name"
+    assert ev["shadow_sessions"] == ["2026-12-01", "2026-12-03", "2026-12-04"], \
+        "the derived sessions still run; only the failed one is skipped"
+    assert ev["stages"]["learning_trigger"]["exit"] == 0, \
+        "the night's remaining optional stages still ran (no abort)"

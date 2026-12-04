@@ -88,6 +88,42 @@ def test_publication_wait_heartbeat_touches_the_run_lock():
         "the wait loop must heartbeat the run-lock (M7 mutex coverage)"
 
 
+def test_stage_start_heartbeats_the_run_lock():
+    """Final-review finding 4 (re-graded Important by effect): a single
+    critical stage silently running longer than the 30-minute freshness
+    window (e.g. the live update stalling on the vendor) leaves the
+    run-lock stale MID-RUN — the §7 active-run test ban goes blind
+    exactly while operations are in flight. Invoke-Stage must touch the
+    lock at stage START (Add-Stage already covers stage completion)."""
+    code = _script_code()
+    start = code.find("function Invoke-Stage")
+    assert start != -1, "Invoke-Stage must stay defined"
+    end = code.find("\n}", start)
+    body = code[start:end]
+    touch = body.find("Touch-RunLock")
+    invoke = body.find("& $Python @StageArgv")
+    assert touch != -1 and invoke != -1
+    assert touch < invoke, \
+        "the lock must be touched before the stage process starts"
+
+
+def test_freeze_gate_rechecked_after_publication_wait():
+    """Final-review finding 2: the freeze gate evaluated only BEFORE the
+    same-day publication wait leaves up to ~14.75 h unattended drift
+    unverified — an agent editing the frozen tree during the window
+    would execute modified code under a 'frozen' evidence record. The
+    gate must be re-invoked AFTER the wait (before any stage runs)."""
+    code = _script_code()
+    wait_end = code.find("while ((UtcNow).Date -eq $Target")
+    assert wait_end != -1
+    after_wait = code.find("Test-FreezeGate", wait_end)
+    assert after_wait != -1, \
+        "the freeze gate must be re-invoked after the publication wait"
+    first_call = code.find("Test-FreezeGate")
+    assert first_call != -1 and first_call < wait_end, \
+        "the gate keeps its pre-wait call site"
+
+
 def test_current_data_authorized_set_only_after_scope_check():
     """Readiness-gate §2 ordering pin: the signed environment may be set
     ONLY after the operator record's scope was verified (index of the

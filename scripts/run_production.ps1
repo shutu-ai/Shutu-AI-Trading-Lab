@@ -201,6 +201,7 @@ function Get-JsonStringField {
 function Invoke-Stage {
     param([string]$Name, [bool]$Optional, [string[]]$StageArgv)
     New-Item -ItemType Directory -Force $LogDir | Out-Null
+    Touch-RunLock   # stage START: a long stage must not blind the §7 gate
     & $Python @StageArgv *> (Join-Path $LogDir "$Name.log")
     $rc = $LASTEXITCODE
     Add-Stage $Name $rc $Optional
@@ -344,8 +345,12 @@ Touch-RunLock
 # CLEAN (git status --porcelain empty). Any drift — a pull, a checkout,
 # an edit left by Claude Code / Codex — BLOCKs before any stage runs:
 # formal operations run the approved code, never whatever the tree
-# happens to hold right now.
-if ($ExpectedRepoSha) {
+# happens to hold right now. The gate is RE-INVOKED after the same-day
+# publication wait (which parks the process unattended for up to ~14.75
+# hours): drift during that window must not execute under a frozen
+# evidence record.
+function Test-FreezeGate {
+    if (-not $ExpectedRepoSha) { return }
     $freezeHead = ""
     $freezeStatus = @()
     $freezeGitOk = $true
@@ -369,6 +374,7 @@ if ($ExpectedRepoSha) {
     }
     Add-Stage "freeze_check" 0 $false
 }
+Test-FreezeGate
 
 # ---- authorization gate BEFORE anything runs (§2) --------------------------
 $auth = Test-AuthorizationScope $Target
@@ -416,6 +422,8 @@ while ((UtcNow).Date -eq $Target -and (UtcNow) -lt $targetCloseUtc) {
     Touch-RunLock
     Start-Sleep -Seconds 900
 }
+# drift during the unattended wait must not execute under a frozen record
+Test-FreezeGate
 Write-Evidence
 
 # ---- update (CRITICAL; AUTH-A counter; one session per run) ----------------
@@ -653,19 +661,38 @@ if (@($allSessions).Count -gt 0) {
     $candidates = @($candidates | Where-Object {
         ([datetime]::Parse($_).Date) -le $Target })
 }
-# bounded asof per candidate (reuse the cycle loop's derivations)
+# bounded asof per recovery candidate (reuse the cycle loop's
+# derivations). NON-ABORTING by design (final-review finding): a
+# candidate whose asof cannot be derived — e.g. a calendar revision
+# reclassified an already-decided session — is skipped for that stage
+# this night and disclosed; a hard abort here would wedge every later
+# night at ABORTED(6) (the book never gains the session) AFTER the
+# night's critical budget was spent. The OPTIONAL-stage failure
+# machinery (PARTIAL) carries the disclosure instead.
+$script:RecoveryAsofFailed = @()
 function Complete-SessionAsof {
     param([string[]]$Needed)
+    $ok = @()
     foreach ($cIso in @($Needed)) {
         if (-not $sessionAsof.ContainsKey($cIso)) {
             $boundedOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
                 --snapshot-dir $MergedDir --calendar-config $CalendarConfig --session $cIso
-            if ($LASTEXITCODE -ne 0) { Abort "bounded_asof_$cIso" $LASTEXITCODE "BOUNDED_ASOF_FAILED" }
+            if ($LASTEXITCODE -ne 0) {
+                $script:RecoveryAsofFailed += $cIso
+                Write-Host "[production] recovery asof for $cIso unavailable (exit $LASTEXITCODE) — book skips this session this night"
+                continue
+            }
             $asofC = Get-JsonStringField "$boundedOut" "decision_asof_utc"
-            if (-not $asofC) { Abort "bounded_asof_$cIso" 2 "BOUNDED_ASOF_UNPARSABLE" }
+            if (-not $asofC) {
+                $script:RecoveryAsofFailed += $cIso
+                Write-Host "[production] recovery asof for $cIso unparsable — book skips this session this night"
+                continue
+            }
             $sessionAsof[$cIso] = $asofC
         }
+        $ok += $cIso
     }
+    return $ok
 }
 
 # ---- fixed-strategy shadow accounts (OPTIONAL): invoked for every
@@ -690,9 +717,10 @@ if (Test-Path $shadowRootDir) {
 }
 if ($null -eq $fixedHave) { $fixedHave = @() }
 $shadowNeeded = @($candidates | Where-Object { @($fixedHave) -notcontains $_ })
-Complete-SessionAsof $shadowNeeded
-$S.shadow_sessions = $shadowNeeded
-foreach ($sIso in $shadowNeeded) {
+$script:RecoveryAsofFailed = @()
+$shadowDerived = @(Complete-SessionAsof $shadowNeeded)
+$S.shadow_sessions = $shadowDerived
+foreach ($sIso in $shadowDerived) {
     New-Item -ItemType Directory -Force $LogDir | Out-Null
     & $Python (Join-Path $RepoRoot "scripts\run_shadow_accounts.py") `
         --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
@@ -701,7 +729,15 @@ foreach ($sIso in $shadowNeeded) {
     $rc = $LASTEXITCODE
     if ($rc -ne 0) { $shadowWorst = $rc }
 }
-Add-Stage "shadow_accounts" $shadowWorst $true
+if ($script:RecoveryAsofFailed.Count -gt 0) {
+    # an underivable recovery candidate is an optional-stage failure
+    # (PARTIAL contract) — the books must not wedge the run
+    $shadowWorst = 8
+    Add-Stage "shadow_accounts" $shadowWorst $true `
+        ("RECOVERY_ASOF_UNAVAILABLE({0})" -f ($script:RecoveryAsofFailed -join ','))
+} else {
+    Add-Stage "shadow_accounts" $shadowWorst $true
+}
 
 # ---- learning trigger (OPTIONAL; NOT_DUE is a legal no-op) ------------------
 $rcLearning = Invoke-Stage "learning_trigger" $true @(
@@ -724,9 +760,10 @@ $blendWorst = 0
 $blendLog = Join-Path $LogDir "learning_blend_shadow.log"
 $blendHave = Get-BookStateSessions (Join-Path $shadowRootDir "learning_blend")
 $blendNeeded = @($candidates | Where-Object { @($blendHave) -notcontains $_ })
-Complete-SessionAsof $blendNeeded
-$S.learning_blend_sessions = $blendNeeded
-foreach ($sIso in $blendNeeded) {
+$script:RecoveryAsofFailed = @()
+$blendDerived = @(Complete-SessionAsof $blendNeeded)
+$S.learning_blend_sessions = $blendDerived
+foreach ($sIso in $blendDerived) {
     New-Item -ItemType Directory -Force $LogDir | Out-Null
     & $Python (Join-Path $RepoRoot "scripts\run_learning_shadow.py") `
         --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
@@ -735,7 +772,13 @@ foreach ($sIso in $blendNeeded) {
     $rc = $LASTEXITCODE
     if ($rc -ne 0) { $blendWorst = $rc }
 }
-Add-Stage "learning_blend_shadow" $blendWorst $true
+if ($script:RecoveryAsofFailed.Count -gt 0) {
+    $blendWorst = 8
+    Add-Stage "learning_blend_shadow" $blendWorst $true `
+        ("RECOVERY_ASOF_UNAVAILABLE({0})" -f ($script:RecoveryAsofFailed -join ','))
+} else {
+    Add-Stage "learning_blend_shadow" $blendWorst $true
+}
 
 # ---- Cockpit refresh (OPTIONAL) ---------------------------------------------
 # M9: the dashboard and its schedule snapshot are OPERATIONAL OUTPUT —
