@@ -28,7 +28,7 @@
 | 门 | 值 | 依据 |
 |---|---|---|
 | FINAL_CODE_SHA | `8455ea4`（本报告提交为其后的 docs-only 提交，不作代码验收对象） | 4 修复提交 + 终审修复提交均 RED→GREEN |
-| CI_GATE | PENDING_PUSH（推送后以 PR #8 实际 run 回填） | — |
+| CI_GATE | **PASS**（双平台绿，run 47410495222 @ head fb19e76，ubuntu + windows 均 success；本报告提交为其后的 docs-only 提交，代码同一棵树） | https://github.com/shutu-ai/Shutu-AI-Trading-Lab/actions/runs/47410495222 |
 | TEST_SECRET_ISOLATION_GATE | **PASS** | M6 上表 |
 | OPERATION_TEST_MUTEX_GATE | **PASS** | M7 上表 |
 | RELEASE_FREEZE_GATE | **CODE_READY**（冻结部署=合并后操作者步骤，启用包已备） | M9 上表 |
