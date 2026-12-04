@@ -17,9 +17,61 @@ gate reporting the truth about the tree, not a false alarm.
 from __future__ import annotations
 
 import hashlib
+import time
 from pathlib import Path
 
-__all__ = ["snapshot_tree", "diff_snapshots"]
+__all__ = ["snapshot_tree", "diff_snapshots", "production_run_active"]
+
+#: freshness windows for the §7 active-run test ban
+_RUN_OUTPUT_FRESH_SECONDS = 30 * 60     # runs/production activity < 30 min
+_DAILY_STATE_FRESH_SECONDS = 10 * 60    # daily_state.json touched < 10 min
+
+
+def production_run_active(root: Path, *,
+                          now: float | None = None) -> tuple[bool, str]:
+    """``(active, reason)``: is a nightly production run plausibly IN
+    FLIGHT right now? Read-only check over file mtimes:
+
+    - any file under ``<root>/runs/production`` modified within the
+      last 30 minutes (a run's stage logs/evidence land there);
+    - ``<root>/state/daily_r4/daily_state.json`` modified within the
+      last 10 minutes (the decision cycle's persistence).
+
+    The conftest session gate refuses to even START a pytest session
+    while this reports active (directive §7: 正式运营期间禁止并发运行
+    可能影响运营状态的测试). Read-only — never touches production.
+    """
+    now = time.time() if now is None else now
+    root = Path(root)
+
+    newest_output: tuple[float, str] | None = None
+    prod_runs = root / "runs" / "production"
+    if prod_runs.is_dir():
+        for path in prod_runs.rglob("*"):
+            if not path.is_file():
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if newest_output is None or mtime > newest_output[0]:
+                newest_output = (mtime, path.relative_to(prod_runs).as_posix())
+    if newest_output is not None and \
+            now - newest_output[0] < _RUN_OUTPUT_FRESH_SECONDS:
+        return True, (f"fresh nightly-run output under runs/production "
+                      f"({newest_output[1]}, "
+                      f"{int(now - newest_output[0])}s old)")
+
+    state_file = root / "state" / "daily_r4" / "daily_state.json"
+    if state_file.is_file():
+        try:
+            age = now - state_file.stat().st_mtime
+        except OSError:
+            return False, ""
+        if age < _DAILY_STATE_FRESH_SECONDS:
+            return True, (f"daily_state.json freshly written "
+                          f"({int(age)}s old)")
+    return False, ""
 
 
 def _file_digest(path: Path) -> str:
