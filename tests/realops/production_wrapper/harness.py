@@ -1,0 +1,206 @@
+"""Offline harness for the REAL ``scripts/run_production.ps1``.
+
+The wrapper is exercised as a subprocess under a real PowerShell (pwsh
+preferred, WinPS 5.1 fallback), with EVERY writable root pointed inside
+a pytest tmp sandbox. Its python stage calls are intercepted by a
+RECORDING shim (``-Python`` / fixture ``.venv`` path): each invocation
+is logged to ``invocations.jsonl`` and answered from a scripted config —
+so the wrapper's real orchestration logic (sequencing, argument
+construction, exit/status contracts, evidence writing) runs end-to-end
+while every leaf is deterministic and offline. An unscripted script
+exits 9 loudly — nothing passes silently.
+
+Windows-only by nature: on hosts without PowerShell the suites using
+this harness skip (ubuntu CI) or run (windows CI, where pwsh exists).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+WRAPPER = REPO_ROOT / "scripts" / "run_production.ps1"
+
+#: child output is decoded deterministically (ANSI codepage may be GBK)
+_ENV = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+
+
+def _shell() -> str | None:
+    for name in ("pwsh", "powershell"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def available_shell() -> str | None:
+    return _shell()
+
+
+@dataclass
+class WrapperRun:
+    """One real wrapper subprocess invocation + its sandbox diff."""
+
+    returncode: int
+    output: str
+    changed: list[str] = field(default_factory=list)
+    evidence: dict | None = None
+
+
+def build_fixture_repo(tmp_path: Path) -> Path:
+    """A minimal RepoRoot for the wrapper: a real git repo (the wrapper
+    records ``git rev-parse HEAD``), the calendar config path preflight
+    expects, and an empty scripts dir. No python inside — python comes
+    from the shim."""
+    repo = tmp_path / "repo"
+    (repo / "configs").mkdir(parents=True)
+    (repo / "scripts").mkdir()
+    (repo / "cockpit").mkdir()
+    (repo / "configs" / "current_calendar.yaml").write_text(
+        "# fixture calendar (content unused by shimmed runs)\n",
+        encoding="utf-8")
+    (repo / "cockpit" / "generate.py").write_text(
+        "# fixture cockpit entry (existence only)\n", encoding="utf-8")
+    env = {**os.environ,
+           "GIT_AUTHOR_NAME": "fixture", "GIT_AUTHOR_EMAIL": "fixture@invalid",
+           "GIT_COMMITTER_NAME": "fixture", "GIT_COMMITTER_EMAIL": "fixture@invalid"}
+    subprocess.run(["git", "init", "-b", "main", str(repo)], check=True,
+                   capture_output=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "commit", "--allow-empty",
+                    "-m", "fixture-root"], check=True, capture_output=True,
+                   env=env)
+    return repo
+
+
+def _tree(root: Path) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for path in root.rglob("*"):
+        if path.is_file():
+            try:
+                out[str(path.relative_to(root))] = path.stat().st_size
+            except OSError:
+                out[str(path.relative_to(root))] = -1
+    return out
+
+
+def run_wrapper(fixture_repo: Path, args: list[str], *, sandbox: Path,
+                shim: "ShimPython | None" = None) -> WrapperRun:
+    """Invoke the canonical wrapper with ``args`` under a real shell,
+    then diff the sandbox. ``shim`` (when given) gets ``SHUTU_SHIM_DIR``
+    exported so its dispatcher can find config/log. Refuses to run on a
+    host without PowerShell (callers pytest.skip on
+    ``available_shell()``)."""
+    shell = _shell()
+    assert shell is not None, "harness requires pwsh/powershell"
+    env = dict(_ENV)
+    if shim is not None:
+        env["SHUTU_SHIM_DIR"] = str(shim.dir)
+    before = _tree(sandbox)
+    proc = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+         "Bypass", "-File", str(WRAPPER), *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=env, timeout=600)
+    after = _tree(sandbox)
+    changed = sorted({k for k in set(before) | set(after)
+                      if before.get(k) != after.get(k)})
+    evidence = None
+    # args carry -OutRoot <dir>; the compat evidence copy lands at
+    # <dir>/acceptance_evidence.json
+    if "-OutRoot" in args:
+        out_root = Path(args[args.index("-OutRoot") + 1])
+        ev_file = out_root / "acceptance_evidence.json"
+        if ev_file.is_file():
+            try:
+                evidence = json.loads(ev_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                evidence = None
+    return WrapperRun(proc.returncode,
+                      proc.stdout + proc.stderr, changed, evidence)
+
+
+class ShimPython:
+    """The recording python shim the wrapper reaches via ``-Python``.
+
+    ``python.cmd`` forwards every invocation to ``dispatcher.py`` which:
+    (1) appends ``{"script", "argv", "seq"}`` to ``invocations.jsonl``;
+    (2) answers from ``shim_config.json``'s per-script queue —
+        ``{"responses": {"<script.py>": [{"stdout": str, "exit": int}, ...]}}``;
+    (3) exits 9 loudly when the script (or its queue position) is
+        unscripted — never a silent pass-through.
+    """
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.dir = tmp_path / "shim"
+        self.dir.mkdir(parents=True)
+        self.config_path = self.dir / "shim_config.json"
+        self.log_path = self.dir / "invocations.jsonl"
+        self.config_path.write_text(json.dumps({"responses": {}}),
+                                    encoding="utf-8")
+        (self.dir / "dispatcher.py").write_text(_DISPATCHER, encoding="utf-8")
+        real_python = sys.executable.replace("\\", "\\\\")
+        (self.dir / "python.cmd").write_text(
+            '@echo off\r\n'
+            f'"{sys.executable}" "{self.dir / "dispatcher.py"}" %*\r\n',
+            encoding="utf-8")
+        self.exe = str(self.dir / "python.cmd")
+        del real_python
+
+    def configure(self, responses: dict[str, list[dict]]) -> None:
+        """Queue scripted answers: script basename -> list of
+        ``{"stdout": ..., "exit": ...}`` consumed in call order."""
+        self.config_path.write_text(
+            json.dumps({"responses": responses}), encoding="utf-8")
+
+    def invocations(self) -> list[dict]:
+        if not self.log_path.is_file():
+            return []
+        return [json.loads(line) for line in
+                self.log_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()]
+
+
+_DISPATCHER = '''"""Recording python shim dispatcher (stdlib only, fail loud)."""
+import json, os, sys
+
+def main() -> int:
+    shim_dir = os.environ["SHUTU_SHIM_DIR"]
+    script = sys.argv[1] if len(sys.argv) > 1 else ""
+    name = os.path.basename(script)
+    argv = sys.argv[2:]
+    seq = 0
+    log = os.path.join(shim_dir, "invocations.jsonl")
+    if os.path.isfile(log):
+        with open(log, "r", encoding="utf-8") as fh:
+            seq = sum(1 for line in fh if line.strip())
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"script": name, "argv": argv, "seq": seq}) + "\\n")
+    cfg_path = os.path.join(shim_dir, "shim_config.json")
+    with open(cfg_path, "r", encoding="utf-8") as fh:
+        responses = json.load(fh).get("responses", {})
+    queue = responses.get(name)
+    if not queue:
+        sys.stderr.write("SHIM: unscripted script %r (exit 9)\\n" % name)
+        return 9
+    entry = queue.pop(0)
+    with open(cfg_path, "w", encoding="utf-8") as fh:
+        json.dump({"responses": responses}, fh)
+    for key, value in (entry.get("env") or {}).items():
+        os.environ[key] = value
+    out = entry.get("stdout", "")
+    if out:
+        sys.stdout.write(out)
+    err = entry.get("stderr", "")
+    if err:
+        sys.stderr.write(err)
+    return int(entry.get("exit", 0))
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
