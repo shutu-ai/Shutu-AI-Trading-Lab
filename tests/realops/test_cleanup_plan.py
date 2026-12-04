@@ -157,8 +157,8 @@ def test_execute_refused_under_pytest_on_production_path(tmp_path):
     (PYTEST_CURRENT_TEST injected explicitly at call time — the
     interlock's contract). Windows-only: the production default ledger
     lives at C:\\shutu, absent elsewhere."""
-    if sys.platform != "win32":
-        pytest.skip(r"production default (C:\shutu) is absent here")
+    if not Path(r"C:\shutu\state\learning\degradation_daily.json").is_file():
+        pytest.skip(r"production default ledger (C:\shutu) is absent here")
     note = tmp_path / "approval_note.txt"
     note.write_text("APPROVED\n", encoding="utf-8")
     rc, out = _run_script(
