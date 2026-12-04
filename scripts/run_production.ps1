@@ -2,11 +2,15 @@
 # trading day is derived EVERY run from the latest snapshot + supplied
 # calendar (scripts/next_trading_day.py) — no hardcoded dates.
 #
-# CANONICAL SOURCE (2026-12-04 repair): this repo copy is the source of
-# truth for the deployed scheduled-task script at
-#   C:\shutu\runs\run_production.ps1
-# Sync after any change (operator-approved deployment):
-#   Copy-Item scripts\run_production.ps1 C:\shutu\runs\run_production.ps1
+# RELEASE FREEZE (M9, 2026-12-05 round): formal scheduling runs a
+# FROZEN git worktree — `git worktree add --detach C:\shutu\ops_repo
+# <accepted-sha>` — and the task action executes THIS script FROM that
+# worktree with -ExpectedRepoSha <sha>. RepoRoot then resolves to the
+# worktree itself (script-relative default below), the freeze gate
+# refuses any HEAD/worktree drift before a stage runs, and cockpit
+# output lands in <StateRoot>\cockpit (never inside the frozen tree).
+# The old copy-deploy to C:\shutu\runs\run_production.ps1 is retired
+# (AUTH_C_ENABLEMENT_PACKAGE.md carries the freeze deployment steps).
 # Chain: update (AUTH-A counter) -> verified merge -> Fed fetch -> daily
 # cycle (real LLM) -> fixed shadows -> learning trigger + learning_blend
 # shadow -> idempotency re-run -> Cockpit refresh -> evidence.
@@ -47,7 +51,7 @@
 #    source is UtcNow) so offline scenario tests are deterministic.
 param(
     [switch]$VerifyOnly,
-    [string]$RepoRoot = "C:\dev-projects\Shutu-AI-Trading-Lab\.claude\worktrees\business-mvp-v01",
+    [string]$RepoRoot = "",
     [string]$SnapshotBase = "",
     [string]$DataRoot = "C:\shutu\data",
     [string]$StateDir = "C:\shutu\state\daily_r4",
@@ -56,9 +60,15 @@ param(
     [string]$SecretsDir = "C:\shutu\secrets",
     [string]$LlmStateDir = "C:\shutu\state\llm",
     [string]$Python = "",
+    [string]$ExpectedRepoSha = "",
     [datetime]$NowUtc = [datetime]::MinValue
 )
 $ErrorActionPreference = "Continue"
+# M9 (release-freeze round): RepoRoot resolves SCRIPT-RELATIVE — the
+# frozen ops worktree (a detached `git worktree` at the accepted SHA)
+# runs its OWN copy of this script, so formal scheduling never depends
+# on the dev worktree. When the task action passes -ExpectedRepoSha,
+# the freeze gate below refuses any drift before a stage runs.
 # M6 (release-freeze round): a test context must never LOAD production
 # credentials — not even offline. PYTEST_CURRENT_TEST propagates to
 # child processes, so a pytest-spawned wrapper that still carries any
@@ -77,6 +87,7 @@ if ($env:PYTEST_CURRENT_TEST) {
         exit 5
     }
 }
+if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
 if (-not $Python) { $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe" }
 function UtcNow {
     if ($NowUtc -ne [datetime]::MinValue) { $NowUtc.ToUniversalTime() }
@@ -282,6 +293,20 @@ $S.target = $TargetIso
 # ---- preflight (-VerifyOnly): the full unattended environment, NO network --
 # verifies the authorization scope too (§2) and invokes NO stage.
 if ($VerifyOnly) {
+    $freezeShaOk = $null
+    $freezeCleanOk = $null
+    if ($ExpectedRepoSha) {
+        $freezeSha = ""
+        $freezeStatus = @()
+        try {
+            $freezeSha = (& git -C $RepoRoot rev-parse --short HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0) { $freezeSha = "" }
+            $freezeStatus = @(& git -C $RepoRoot status --porcelain 2>$null)
+            if ($LASTEXITCODE -ne 0) { $freezeStatus = @("GIT_FAILED") }
+        } catch { $freezeStatus = @("GIT_FAILED") }
+        $freezeShaOk = ($freezeSha -eq $ExpectedRepoSha)
+        $freezeCleanOk = ($freezeStatus.Count -eq 0)
+    }
     $checks = [ordered]@{
         creds_env_names = ((Test-Path Env:APCA_API_KEY_ID) -and (Test-Path Env:APCA_API_SECRET_KEY))
         creds_file = (Test-Path (Join-Path $SecretsDir "alpaca.env.ps1"))
@@ -292,6 +317,10 @@ if ($VerifyOnly) {
         calendar = (Test-Path $CalendarConfig)
         llm_state_dir_writable = $true
         git_sha = (& git -C $RepoRoot rev-parse --short HEAD)
+    }
+    if ($null -ne $freezeShaOk) {
+        $checks.repo_sha_match = [bool]$freezeShaOk
+        $checks.repo_worktree_clean = [bool]$freezeCleanOk
     }
     $auth = Test-AuthorizationScope $Target
     $checks.auth_scope_covers_target = [bool]$auth.ok
@@ -305,6 +334,38 @@ if ($VerifyOnly) {
 # the lock exists only for OPERATIONAL runs — a -VerifyOnly check is not
 # a run and must leave zero writes behind
 Touch-RunLock
+
+# ---- freeze gate (M9, release-freeze round) --------------------------------
+# When -ExpectedRepoSha is set, the run refuses unless RepoRoot is the
+# FROZEN release: HEAD equals the approved short SHA and the worktree is
+# CLEAN (git status --porcelain empty). Any drift — a pull, a checkout,
+# an edit left by Claude Code / Codex — BLOCKs before any stage runs:
+# formal operations run the approved code, never whatever the tree
+# happens to hold right now.
+if ($ExpectedRepoSha) {
+    $freezeHead = ""
+    $freezeStatus = @()
+    $freezeGitOk = $true
+    try {
+        $freezeHead = (& git -C $RepoRoot rev-parse --short HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0) { $freezeGitOk = $false }
+        $freezeStatus = @(& git -C $RepoRoot status --porcelain 2>$null)
+        if ($LASTEXITCODE -ne 0) { $freezeGitOk = $false }
+    } catch { $freezeGitOk = $false }
+    $freezeShaOk = ($freezeHead -eq $ExpectedRepoSha)
+    $freezeCleanOk = ($freezeStatus.Count -eq 0)
+    if (-not ($freezeGitOk -and $freezeShaOk -and $freezeCleanOk)) {
+        $freezeReason = if (-not $freezeGitOk) { "REPO_UNREADABLE" }
+                        elseif (-not $freezeShaOk) { "REPO_SHA_MISMATCH" }
+                        else { "REPO_WORKTREE_DIRTY" }
+        Add-Stage "freeze_check" 5 $false $freezeReason
+        $S.status = "BLOCKED"; $S.exit = 5
+        Write-Evidence
+        Write-Host "[production] BLOCKED at freeze_check ($freezeReason; HEAD=$freezeHead expected=$ExpectedRepoSha) — evidence: $EvFile"
+        exit 5
+    }
+    Add-Stage "freeze_check" 0 $false
+}
 
 # ---- authorization gate BEFORE anything runs (§2) --------------------------
 $auth = Test-AuthorizationScope $Target
@@ -607,9 +668,14 @@ foreach ($sIso in @($S.sessions_decided)) {
 Add-Stage "learning_blend_shadow" $blendWorst $true
 
 # ---- Cockpit refresh (OPTIONAL) ---------------------------------------------
+# M9: the dashboard and its schedule snapshot are OPERATIONAL OUTPUT —
+# they are generated into the ops state tree (<StateRoot>\cockpit), NOT
+# into the frozen worktree, whose cleanliness the freeze gate enforces.
+$CockpitOutDir = Join-Path $StateRoot "cockpit"
 $rcCockpit = Invoke-Stage "cockpit_refresh" $true @(
     (Join-Path $RepoRoot "cockpit\generate.py"),
-    "--out", (Join-Path $RepoRoot "cockpit\index.html"))
+    "--out", (Join-Path $CockpitOutDir "index.html"),
+    "--cockpit-dir", $CockpitOutDir)
 Write-Evidence
 
 # ---- idempotency replay (OPTIONAL): same target frame, same state ----------

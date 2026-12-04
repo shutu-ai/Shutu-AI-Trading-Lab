@@ -8,15 +8,25 @@
 #   pwsh -File cockpit\refresh.ps1            # snapshot + regenerate + open
 #   pwsh -File cockpit\refresh.ps1 -NoOpen    # snapshot + regenerate only
 #
+# M9 (release-freeze round): the generated artifacts are OPERATIONAL
+# OUTPUT and default to the ops state tree (C:\shutu\state\cockpit) —
+# a run from the FROZEN ops worktree must not write into it, because
+# the wrapper's freeze gate enforces a CLEAN worktree. -RepoCopy
+# additionally refreshes the in-repo copies (the DEV-worktree evidence
+# flow; explicitly opt-in because it dirties the checkout).
+#
 # Read-only boundary: the Python generator only READS C:\shutu artifacts
-# (SQLite via mode=ro) and writes exactly one file — cockpit\index.html.
-# This script additionally writes only cockpit\schedule_snapshot.json (its
-# own directory, a query cache of the local Windows Task Scheduler entry).
+# (SQLite via mode=ro) and writes exactly one file — <OutDir>\index.html.
+# This script additionally writes only <OutDir>\schedule_snapshot.json
+# (a query cache of the local Windows Task Scheduler entry), plus the
+# in-repo copies when -RepoCopy is passed.
 #
 # EXIT CODES: 0 = report regenerated; 2 = generation failed (the old report,
 # if any, is left untouched on disk).
 param(
     [switch]$NoOpen,
+    [switch]$RepoCopy,
+    [string]$OutDir = "C:\shutu\state\cockpit",
     [string]$Python = ""
 )
 
@@ -24,11 +34,12 @@ $ErrorActionPreference = "Stop"
 
 $CockpitDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $CockpitDir
-$OutFile = Join-Path $CockpitDir "index.html"
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+$OutFile = Join-Path $OutDir "index.html"
 
 # --- 1) schedule snapshot (fail-soft: any failure leaves the old snapshot) ---
 $TaskName = "ShutuDailyRun"
-$SnapPath = Join-Path $CockpitDir "schedule_snapshot.json"
+$SnapPath = Join-Path $OutDir "schedule_snapshot.json"
 try {
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
     $info = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop
@@ -102,13 +113,21 @@ if (-not $Python) {
 }
 
 Write-Host "[cockpit] regenerating with $Python"
-& $Python (Join-Path $CockpitDir "generate.py") --out $OutFile
+& $Python (Join-Path $CockpitDir "generate.py") --out $OutFile --cockpit-dir $OutDir
 $exit = $LASTEXITCODE
 if ($exit -ne 0) {
     Write-Error "[cockpit] generation failed (exit=$exit) — previous report left untouched"
     exit 2
 }
 Write-Host "[cockpit] refreshed: $OutFile"
+
+# -RepoCopy: refresh the in-repo evidence copies (DEV worktree flow only —
+# running this from the frozen ops worktree would dirty it)
+if ($RepoCopy) {
+    Copy-Item $SnapPath (Join-Path $CockpitDir "schedule_snapshot.json") -Force
+    Copy-Item $OutFile (Join-Path $CockpitDir "index.html") -Force
+    Write-Host "[cockpit] repo evidence copies refreshed"
+}
 
 if (-not $NoOpen) {
     Start-Process $OutFile

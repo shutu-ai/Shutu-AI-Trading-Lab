@@ -108,10 +108,24 @@ def test_current_data_authorized_set_only_after_scope_check():
         "nothing between VerifyOnly and the gate signs the environment"
 
 
-def test_canonical_copy_documents_deployment_target():
+def test_canonical_copy_documents_freeze_deployment():
+    """M9 (release-freeze round): formal scheduling runs a FROZEN git
+    worktree — the wrapper's RepoRoot resolves script-relative (the
+    frozen worktree runs its OWN copy; no machine-local path), the
+    ExpectedRepoSha gate pins the accepted SHA with a clean-tree check,
+    and generated cockpit artifacts land in the ops state tree so the
+    frozen worktree cannot be dirtied by the run's own output."""
     src = _script_text()
-    assert "C:\\shutu\\runs\\run_production.ps1" in src
-    assert "Copy-Item" in src, "the sync command must be stated"
+    code = _script_code()
+    assert "C:\\dev-projects" not in src, \
+        "no machine-local repo path may remain in the wrapper"
+    assert "Split-Path -Parent $PSScriptRoot" in code, \
+        "RepoRoot must default script-relative (frozen worktree runs its own copy)"
+    assert "ExpectedRepoSha" in code, "the freeze gate must exist"
+    assert "--cockpit-dir" in code, \
+        "cockpit generation must resolve its snapshot from the ops state tree"
+    assert 'Join-Path $StateRoot "cockpit' in code, \
+        "cockpit output must land OUTSIDE the frozen worktree"
 
 
 def test_refresh_ps1_captures_run_identity_settings():

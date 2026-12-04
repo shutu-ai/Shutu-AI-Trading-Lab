@@ -211,13 +211,20 @@ _BUILDERS = (
 
 def generate_html(sources: dict | None = None,
                   generated_at: str | None = None,
-                  html_dir: Path | None = None) -> str:
+                  html_dir: Path | None = None,
+                  cockpit_dir: Path | None = None) -> str:
     """Build the full dashboard HTML from the given (real) sources.
     ``sources=None`` discovers the latest runs on this machine.
     ``html_dir`` is where the HTML will be written; relative report-index
     links are computed against it. Charts receive a payload of verbatim
-    artifact strings (shadow equity curves, learning weight evolution)."""
-    src = dict(discover_sources() if sources is None else sources)
+    artifact strings (shadow equity curves, learning weight evolution).
+    ``cockpit_dir`` relocates the cockpit-directory slots (the schedule
+    snapshot the nightly wrapper writes next to the generated page when
+    running from a frozen worktree)."""
+    if sources is not None:
+        src = dict(sources)
+    else:
+        src = dict(discover_sources(cockpit_dir=cockpit_dir))
     if generated_at is None:
         generated_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     charts: dict = {}
@@ -242,9 +249,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Generate the read-only Trading Cockpit dashboard HTML.")
     parser.add_argument("--out", default="cockpit/index.html", help="output HTML path")
+    parser.add_argument(
+        "--cockpit-dir", default=None,
+        help="cockpit directory whose schedule_snapshot.json feeds the "
+             "scheduling block (default: this module's own directory)")
     args = parser.parse_args(argv)
     out = Path(args.out)
-    page = generate_html(html_dir=out.resolve().parent)
+    cockpit_dir = Path(args.cockpit_dir) if args.cockpit_dir else None
+    page = generate_html(html_dir=out.resolve().parent, cockpit_dir=cockpit_dir)
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", encoding="utf-8") as fh:
         fh.write(page)
