@@ -95,6 +95,11 @@ def main(argv: list[str] | None = None) -> int:
                          "operator step (incident 2026-12-04: this gate "
                          "exists so no automation can rewrite the real "
                          "ledger even if the pytest interlock ever fails)")
+    ap.add_argument("--evidence-dir", default=str(EVIDENCE_DIR),
+                    help="where the executed-evidence block is written "
+                         "(tests pass a tmp dir — a rehearsal against a "
+                         "tmp copy must not land evidence in the real "
+                         "readiness-gate record)")
     args = ap.parse_args(argv)
 
     target = Path(args.file)
@@ -221,8 +226,9 @@ def main(argv: list[str] | None = None) -> int:
     if verify["as_of"] != KEPT_AS_OF:
         return _refuse("POST_VERIFY_FAILED", "top-level mirror wrong")
 
-    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-    ev_path = EVIDENCE_DIR / f"cleanup_executed_{stamp}.json"
+    ev_dir = Path(args.evidence_dir)
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    ev_path = ev_dir / f"cleanup_executed_{stamp}.json"
     ev_path.write_text(json.dumps({
         "target": str(target),
         "approval_note": str(note),

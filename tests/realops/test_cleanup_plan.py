@@ -96,7 +96,9 @@ def test_execute_with_approval_note_rewrites_atomically(tmp_path):
     note.write_text("APPROVED by operator jabin, 2026-12-05, session "
                     "evidence 2026-12-05_readiness_gate\n", encoding="utf-8")
     rc, out = _run_script("--file", str(copy), "--execute",
-                          "--approval-note", str(note), tmp_path=tmp_path)
+                          "--approval-note", str(note),
+                          "--evidence-dir", str(tmp_path / "evidence"),
+                          tmp_path=tmp_path)
     assert rc == 0, out
     cleaned = json.loads(copy.read_text(encoding="utf-8"))
     assert [e["as_of"] for e in cleaned["entries"]] == ["2026-12-02"]

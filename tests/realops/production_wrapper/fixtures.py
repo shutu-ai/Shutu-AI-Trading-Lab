@@ -25,8 +25,12 @@ def make_secrets(tmp_path: Path, record: dict | None = VALID_RECORD) -> Path:
     d = tmp_path / "secrets"
     d.mkdir(parents=True, exist_ok=True)
     (d / "alpaca.env.ps1").write_text(
-        "$env:APCA_API_KEY_ID = 'fixture-id'\n"
-        "$env:APCA_API_SECRET_KEY = 'fixture-secret'\n", encoding="utf-8")
+        # obviously-fake PLACEHOLDER values — the repo secret scanner's
+        # placeholder allowlist (^placeholder.*) admits them, so the
+        # fixture stays scannable and credential-free
+        "$env:APCA_API_KEY_ID = 'placeholder-fixture-key-id'\n"
+        "$env:APCA_API_SECRET_KEY = 'placeholder-fixture-secret'\n",
+        encoding="utf-8")
     (d / "deepseek.env.ps1").write_text(
         "$env:DEEPSEEK_API_KEY = 'fixture-ds'\n", encoding="utf-8")
     (d / "provider_activation.yaml").write_text(
