@@ -118,6 +118,7 @@ $S = @{
     market_data_cutoff = $null; pending_execution_session = $null
     sessions_decided = @(); auth_ref = $null; info_status = "NONE"
     business_result = $null; learning_verdict = $null
+    shadow_sessions = @(); learning_blend_sessions = @()
     failed_optional_stages = @(); stages = [ordered]@{}
 }
 
@@ -137,6 +138,8 @@ function Write-Evidence {
         market_data_cutoff = $S.market_data_cutoff
         pending_execution_session = $S.pending_execution_session
         sessions_decided = $S.sessions_decided
+        shadow_sessions = $S.shadow_sessions
+        learning_blend_sessions = $S.learning_blend_sessions
         stages = $S.stages
         business_result = $S.business_result
         learning_verdict = $S.learning_verdict
@@ -509,16 +512,18 @@ if ($listExit -ne 0 -and $S.run_mode -eq "CATCHUP") {
     Abort "list_sessions" $listExit "LIST_SESSIONS_FAILED"
 }
 $lastProcessed = $null
+$mainProcessed = @()
 $stateFile = Join-Path $StateDir "daily_state.json"
 if (Test-Path $stateFile) {
     try {
         $st = Get-Content $stateFile -Raw | ConvertFrom-Json
         if ($st.processed_sessions) {
-            $lastProcessed = ($st.processed_sessions |
+            $mainProcessed = @($st.processed_sessions)
+            $lastProcessed = ($mainProcessed |
                 ForEach-Object { [datetime]::Parse($_).Date } |
                 Measure-Object -Maximum).Maximum
         }
-    } catch { $lastProcessed = $null }
+    } catch { $lastProcessed = $null; $mainProcessed = @() }
 }
 
 # ---- decision cycles: ONE unified backfill loop in EVERY mode (review
@@ -622,12 +627,72 @@ if ($decisionStatus -eq "PENDING" -and @($allSessions).Count -gt 0) {
 }
 Write-Evidence
 
-# ---- fixed-strategy shadow accounts (OPTIONAL): one application per
-# DECIDED session at its own frame — in a multi-session catch-up the
-# books must not skip the backfilled sessions (review finding #4)
+# ---- book recovery candidates (D, release-freeze round) --------------------
+# The main account's decided sessions (its processed list, all runs) plus
+# this run's decisions; bounded to the merged session list and the target.
+# Recovery candidates are bounded by REAL main-account progress — never
+# the snapshot's full history.
+function Get-BookStateSessions {
+    param([string]$BookDir)
+    $f = Join-Path $BookDir "daily_state.json"
+    if (Test-Path $f) {
+        try {
+            $b = Get-Content $f -Raw | ConvertFrom-Json
+            if ($b.processed_sessions) { return @($b.processed_sessions) }
+        } catch { return @() }
+    }
+    return @()
+}
+$candidates = @(@($mainProcessed) + @($S.sessions_decided) |
+    Sort-Object -Unique)
+if (@($allSessions).Count -gt 0) {
+    $candidates = @($candidates | Where-Object {
+        @($allSessions) -contains $_ -and
+        ([datetime]::Parse($_).Date) -le $Target })
+} else {
+    $candidates = @($candidates | Where-Object {
+        ([datetime]::Parse($_).Date) -le $Target })
+}
+# bounded asof per candidate (reuse the cycle loop's derivations)
+function Complete-SessionAsof {
+    param([string[]]$Needed)
+    foreach ($cIso in @($Needed)) {
+        if (-not $sessionAsof.ContainsKey($cIso)) {
+            $boundedOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+                --snapshot-dir $MergedDir --calendar-config $CalendarConfig --session $cIso
+            if ($LASTEXITCODE -ne 0) { Abort "bounded_asof_$cIso" $LASTEXITCODE "BOUNDED_ASOF_FAILED" }
+            $asofC = Get-JsonStringField "$boundedOut" "decision_asof_utc"
+            if (-not $asofC) { Abort "bounded_asof_$cIso" 2 "BOUNDED_ASOF_UNPARSABLE" }
+            $sessionAsof[$cIso] = $asofC
+        }
+    }
+}
+
+# ---- fixed-strategy shadow accounts (OPTIONAL): invoked for every
+# candidate session ANY fixed book lacks — today's decisions AND
+# sessions an earlier run decided whose shadow stage failed/crashed
+# (a book left behind would otherwise never catch up: today's loop used
+# to cover only current-run decisions). A session present in EVERY book
+# is not re-invoked; apply_decision is idempotent per session, so any
+# residual overlap stays a harmless replay. In a multi-session catch-up
+# the books must not skip the backfilled sessions (review finding #4).
 $shadowWorst = 0
 $shadowLog = Join-Path $LogDir "shadow_accounts.log"
-foreach ($sIso in @($S.sessions_decided)) {
+$fixedHave = $null
+$shadowRootDir = Join-Path $StateRoot "shadow"
+if (Test-Path $shadowRootDir) {
+    foreach ($d in Get-ChildItem $shadowRootDir -Directory) {
+        if ($d.Name -eq "learning_blend") { continue }
+        $have = Get-BookStateSessions $d.FullName
+        if ($null -eq $fixedHave) { $fixedHave = $have }
+        else { $fixedHave = @($fixedHave | Where-Object { $have -contains $_ }) }
+    }
+}
+if ($null -eq $fixedHave) { $fixedHave = @() }
+$shadowNeeded = @($candidates | Where-Object { @($fixedHave) -notcontains $_ })
+Complete-SessionAsof $shadowNeeded
+$S.shadow_sessions = $shadowNeeded
+foreach ($sIso in $shadowNeeded) {
     New-Item -ItemType Directory -Force $LogDir | Out-Null
     & $Python (Join-Path $RepoRoot "scripts\run_shadow_accounts.py") `
         --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
@@ -653,10 +718,15 @@ if (Test-Path $learningLog) {
     if ($m.Success) { $S.learning_verdict = $m.Groups[1].Value }
 }
 
-# ---- learning_blend shadow (OPTIONAL): per decided session, as above ----
+# ---- learning_blend shadow (OPTIONAL): independent book recovery, as
+# above — the blend account catches up on the sessions IT lacks ----
 $blendWorst = 0
 $blendLog = Join-Path $LogDir "learning_blend_shadow.log"
-foreach ($sIso in @($S.sessions_decided)) {
+$blendHave = Get-BookStateSessions (Join-Path $shadowRootDir "learning_blend")
+$blendNeeded = @($candidates | Where-Object { @($blendHave) -notcontains $_ })
+Complete-SessionAsof $blendNeeded
+$S.learning_blend_sessions = $blendNeeded
+foreach ($sIso in $blendNeeded) {
     New-Item -ItemType Directory -Force $LogDir | Out-Null
     & $Python (Join-Path $RepoRoot "scripts\run_learning_shadow.py") `
         --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `

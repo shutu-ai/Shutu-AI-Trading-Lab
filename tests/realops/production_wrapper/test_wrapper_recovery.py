@@ -32,6 +32,7 @@ from .fixtures import (
     BOUNDED_1203,
     BOUNDED_1204,
     calls,
+    cycle_summary,
     deriv,
     make_secrets,
     run_sandboxed,
@@ -309,12 +310,17 @@ def test_advanced_data_and_business_progress_target_next_session(tmp_path):
     _state_with_processed(tmp_path, ["2026-11-30", "2026-12-01",
                                      "2026-12-02", "2026-12-03"])
 
-    # firing 2: target 12-04, decided 12-04, exactly once
-    shim.configure(_chain(
-        deriv_ans=deriv("2026-12-04", BOUNDED_1204, last="2026-12-03"),
-        cycle_session="2026-12-04", cycle_asof=BOUNDED_1204,
-        list_sessions=["2026-12-03", "2026-12-04"],
-        session_asofs={"2026-12-04": BOUNDED_1204}))
+    # firing 2: target 12-04, decided 12-04, exactly once. The books are
+    # caught up through 12-03 (D semantics: they hold every main-decided
+    # session), so both stages run the target session only.
+    _book_state(tmp_path, "B1_buy_hold_50_50",
+                ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"])
+    _book_state(tmp_path, "learning_blend",
+                ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"])
+    _recovery_chain(shim,
+                    sessions=["2026-12-03", "2026-12-04"],
+                    asof_order=[("2026-12-04", BOUNDED_1204)],
+                    n_shadow=1, n_blend=1)
     run2 = _run(tmp_path, shim, now="2026-12-06T04:30:00Z")
     assert run2.returncode == 0, run2.output
     assert run2.evidence["sessions_decided"] == ["2026-12-04"], \
@@ -324,4 +330,194 @@ def test_advanced_data_and_business_progress_target_next_session(tmp_path):
             for c in cycle2 if "2026-12-04T14:30" in
             c["argv"][c["argv"].index("--asof") + 1]], \
         "12-04 decided at its own bounded frame"
+    assert _asofs_of(shim, "run_shadow_accounts.py") == \
+        [BOUNDED_1203, BOUNDED_1204], \
+        "caught-up books: run 1 shadowed 12-03, run 2 shadows the target only"
+    assert _asofs_of(shim, "run_learning_shadow.py") == \
+        [BOUNDED_1203, BOUNDED_1204]
     assert len(_stamp_files(tmp_path)) == 2
+
+
+# ---------------------------------------------------------------------------
+# D (release-freeze round): cross-run book recovery — the main account
+# decided a session in an earlier run whose shadow/learning_blend stage
+# failed or crashed; the NEXT run's books must independently discover
+# and recover it. Recovery candidates are bounded by the MAIN account's
+# processed_sessions (its real decided sessions) plus today's decisions
+# — never the snapshot's full history. A book is invoked for a session
+# it lacks; a session present in EVERY fixed book is not re-invoked
+# (DailyWorkflow.apply_decision is idempotent per session either way).
+# ---------------------------------------------------------------------------
+
+_B01 = "2026-12-01T14:30:00+00:00"
+_B02 = "2026-12-02T14:30:00+00:00"
+_B03 = BOUNDED_1203
+_B04 = BOUNDED_1204
+
+
+def _book_state(root: Path, name: str, processed: list[str]) -> None:
+    d = root / "state" / "shadow" / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "daily_state.json").write_text(json.dumps({
+        "schema": "daily_workflow_state_v1",
+        "processed_sessions": processed, "halted": None}), encoding="utf-8")
+
+
+def _recovery_chain(shim: ShimPython, *, sessions: list[str],
+                    asof_order: list[tuple[str, str]], n_shadow: int,
+                    n_blend: int, last: str = "2026-12-03") -> None:
+    """One success chain with an EXPLICIT next_trading_day queue order:
+    [main deriv, list-sessions, --session entries in call order]. The
+    cycle's target --session call happens BEFORE the recovery stages'
+    derivations, so the queue must mirror that exact order (the fixture
+    helper's sorted-by-date order does not)."""
+    deriv_entries = [
+        {"exit": 0, "stdout": deriv("2026-12-04", _B04, last=last)},
+        {"exit": 0, "stdout": json.dumps({"sessions": sessions})},
+    ]
+    for iso, asof in asof_order:
+        deriv_entries.append({"exit": 0, "stdout": json.dumps({
+            "target_session": iso, "decision_asof_utc": asof,
+            "information_available_at": asof,
+            "availability_basis": "prev_bar_available_at"})})
+    base = cycle_summary(session="2026-12-04")
+    replay = dict(base)
+    replay["idempotent_replay"] = True
+    shim.configure({
+        "next_trading_day.py": deriv_entries,
+        "update_market_data.py": [
+            {"exit": 0, "stdout": '{"status": "COLLECTED"}',
+             "write": {"argv_flag": "--output-dir",
+                       "filename": "update_manifest.json",
+                       "content": {"status": "COLLECTED", "symbols": {
+                           "SPY": {"row_count": 1},
+                           "QQQ": {"row_count": 1}}}}}],
+        "merge_market_data.py": [{"exit": 0, "stdout": '{"status": "MERGED"}'}],
+        "fetch_info_events.py": [
+            {"exit": 0, "stdout": "", "write": {
+                "argv_flag": "--output-dir", "filename": "events.jsonl",
+                "content": []}}],
+        "run_business_mvp.py": [
+            {"exit": 0, "stdout": "ok",
+             "write": {"argv_flag": "--output-dir", "filename": "summary.json",
+                       "content": base}},
+            {"exit": 0, "stdout": "ok",
+             "write": {"argv_flag": "--output-dir", "filename": "summary.json",
+                       "content": replay}}],
+        "run_shadow_accounts.py": [
+            {"exit": 0, "stdout": "ok"} for _ in range(n_shadow)],
+        "run_learning_daily.py": [
+            {"exit": 0, "stdout": json.dumps({"verdict": "DUE"})}],
+        "run_learning_shadow.py": [
+            {"exit": 0, "stdout": "ok"} for _ in range(n_blend)],
+        "generate.py": [{"exit": 0, "stdout": "ok"}],
+    })
+
+
+def _asofs_of(shim: ShimPython, name: str) -> list[str]:
+    return [c["argv"][c["argv"].index("--asof") + 1]
+            for c in calls(shim, name)]
+
+
+def test_books_recover_sessions_main_decided_without_them(tmp_path):
+    """The brief's D scenario: main decided 12-01..12-03 (its state says
+    so); the books have NO state (their stage crashed in the earlier
+    run, or the blend book was deployed late). The next run (target
+    12-04, CATCHUP) must invoke both books for EVERY main-decided
+    session at that session's bounded frame, oldest first — not only
+    today's target."""
+    shim = ShimPython(tmp_path / "shim")
+    _state_with_processed(tmp_path, ["2026-12-01", "2026-12-02", "2026-12-03"])
+    _recovery_chain(
+        shim,
+        sessions=["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"],
+        asof_order=[("2026-12-04", _B04),      # the cycle's own --session
+                    ("2026-12-01", _B01),      # shadow recovery, oldest first
+                    ("2026-12-02", _B02),
+                    ("2026-12-03", _B03)],
+        n_shadow=4, n_blend=4)
+    run = _run(tmp_path, shim, now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    assert run.evidence["status"] == "COMPLETED"
+    assert _asofs_of(shim, "run_shadow_accounts.py") == [_B01, _B02, _B03, _B04], \
+        "fixed shadows recover every main-decided session at its bounded frame"
+    assert _asofs_of(shim, "run_learning_shadow.py") == [_B01, _B02, _B03, _B04], \
+        "learning_blend recovers the same sessions"
+    assert run.evidence["shadow_sessions"] == \
+        ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
+    assert run.evidence["learning_blend_sessions"] == \
+        ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
+
+
+def test_caught_up_books_invoke_target_session_only(tmp_path):
+    """Books already holding every main-decided session are NOT
+    re-invoked for them — recovery adds only the gap (the target), and
+    no bounded-asof derivations run for caught-up sessions."""
+    shim = ShimPython(tmp_path / "shim")
+    _state_with_processed(tmp_path, ["2026-12-01", "2026-12-02", "2026-12-03"])
+    _book_state(tmp_path, "B1_buy_hold_50_50",
+                ["2026-12-01", "2026-12-02", "2026-12-03"])
+    _book_state(tmp_path, "learning_blend",
+                ["2026-12-01", "2026-12-02", "2026-12-03"])
+    _recovery_chain(shim,
+                    sessions=["2026-12-01", "2026-12-02", "2026-12-03",
+                              "2026-12-04"],
+                    asof_order=[("2026-12-04", _B04)],
+                    n_shadow=1, n_blend=1)
+    run = _run(tmp_path, shim, now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    assert _asofs_of(shim, "run_shadow_accounts.py") == [_B04]
+    assert _asofs_of(shim, "run_learning_shadow.py") == [_B04]
+    assert run.evidence["shadow_sessions"] == ["2026-12-04"]
+    derivs = calls(shim, "next_trading_day.py")
+    assert len(derivs) == 3, \
+        "main deriv + list-sessions + the target's bounded derivation only"
+
+
+def test_blend_recovers_while_fixed_shadows_are_caught_up(tmp_path):
+    """Per-book independence: the fixed shadows hold everything, the
+    blend book has nothing — only the blend recovers the missed
+    sessions."""
+    shim = ShimPython(tmp_path / "shim")
+    _state_with_processed(tmp_path, ["2026-12-01", "2026-12-02", "2026-12-03"])
+    _book_state(tmp_path, "B1_buy_hold_50_50",
+                ["2026-12-01", "2026-12-02", "2026-12-03"])
+    _recovery_chain(
+        shim,
+        sessions=["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"],
+        asof_order=[("2026-12-04", _B04),
+                    ("2026-12-01", _B01),
+                    ("2026-12-02", _B02),
+                    ("2026-12-03", _B03)],
+        n_shadow=1, n_blend=4)
+    run = _run(tmp_path, shim, now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    assert _asofs_of(shim, "run_shadow_accounts.py") == [_B04], \
+        "fixed shadows are caught up: target session only"
+    assert _asofs_of(shim, "run_learning_shadow.py") == [_B01, _B02, _B03, _B04], \
+        "the blend book independently recovers the missed sessions"
+
+
+def test_fixed_shadow_gap_recovered_by_book_intersection(tmp_path):
+    """A session missing from ANY fixed book must still be invoked (the
+    lagging book recovers; the caught-up book's re-application is an
+    idempotent replay). Here B1 lacks 12-03 while core_satellite has it:
+    the shadow stage runs 12-03 (bounded frame) AND the target 12-04."""
+    shim = ShimPython(tmp_path / "shim")
+    _state_with_processed(tmp_path, ["2026-12-01", "2026-12-02", "2026-12-03"])
+    _book_state(tmp_path, "B1_buy_hold_50_50", ["2026-12-01", "2026-12-02"])
+    _book_state(tmp_path, "core_satellite_70_30",
+                ["2026-12-01", "2026-12-02", "2026-12-03"])
+    _book_state(tmp_path, "learning_blend",
+                ["2026-12-01", "2026-12-02", "2026-12-03"])
+    _recovery_chain(
+        shim,
+        sessions=["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"],
+        asof_order=[("2026-12-04", _B04),
+                    ("2026-12-03", _B03)],
+        n_shadow=2, n_blend=1)
+    run = _run(tmp_path, shim, now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    assert _asofs_of(shim, "run_shadow_accounts.py") == [_B03, _B04], \
+        "the session ANY fixed book lacks is recovered (idempotent for the rest)"
+    assert _asofs_of(shim, "run_learning_shadow.py") == [_B04]
