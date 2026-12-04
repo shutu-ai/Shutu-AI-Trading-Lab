@@ -59,6 +59,24 @@ param(
     [datetime]$NowUtc = [datetime]::MinValue
 )
 $ErrorActionPreference = "Continue"
+# M6 (release-freeze round): a test context must never LOAD production
+# credentials — not even offline. PYTEST_CURRENT_TEST propagates to
+# child processes, so a pytest-spawned wrapper that still carries any
+# production-shaped root refuses HERE, before the secrets are sourced.
+# Production entry points (Task Scheduler) never run under pytest, so
+# the guard is invisible to the nightly flow.
+if ($env:PYTEST_CURRENT_TEST) {
+    $prodShaped = @($SecretsDir, $DataRoot, $StateDir, $StateRoot,
+                    $OutRoot, $LlmStateDir) |
+        Where-Object { $_ -like "C:\shutu*" -or $_ -like "C:/shutu*" }
+    if ($prodShaped.Count -gt 0) {
+        Write-Error ("TEST_CONTEXT_WITH_PRODUCTION_PATHS: refusing to run " +
+            "the wrapper from a test context with production-shaped roots " +
+            "($($prodShaped -join '; ')) — tests must point every root at a " +
+            "temporary sandbox and use an isolated SecretsDir (M6)")
+        exit 5
+    }
+}
 if (-not $Python) { $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe" }
 function UtcNow {
     if ($NowUtc -ne [datetime]::MinValue) { $NowUtc.ToUniversalTime() }

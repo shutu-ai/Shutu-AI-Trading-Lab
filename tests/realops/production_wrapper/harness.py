@@ -89,16 +89,46 @@ def _tree(root: Path) -> dict[str, int]:
     return out
 
 
+def _production_shaped(value: str) -> bool:
+    v = value.lower().replace("/", "\\")
+    return v == "c:\\shutu" or v.startswith("c:\\shutu\\")
+
+
+#: M6 (release-freeze round): root flags whose values must never point
+#: at the official operations tree from a test.
+_ROOT_FLAGS = ("-RepoRoot", "-DataRoot", "-StateDir", "-StateRoot",
+               "-OutRoot", "-SecretsDir", "-LlmStateDir")
+
+
 def run_wrapper(fixture_repo: Path, args: list[str], *, sandbox: Path,
-                shim: "ShimPython | None" = None) -> WrapperRun:
+                shim: "ShimPython | None" = None,
+                allow_production_shaped: bool = False) -> WrapperRun:
     """Invoke the canonical wrapper with ``args`` under a real shell,
     then diff the sandbox. ``shim`` (when given) gets ``SHUTU_SHIM_DIR``
     exported so its dispatcher can find config/log. Refuses to run on a
     host without PowerShell (callers pytest.skip on
-    ``available_shell()``)."""
+    ``available_shell()``). M6: production-shaped root args refuse
+    before spawning — ``allow_production_shaped=True`` exists ONLY for
+    the refusal proofs that must reach the wrapper's own guard."""
+    if not allow_production_shaped:
+        offenders = [
+            f"{flag} {args[args.index(flag) + 1]}"
+            for flag in _ROOT_FLAGS
+            if flag in args
+            and _production_shaped(args[args.index(flag) + 1])]
+        assert not offenders, (
+            "harness guard (M6): production-shaped roots must never reach "
+            f"the wrapper from a test: {offenders} — point every root at "
+            "tmp_path (allow_production_shaped=True is reserved for the "
+            "M6 refusal proofs)")
     shell = _shell()
     assert shell is not None, "harness requires pwsh/powershell"
     env = dict(_ENV)
+    # the pytest marker is set per-test (after this module was imported),
+    # so the imported _ENV snapshot never carries it — propagate the LIVE
+    # value so the wrapper's M6 test-context guard can see it
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        env["PYTEST_CURRENT_TEST"] = os.environ["PYTEST_CURRENT_TEST"]
     if shim is not None:
         env["SHUTU_SHIM_DIR"] = str(shim.dir)
     before = _tree(sandbox)

@@ -52,7 +52,12 @@ def test_wrapper_runs_under_harness_and_fails_closed_without_python(tmp_path):
          "-DataRoot", str(roots["data"]),
          "-StateDir", str(roots["state"] / "daily_r4"),
          "-StateRoot", str(roots["state"]),
-         "-OutRoot", str(roots["runs"] / "production")],
+         "-OutRoot", str(roots["runs"] / "production"),
+         # M6: every root isolated — the production defaults for
+         # -SecretsDir/-LlmStateDir are exactly what the wrapper now
+         # refuses under pytest
+         "-SecretsDir", str(roots["state"] / "secrets"),
+         "-LlmStateDir", str(roots["state"] / "llm")],
         sandbox=tmp_path)
     assert run.returncode in (0, 5), run.output
     assert run.changed == [], "VerifyOnly writes nothing"
@@ -70,7 +75,9 @@ def test_wrapper_bad_repo_fails_cleanly(tmp_path):
          "-DataRoot", str(roots["data"]),
          "-StateDir", str(roots["state"] / "daily_r4"),
          "-StateRoot", str(roots["state"]),
-         "-OutRoot", str(roots["runs"] / "production")],
+         "-OutRoot", str(roots["runs"] / "production"),
+         "-SecretsDir", str(roots["state"] / "secrets"),
+         "-LlmStateDir", str(roots["state"] / "llm")],
         sandbox=tmp_path)
     assert run.returncode == 5, run.output
     assert run.changed == []
