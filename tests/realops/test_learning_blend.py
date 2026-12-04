@@ -361,12 +361,18 @@ def _write_register(versions_path: Path, *, entries: list[dict] | None = None
 class TestRunLearningShadow:
     def _argv(self, snapshot: Path, tmp_path: Path, versions_path: Path
               ) -> list[str]:
+        # EVERY production-defaulted sink is redirected: --challenger-state
+        # and --degradation-state both default to C:\shutu ledgers — the
+        # 2026-12-01..04 pollution came exactly from omitting the latter
+        # (TEST_PRODUCTION_ISOLATION_GATE).
         return ["--snapshot-dir", str(snapshot),
                 "--asof", ASOF.isoformat(),
                 "--versions-file", str(versions_path),
                 "--state-root", str(tmp_path / "state" / "shadow"),
                 "--output-root", str(tmp_path / "runs"),
                 "--challenger-state", str(tmp_path / "challenger.json"),
+                "--degradation-state",
+                str(tmp_path / "learning" / "degradation_daily.json"),
                 "--today", SNAPSHOT_LAST_SESSION.isoformat()]
 
     def test_untrained_writes_nothing_and_exits_zero(

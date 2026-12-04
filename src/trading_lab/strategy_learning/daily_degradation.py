@@ -48,6 +48,9 @@ from trading_lab.strategy_learning.degradation import (
     STATUS_OK,
     evaluate_degradation,
 )
+from trading_lab.strategy_learning.runtime_isolation import (
+    refuse_production_write_under_pytest,
+)
 
 UTC = dt.timezone.utc
 
@@ -258,6 +261,9 @@ def update_degradation_daily_state(
     if history_cap < 1:
         raise ValueError(f"history_cap must be >= 1, got {history_cap}")
     state_path = Path(state_path)
+    refuse_production_write_under_pytest(
+        state_path, default_path=DEFAULT_STATE_PATH,
+        error=DegradationStateError, label="daily-degradation ledger")
     entries: list[dict[str, object]] = []
     if state_path.is_file():
         try:

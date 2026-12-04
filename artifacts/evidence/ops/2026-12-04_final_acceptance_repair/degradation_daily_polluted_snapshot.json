@@ -1,0 +1,51 @@
+{
+  "as_of": "2024-01-02",
+  "entries": [
+    {
+      "applied_days": null,
+      "applied_window": null,
+      "as_of": "2024-01-02",
+      "evaluated_at": null,
+      "reason": null,
+      "reasons": [],
+      "rules_not_evaluable": [],
+      "status": "NOT_EVALUABLE",
+      "stream_last_session": null,
+      "stream_source": "shadow_learning_blend_engine_flow",
+      "version": null
+    },
+    {
+      "applied_days": 0,
+      "applied_window": null,
+      "as_of": "2024-09-17",
+      "evaluated_at": "2026-12-04T11:49:50+00:00",
+      "reason": "shadow-account state C:\\Users\\jabin\\AppData\\Local\\Temp\\pytest-of-jabin\\pytest-1599\\test_second_run_is_idempotent_0\\state\\shadow\\learning_blend\\daily_state.json holds fewer than two markable sessions — no return stream exists yet (EMPTY_SHADOW_STREAM)",
+      "reasons": [],
+      "rules_not_evaluable": [],
+      "status": "NOT_EVALUABLE",
+      "stream_last_session": null,
+      "stream_source": "shadow_learning_blend_engine_flow",
+      "version": null
+    },
+    {
+      "applied_days": 0,
+      "applied_window": null,
+      "as_of": "2026-12-02",
+      "evaluated_at": "2026-12-02T06:52:36+00:00",
+      "reason": "shadow-account state C:\\shutu\\state\\shadow\\learning_blend\\daily_state.json holds fewer than two markable sessions — no return stream exists yet (EMPTY_SHADOW_STREAM)",
+      "reasons": [],
+      "rules_not_evaluable": [],
+      "status": "NOT_EVALUABLE",
+      "stream_last_session": null,
+      "stream_source": "shadow_learning_blend_engine_flow",
+      "version": null
+    }
+  ],
+  "evaluated_at": null,
+  "reason": null,
+  "schema": "learning_degradation_daily_v1",
+  "status": "NOT_EVALUABLE",
+  "stream_source": "shadow_learning_blend_engine_flow",
+  "updated_at": "2026-12-04T12:44:57+00:00",
+  "version": null
+}
