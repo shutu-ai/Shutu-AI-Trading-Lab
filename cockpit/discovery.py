@@ -62,6 +62,7 @@ __all__ = [
     "discover_sources",
     "discover_latest_daily_run",
     "discover_newer_incomplete_runs",
+    "discover_latest_run_name",
     "discover_latest_merged",
     "discover_latest_updates",
     "discover_latest_forward_evidence",
@@ -106,6 +107,8 @@ _RE_RESEARCH_WINDOW = re.compile(
 _RE_STAMP_TIME = re.compile(r"^(\d{8})_(\d{6})$")
 _RE_STAMP_DAY = re.compile(r"^(\d{8})(?:_.+)?$")
 _RE_TRAILING_DAY = re.compile(r"^.+[-_](\d{8})$")
+# AUTH-C nightly production cycle dirs (runs/production/daily_cycle_<stamp>)
+_RE_PROD_CYCLE = re.compile(r"^daily_cycle_(\d{8})_(\d{6})$")
 
 
 def _date_int(y: str, m: str, d: str) -> int:
@@ -120,6 +123,9 @@ def dir_stamp(name: str) -> tuple[int, ...] | None:
     - forward_run_YYYYMMDD            -> (date, 99) — the wrapper runs last
                                        in the nightly flow (it waits for the
                                        data window before cycling)
+    - daily_cycle_YYYYMMDD_HHMMSS     -> (date, hhmmss) — the AUTH-C
+                                       production nightly cycle dir
+                                       (runs/production/daily_cycle_*)
     - forward_YYYYMMDD[_suffix]       -> (date,)
     - research_window_START_END       -> (end date,)
     - YYYYMMDD_HHMMSS                 -> (date, hhmmss)
@@ -133,6 +139,9 @@ def dir_stamp(name: str) -> tuple[int, ...] | None:
     m = _RE_FORWARD_RUN.match(name)
     if m:
         return (int(m.group(1)), 99)
+    m = _RE_PROD_CYCLE.match(name)
+    if m:
+        return (int(m.group(1)), int(m.group(2)))
     m = _RE_FORWARD.match(name)
     if m:
         return (int(m.group(1)),)
@@ -170,6 +179,23 @@ def _iter_dirs(root: Path) -> list[Path]:
         return []
 
 
+def _run_scan_roots(runs_root: Path) -> list[Path]:
+    """Run-directory scan roots: the runs tree itself plus the AUTH-C
+    nightly production root (``runs/production/``), whose
+    ``daily_cycle_<stamp>`` dirs are the scheduled chain's real output
+    (previously invisible to discovery — the dashboard would have kept
+    showing the last manual forward_run forever)."""
+    root = Path(runs_root)
+    return [root, root / "production"]
+
+
+def _iter_run_dirs(runs_root: Path) -> list[Path]:
+    out: list[Path] = []
+    for base in _run_scan_roots(runs_root):
+        out.extend(_iter_dirs(base))
+    return out
+
+
 def _latest(candidates: list[tuple[tuple[int, ...], str, Path]]) -> Path | None:
     if not candidates:
         return None
@@ -198,14 +224,15 @@ def run_summary_path(run_dir: Path) -> Path | None:
 def discover_latest_daily_run(runs_root: Path) -> Path | None:
     """Newest directory that actually holds a daily summary.json.
 
-    Layouts: ``<runs>/daily_*/summary.json`` (plain daily flow) and
-    ``<runs>/forward_run_*/daily_cycle/summary.json`` (first-forward wrapper).
-    Incomplete newest directories (no summary yet) are skipped — and must be
-    disclosed via :func:`discover_newer_incomplete_runs`.
+    Layouts: ``<runs>/daily_*/summary.json`` (plain daily flow),
+    ``<runs>/forward_run_*/daily_cycle/summary.json`` (forward wrapper),
+    and ``<runs>/production/daily_cycle_<stamp>/summary.json`` (AUTH-C
+    nightly). Incomplete newest directories (no summary yet) are skipped —
+    and must be disclosed via :func:`discover_newer_incomplete_runs`.
     """
     runs_root = Path(runs_root)
     candidates: list[tuple[tuple[int, ...], str, Path]] = []
-    for d in _iter_dirs(runs_root):
+    for d in _iter_run_dirs(runs_root):
         stamp = dir_stamp(d.name)
         if stamp is None:
             continue
@@ -218,17 +245,17 @@ def discover_latest_daily_run(runs_root: Path) -> Path | None:
 
 
 def discover_newer_incomplete_runs(runs_root: Path, selected_name: str | None) -> list[str]:
-    """Names of daily/forward run directories strictly newer than the selected
-    run that have not produced a summary.json yet (run in flight or crashed
-    before reporting). Newest first. The renderer discloses these so a stale
-    run can never pass as current."""
+    """Names of daily/forward/production run directories strictly newer than
+    the selected run that have not produced a summary.json yet (run in flight
+    or crashed before reporting). Newest first. The renderer discloses these
+    so a stale run can never pass as current."""
     if not selected_name:
         return []
     selected_stamp = dir_stamp(selected_name)
     if selected_stamp is None:
         return []
     out: list[tuple[tuple[int, ...], str]] = []
-    for d in _iter_dirs(Path(runs_root)):
+    for d in _iter_run_dirs(Path(runs_root)):
         stamp = dir_stamp(d.name)
         if stamp is None or stamp <= selected_stamp:
             continue
@@ -238,6 +265,26 @@ def discover_newer_incomplete_runs(runs_root: Path, selected_name: str | None) -
             out.append((stamp, d.name))
     out.sort(reverse=True)
     return [name for _, name in out]
+
+
+_RUN_FAMILY_PREFIXES = ("daily_", "forward_run_")
+
+
+def discover_latest_run_name(runs_root: Path) -> str | None:
+    """Newest run-shaped directory NAME across both roots, complete or not
+    (``latest_discovered_run`` — something fresher may exist that has not
+    reported yet; disclosed next to what is actually displayed)."""
+    candidates: list[tuple[tuple[int, ...], str]] = []
+    for d in _iter_run_dirs(Path(runs_root)):
+        if not d.name.startswith(_RUN_FAMILY_PREFIXES):
+            continue
+        stamp = dir_stamp(d.name)
+        if stamp is None:
+            continue
+        candidates.append((stamp, d.name))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda c: (c[0], c[1]))[1]
 
 
 def discover_latest_merged(merged_root: Path) -> Path | None:
@@ -359,10 +406,14 @@ def discover_ai_research_reports(repo_root: Path, cap: int = 2) -> list[Path]:
 
 def discover_latest_acceptance_evidence(runs_root: Path) -> Path | None:
     """Newest ``forward_run_*/acceptance_evidence.json`` (the nightly
-    wrapper's own run record; stamped by directory name)."""
+    wrapper's own run record; stamped by directory name), falling back to
+    the AUTH-C production root's single overwritten
+    ``runs/production/acceptance_evidence.json`` when any production
+    cycle exists (stamped by that newest cycle — the file itself carries
+    no per-run name)."""
     root = Path(runs_root)
     candidates: list[tuple[tuple[int, ...], str, Path]] = []
-    for d in _iter_dirs(root):
+    for d in _iter_run_dirs(root):
         if not d.name.startswith("forward_run_"):
             continue
         f = d / "acceptance_evidence.json"
@@ -370,17 +421,34 @@ def discover_latest_acceptance_evidence(runs_root: Path) -> Path | None:
         if stamp is None or not f.is_file():
             continue
         candidates.append((stamp, d.name, f))
+    prod_file = Path(root) / "production" / "acceptance_evidence.json"
+    if prod_file.is_file():
+        prod_stamp = _newest_prod_cycle_stamp(Path(root) / "production")
+        if prod_stamp is not None:
+            candidates.append((prod_stamp, "production", prod_file))
     return _latest(candidates)
 
 
+def _newest_prod_cycle_stamp(prod_root: Path) -> tuple[int, ...] | None:
+    stamps: list[tuple[int, int]] = []
+    for d in _iter_dirs(prod_root):
+        m = _RE_PROD_CYCLE.match(d.name)
+        if m:
+            stamps.append((int(m.group(1)), int(m.group(2))))
+    return max(stamps) if stamps else None
+
+
 def discover_latest_cycles_jsonl(runs_root: Path) -> Path | None:
-    """Newest ``forward_run_*/daily_cycle/cycles.jsonl``."""
-    root = Path(runs_root)
+    """Newest ``forward_run_*/daily_cycle/cycles.jsonl`` or AUTH-C
+    ``production/daily_cycle_*/cycles.jsonl``."""
     candidates: list[tuple[tuple[int, ...], str, Path]] = []
-    for d in _iter_dirs(root):
-        if not d.name.startswith("forward_run_"):
+    for d in _iter_run_dirs(Path(runs_root)):
+        if d.name.startswith("forward_run_"):
+            f = d / "daily_cycle" / "cycles.jsonl"
+        elif _RE_PROD_CYCLE.match(d.name):
+            f = d / "cycles.jsonl"
+        else:
             continue
-        f = d / "daily_cycle" / "cycles.jsonl"
         stamp = dir_stamp(d.name)
         if stamp is None or not f.is_file():
             continue
@@ -392,16 +460,19 @@ def discover_latest_shadow_accounts(runs_root: Path) -> Path | None:
     """Newest shadow-accounts snapshot.
 
     Preferred: ``forward_run_*/daily_cycle/shadow/shadow_accounts.json``
-    (each nightly run writes its own copy — newest stamped directory wins,
-    so the page follows the newest EXECUTED session). Fallback: the older
-    fixed ``runs/shadow/shadow_accounts.json`` slot when no forward-run
-    copy exists."""
-    root = Path(runs_root)
+    or AUTH-C ``production/daily_cycle_*/shadow/shadow_accounts.json``
+    (each nightly run writes its own copy — newest stamped directory
+    wins, so the page follows the newest EXECUTED session). Fallback: the
+    older fixed ``runs/shadow/shadow_accounts.json`` slot when no
+    forward-run copy exists."""
     candidates: list[tuple[tuple[int, ...], str, Path]] = []
-    for d in _iter_dirs(root):
-        if not d.name.startswith("forward_run_"):
+    for d in _iter_run_dirs(Path(runs_root)):
+        if d.name.startswith("forward_run_"):
+            f = d / "daily_cycle" / "shadow" / "shadow_accounts.json"
+        elif _RE_PROD_CYCLE.match(d.name):
+            f = d / "shadow" / "shadow_accounts.json"
+        else:
             continue
-        f = d / "daily_cycle" / "shadow" / "shadow_accounts.json"
         stamp = dir_stamp(d.name)
         if stamp is None or not f.is_file():
             continue
@@ -409,7 +480,7 @@ def discover_latest_shadow_accounts(runs_root: Path) -> Path | None:
     found = _latest(candidates)
     if found is not None:
         return found
-    legacy = root / "shadow" / "shadow_accounts.json"
+    legacy = Path(runs_root) / "shadow" / "shadow_accounts.json"
     return legacy if legacy.is_file() else None
 
 
@@ -502,6 +573,9 @@ SOURCE_KEYS: tuple[str, ...] = (
     "report_html_index",
     # disclosure slot: names of newer run dirs without a summary yet
     "newer_incomplete_runs",
+    # freshness contract (2026-12-04 repair): newest run-shaped dir name
+    # (complete or not) + the operator calendar (missing-session basis)
+    "latest_discovered_run", "calendar_config",
 )
 
 
@@ -577,6 +651,8 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT,
         "report_html_index": discover_report_html_files(runs),
         "newer_incomplete_runs": discover_newer_incomplete_runs(
             runs, run_dir.name if run_dir else None),
+        "latest_discovered_run": discover_latest_run_name(runs),
+        "calendar_config": repo / "configs" / "current_calendar.yaml",
     }
 
 

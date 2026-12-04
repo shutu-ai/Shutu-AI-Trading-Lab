@@ -50,7 +50,7 @@ def build_deepseek(src: dict) -> str:
                            + chip("月帽 DISABLED（配置在、未启用）", "ns"))
         body += kv_rows([
             ("authorization_ref", f"<span class='mono'>{esc(str(yaml_auth.get('authorization_ref')))}</span>"),
-            ("model / endpoint", f"{esc(str(yaml_auth.get('model')))} / <span class='mono'>{esc(str(yaml_auth.get('endpoint')))}</span>"),
+            ("model / endpoint", f"<span class='mono'>{esc(str(yaml_auth.get('model')))}</span> / <span class='mono'>{esc(str(yaml_auth.get('endpoint')))}</span>"),
             ("总额 / 上限", f"${esc(str(cap))} / {esc(str(calls))} 次（provider_activation.yaml 操作者批件原文）"),
             ("attested", f"{esc(str(yaml_auth.get('attested_by')))} @ {esc(str(yaml_auth.get('attested_at')))}"),
             ("剩余额度", f"${esc(str((totals or {}).get('remaining')))}"
@@ -151,6 +151,18 @@ def build_data_quality(src: dict) -> str:
             ("license / PIT", f"{esc(str((manifest.get('license') or {}).get('status')))} / {esc(str((manifest.get('pit') or {}).get('level')))}"),
             ("transport", str((manifest.get("transport") or {}).get("label"))),
         ])
+        # label semantics (2026-12-04 repair): the collector's operator-
+        # attestation label and the run blockers' LICENSE_NOT_VERIFIED are
+        # the SAME manifest's two layers — attestation ≠ verification, a
+        # designed fail-closed distinction, never a contradiction.
+        lic = str((manifest.get("license") or {}).get("status"))
+        if lic and lic != "LICENSE_VERIFIED":
+            body += (f"<p class='note'>标注语义（设计如此，fail-closed）：清单的 "
+                     f"<span class='mono'>{esc(lic)}</span> 是<b>操作者声明</b>标签"
+                     "（in-vocabulary，可解析）；业务面准入门把声明一律按 "
+                     f"{chip('LICENSE_NOT_VERIFIED', 'warn')} 阻断——"
+                     "声明 ≠ 本系统的验证。运行状态/告警区的阻断项与本区标签"
+                     "来自同一清单的同一准入阶段，并非矛盾。</p>")
         details = ""
         sym_rows = [[esc(sym), str(info.get("row_count")),
                      f"<span class='mono'>{esc(str(info.get('bars_sha256')))[:16]}…</span>"]

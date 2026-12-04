@@ -204,27 +204,40 @@ def parse_provider_activation(text: str | None) -> dict | None:
 
 
 _RE_SCHTASKS_DATE = re.compile(
-    r"^(\d{4})/(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$")
+    r"^(\d{4})/(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$")
 _RE_SCHTASKS_DATE_US = re.compile(
-    r"^(\d{1,2})/(\d{1,2})/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$")
+    r"^(\d{1,2})/(\d{1,2})/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$")
+
+
+def _to24(hour: int, ampm: str | None) -> int:
+    if ampm:
+        ap = ampm.lower()
+        if ap == "pm" and hour < 12:
+            return hour + 12
+        if ap == "am" and hour == 12:
+            return 0
+    return hour
 
 
 def normalize_schtasks_date(raw) -> str | None:
-    """``2026/12/5 6:30:00`` or ``12/05/2026 06:30:00`` (schtasks /
-    Get-ScheduledTask localized values) → ISO ``2026-12-05T06:30:00``;
-    None otherwise. Pure reformulation of the snapshot's own fields (no
-    timezone conversion is invented here)."""
+    """``2026/12/5 6:30:00``, ``12/05/2026 06:30:00`` or the AM/PM-suffixed
+    localized form ``12/5/2026 6:30:00 AM`` (schtasks / Get-ScheduledTask
+    values) → ISO ``2026-12-05T06:30:00``; None otherwise. Pure
+    reformulation of the snapshot's own fields (no timezone conversion is
+    invented here)."""
     if not raw:
         return None
     m = _RE_SCHTASKS_DATE.match(str(raw).strip())
     if m:
-        y, mo, d, h, mi = (int(m.group(i)) for i in range(1, 6))
-        s = int(m.group(6) or 0)
+        y, mo, d = (int(m.group(i)) for i in (1, 2, 3))
+        h = _to24(int(m.group(4)), m.group(7))
+        mi, s = int(m.group(5)), int(m.group(6) or 0)
         return f"{y:04d}-{mo:02d}-{d:02d}T{h:02d}:{mi:02d}:{s:02d}"
     m = _RE_SCHTASKS_DATE_US.match(str(raw).strip())
     if m:
-        mo, d, y, h, mi = (int(m.group(i)) for i in range(1, 6))
-        s = int(m.group(6) or 0)
+        mo, d, y = (int(m.group(i)) for i in (1, 2, 3))
+        h = _to24(int(m.group(4)), m.group(7))
+        mi, s = int(m.group(5)), int(m.group(6) or 0)
         return f"{y:04d}-{mo:02d}-{d:02d}T{h:02d}:{mi:02d}:{s:02d}"
     return None
 

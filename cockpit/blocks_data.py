@@ -12,7 +12,11 @@ import datetime as dt
 import json
 from pathlib import Path
 
-from discovery import read_json, read_jsonl, read_text
+from discovery import mtime_iso, read_json, read_jsonl, read_text
+from freshness import (INCOMPLETE_MISSING_SUMMARY, STATUS_NEWER_RUN_INCOMPLETE,
+                       data_freshness_status,
+                       missing_sessions as calc_missing_sessions,
+                       parse_calendar_holidays, run_completion_status)
 from metrics import (budget_totals, equity_series, max_drawdown_pct,
                      normalize_schtasks_date, parse_provider_activation,
                      return_pct, verdict_distribution_rows, weight_deltas)
@@ -27,6 +31,18 @@ __all__ = [
     "build_hero", "build_run_status", "build_schedule", "build_accounts",
     "build_competition", "build_learning", "build_ai_research",
 ]
+
+def _version_source_chips(versions: list) -> str:
+    """Replay vs real-forward version counts (2026-12-04 repair: the
+    register mixes historical-replay research versions with genuinely
+    forward-learned ones — the headline count must not blur them)."""
+    n_replay = sum(1 for v in versions if isinstance(v, dict)
+                   and v.get("source") == "historical_replay")
+    n_forward = sum(1 for v in versions if isinstance(v, dict)
+                    and v.get("source") == "forward_daily")
+    return (chip(f"历史回放 {n_replay}", "unk")
+            + chip(f"真实前向 {n_forward}", "ok" if n_forward else "ns"))
+
 
 def build_hero(src: dict) -> str:
     summary, st_sum = read_json(src["daily_summary"])
@@ -126,20 +142,69 @@ def build_run_status(src: dict) -> str:
     record = summary.get("record") or {}
     action = str(summary.get("action") or record.get("action") or UNKNOWN)
     incomplete = src.get("newer_incomplete_runs") or []
-    # LATEST = this is the newest artifact-bearing run discovery found (always
-    # true for a rendered run). A newer directory without a summary yet means
-    # a fresher run MAY be in flight — that is disclosed verbatim below and in
-    # the alerts block, but it is not data, so it does not negate LATEST.
+    latest_discovered = src.get("latest_discovered_run")
+    displayed_name = Path(run_dir).name if run_dir is not None else None
+    # LATEST is now a JUDGEMENT, not a tautology (2026-12-04 repair): the
+    # displayed run is the newest only when no newer run-shaped directory
+    # exists without its summary yet — a fresher run that has not reported
+    # means the displayed data is NOT the latest business data, and the
+    # chip must say so (dim), with the six freshness fields spelling out
+    # discovered-vs-complete-vs-displayed independently.
+    latest = not incomplete
     exists = True  # summary read OK above
     success = action in ("EXECUTED", "COMPLETED", "NO_TRADE")
 
-    body = state_trio(exists=exists, latest=True, success=None if not success else True,
+    body = state_trio(exists=exists, latest=latest, success=None if not success else True,
                       extra=action_chip(action)
                       + (chip("流程完成（acceptance COMPLETED）", "ok") if st_acc == "OK" else ""))
     if action == "PENDING":
         body += ("<p class='note'><b>PENDING 是合法业务状态</b>：决策已记录、"
                  "按规则等待下一个交易时段开盘执行（PENDING_NEXT_SESSION_OPEN），"
                  "既不标为成功也不标为失败。</p>")
+
+    # -- freshness fields (independent, verbatim/derived) ----------------
+    # latest_run_completion_status describes the LATEST DISCOVERED run:
+    # the newest run-shaped directory either carries its summary (and IS
+    # what's displayed) or has not reported (something fresher exists).
+    displayed_is_discovered = (displayed_name is not None
+                               and displayed_name == latest_discovered)
+    completion = run_completion_status(bool(displayed_is_discovered))
+    last_session_raw = (record.get("session_date")
+                        or (summary.get("data_admission") or {})
+                        .get("last_snapshot_session"))
+    try:
+        last_session = (dt.date.fromisoformat(str(last_session_raw))
+                        if last_session_raw else None)
+    except ValueError:
+        last_session = None
+    asof_day = None
+    if last_session is None:
+        asof_day = asof_date(summary if st_sum == "OK" else None)
+        last_session = asof_day
+    cal_text, _st_cal = read_text(src.get("calendar_config"))
+    holidays = parse_calendar_holidays(cal_text)
+    missing = calc_missing_sessions(last_session,
+                                    dt.datetime.now(dt.timezone.utc).date(),
+                                    holidays)
+    fresh_status = data_freshness_status(
+        displayed=displayed_name, latest_discovered=latest_discovered,
+        missing=missing)
+
+    body += kv_rows([
+        ("displayed_run（本页显示）", f"<span class='mono'>{esc(displayed_name)}</span>"),
+        ("latest_discovered_run（最新发现）", f"<span class='mono'>{esc(latest_discovered) if latest_discovered else NOT_STARTED}</span>"),
+        ("latest_complete_run（最新完整）", f"<span class='mono'>{esc(displayed_name) if displayed_name else NOT_STARTED}</span>"),
+        ("latest_run_completion_status", chip(completion, "ok" if completion == "COMPLETE" else "warn")),
+        ("data_freshness_status", chip(fresh_status, "ok" if fresh_status == "CURRENT" else "warn")),
+        ("missing_sessions", f"<span class='mono'>{esc(', '.join(str(m) for m in missing))}</span>"
+         if missing else chip("NONE", "ok")),
+        ("数据时间（summary mtime）", f"<span class='mono'>{esc(mtime_iso(src.get('daily_summary')) or UNKNOWN)}</span>"),
+    ])
+    if latest is False:
+        body += ("<p class='note'>" + chip("非最新", "dim")
+                 + " 存在更新的运行目录尚未产出 summary.json —— 本页显示的"
+                 "数据<b>不是最新业务数据</b>（最新发现的目录可能仍在运行或"
+                 "已中断；绝不把旧快照冒充为最新）。</p>")
 
     body += kv_rows([
         ("运行目录（最新发现）", f"<span class='mono'>{esc(Path(run_dir).name)}</span>"),
@@ -211,6 +276,33 @@ def build_schedule(src: dict) -> str:
             ("查询时间（UTC）", f"<span class='mono'>{esc(snap.get('query_utc'))}</span>"),
             ("查询来源", str(snap.get("query_source"))),
         ])
+        # run identity + unattended-relevant settings (2026-12-04 repair):
+        # verbatim scheduler metadata — the P0-4 verification facts. An
+        # InteractiveToken principal means the task runs ONLY while the
+        # registering user is logged on (locked is fine, logged-out is
+        # not); StartWhenAvailable means sleep/reboot-missed windows fire
+        # when the machine returns.
+        identity_fields = [k for k in
+                           ("principal_id", "logon_type", "run_level",
+                            "start_when_available", "execution_time_limit",
+                            "multiple_instances", "trigger_type",
+                            "trigger_start") if k in snap]
+        if identity_fields:
+            labels = {"principal_id": "运行身份 SID", "logon_type": "登录类型",
+                      "run_level": "运行级别",
+                      "start_when_available": "错窗补跑 StartWhenAvailable",
+                      "execution_time_limit": "执行时限",
+                      "multiple_instances": "并发策略",
+                      "trigger_type": "触发器类型",
+                      "trigger_start": "触发器 StartBoundary"}
+            body += "<h3>运行身份与无人值守相关设置（任务 XML 元数据）</h3>"
+            body += kv_rows([
+                (labels.get(k, k), f"<span class='mono'>{esc(str(snap.get(k)))}</span>")
+                for k in identity_fields])
+            if str(snap.get("logon_type")) == "InteractiveToken":
+                body += ("<p class='note'>InteractiveToken：任务仅在注册用户"
+                         "处于登录状态时运行（锁定屏幕可、注销不可）——无人值守"
+                         "需保持登录，注销夜的触发将不执行（如实披露）。</p>")
         body += ("<p class='note'>时区换算（摘自 AUTH-C 包，非本页推算）："
                  "06:30 EET(UTC+2 冬令时) = 04:30 UTC；夏令时切换由 Windows 系统时区机制处理。</p>")
     else:
@@ -323,7 +415,20 @@ def build_accounts(src: dict, charts: dict | None = None) -> str:
         charts["shadow_equity"] = curves
 
     started = [r for r in roster if r in accounts or r in states]
-    body = state_trio(exists=bool(accounts or states), latest=st_shadow == "OK",
+    # mode boundary chips (2026-12-04 repair: MOCK / SHADOW / PAPER / LIVE
+    # are distinct execution modes — the page names them explicitly; LIVE
+    # is prohibited by the standing operator authorization, PAPER is not
+    # deployed)
+    body = ("<div class='chips'>"
+            + chip("主账户 MOCK · FAKE_BROKER", "ns")
+            + chip("影子账户 SHADOW", "unk")
+            + chip("PAPER 未部署", "ns")
+            + chip("LIVE 禁止 PROHIBITED", "warn")
+            + "</div>"
+            + "<p class='note'>执行模式边界（固定，贯穿所有账户）：本页一切"
+              "净值/成交均为 MOCK（FakeBroker）或 SHADOW（前向影子）模式产物；"
+              "无任何真实券商订单路径。</p>")
+    body += state_trio(exists=bool(accounts or states), latest=st_shadow == "OK",
                       success=None, extra=chip(f"快照 asof {asof}", "unk") if asof else "")
     body += kv_rows([
         ("主账户（日循环 MOCK）", f"<span class='mono'>{esc(str(record.get('account_id')))}</span>"
@@ -451,9 +556,10 @@ def build_learning(src: dict, charts: dict | None = None) -> str:
         return block_html("learning", "持续学习", NOT_STARTED, ev, body)
 
     body = state_trio(exists=True, latest=True, success=None,
-                      extra=chip(f"登记 {len(versions)} 个版本", "ok"))
+                      extra=chip(f"登记 {len(versions)} 个版本", "ok")
+                      + _version_source_chips(versions))
     body += kv_rows([
-        ("最新版本", f"V{last_idx} <span class='mono'>{esc(last_v)}</span>"
+        ("最新版本", f"<span>V{last_idx}</span> <span class='mono'>{esc(last_v)}</span>"
          f"（source {esc(str((last_rec or {}).get('source')))} · train_end {esc(str((last_rec or {}).get('train_end')))}"
          f" · data_cutoff {esc(str((last_rec or {}).get('data_cutoff')))} · applied_days {esc(str((last_rec or {}).get('applied_days')))}）"),
         ("登记 updated_at", f"<span class='mono'>{esc(str((reg or {}).get('updated_at')))}</span>"),
@@ -470,7 +576,7 @@ def build_learning(src: dict, charts: dict | None = None) -> str:
                       for d in deltas]
         body += "<h3>权重演进（上一版本 → 最新版本，全部真实差值）</h3>"
         body += kv_rows([
-            ("版本对", f"V{prev_idx} <span class='mono'>{esc((prev_v or {}).get('version'))}</span>"
+            ("版本对", f"<span>V{prev_idx}</span> <span class='mono'>{esc((prev_v or {}).get('version'))}</span>"
              f" → V{last_idx} <span class='mono'>{esc(last_v)}</span>"),
         ])
         body += table(["strategy", "prev", "cur", "Δ"], delta_rows, numeric_from=1)
@@ -529,7 +635,7 @@ def build_learning(src: dict, charts: dict | None = None) -> str:
         deg_status = str(deg.get("status"))
         body += ("<h3>degradation_daily.json（存在才显示）</h3>"
                  + kv_rows([
-                     ("as_of / status", f"{esc(str(deg.get('as_of')))} / {chip(deg_status, status_kind(deg_status))}"),
+                     ("as_of / status", f"<span class='mono'>{esc(str(deg.get('as_of')))}</span> / {chip(deg_status, status_kind(deg_status))}"),
                      ("reason（原文）", esc(str(deg.get("reason")))),
                      ("entries", str(len(deg.get("entries") or []))),
                      ("updated_at", f"<span class='mono'>{esc(str(deg.get('updated_at')))}</span>"),
@@ -542,10 +648,19 @@ def build_learning(src: dict, charts: dict | None = None) -> str:
 
     details = ""
     if versions:
-        last_rows = [[f"V{i + 1}", esc(str(v.get("version"))), esc(str(v.get("train_end"))),
-                      esc(str(v.get("source"))), esc(str(v.get("applied_days"))),
-                      json.dumps(v.get("weights") or {}, ensure_ascii=False, sort_keys=True)]
-                     for i, v in enumerate(versions[-5:]) if isinstance(v, dict)]
+        # absolute version numbers (2026-12-04 repair: enumerate() over the
+        # last-5 slice used to renumber them V1..V5)
+        start_idx = max(0, len(versions) - 5)
+        last_rows = []
+        for i, v in enumerate(versions[-5:], start=start_idx):
+            if not isinstance(v, dict):
+                continue
+            last_rows.append([f"V{i + 1}", esc(str(v.get("version"))),
+                              esc(str(v.get("train_end"))),
+                              esc(str(v.get("source"))),
+                              esc(str(v.get("applied_days"))),
+                              json.dumps(v.get("weights") or {},
+                                         ensure_ascii=False, sort_keys=True)])
         details += "<h3>最近 5 个版本（原文字段）</h3>" + table(
             ["#", "version", "train_end", "source", "applied_days", "weights"], last_rows)
         details += details_html(f"全部 {len(versions)} 个版本的原始 JSON",

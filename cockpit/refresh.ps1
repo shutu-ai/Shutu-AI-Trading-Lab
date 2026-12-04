@@ -45,6 +45,17 @@ try {
         last_run_time = [string]$info.LastRunTime
         last_result   = [string]$info.LastTaskResult
         task_to_run   = (@($action.Execute) + @($action.Arguments) -join " ").Trim()
+        # 2026-12-04 repair: run identity + unattended-relevant settings
+        # (P0-4 verification facts — verbatim scheduler metadata, never
+        # inferred)
+        principal_id  = [string]$task.Principal.UserId
+        logon_type    = [string]$task.Principal.LogonType
+        run_level     = [string]$task.Principal.RunLevel
+        start_when_available = [bool]$task.Settings.StartWhenAvailable
+        execution_time_limit = [string]$task.Settings.ExecutionTimeLimit
+        multiple_instances   = [string]$task.Settings.MultipleInstances
+        trigger_type  = [string]@($task.Triggers)[0].CimClass.CimClassName
+        trigger_start = [string]@($task.Triggers)[0].StartBoundary
         query_utc     = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         query_source  = "Get-ScheduledTask (cockpit/refresh.ps1)"
     }

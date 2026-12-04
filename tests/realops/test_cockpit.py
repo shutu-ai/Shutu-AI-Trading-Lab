@@ -73,6 +73,12 @@ _SPEC.loader.exec_module(cockpit_generate)  # noqa: E402
 
 mod = cockpit_generate
 
+_SPEC_FRESH = importlib.util.spec_from_file_location(
+    "cockpit_freshness", REPO_ROOT / "cockpit" / "freshness.py"
+)
+freshness_mod = importlib.util.module_from_spec(_SPEC_FRESH)
+_SPEC_FRESH.loader.exec_module(freshness_mod)  # noqa: E402
+
 EXPECTED_BLOCK_IDS = [
     "hero", "run-status", "schedule", "accounts", "competition",
     "learning", "ai-research", "deepseek", "data-quality", "alerts",
@@ -388,6 +394,37 @@ def make_scheduling_package(path: Path) -> None:
         encoding="utf-8")
 
 
+def make_calendar_config(path: Path) -> None:
+    """Operator-supplied current trading calendar (the cockpit reads ONLY
+    the holidays list, stdlib-regex, fail-soft)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        'version: nyse-2026-current-operator-v1\n'
+        'valid_from: "2026-01-01"\n'
+        'valid_until: "2026-12-31"\n'
+        'holidays:\n'
+        '  - "2026-12-25" # Christmas Day (Friday)\n'
+        '  - "2026-11-26" # Thanksgiving (Thursday)\n'
+        'half_days:\n'
+        '  - "2026-12-24" # Christmas Eve (Thursday)\n',
+        encoding="utf-8")
+
+
+def make_production_run(root: Path, name: str, *, cycle_id: str,
+                        asof: str = "2026-12-05T21:30:00+00:00",
+                        action: str = "PENDING") -> Path:
+    """The AUTH-C nightly layout: runs/production/daily_cycle_<stamp>/."""
+    d = root / "runs" / "production" / name
+    d.mkdir(parents=True, exist_ok=True)
+    summary = {
+        "cycle_id": cycle_id, "action": action, "asof_utc": asof,
+        "record": {"cycle_id": cycle_id, "action": action,
+                   "session_date": asof[:10]},
+    }
+    (d / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    return d
+
+
 def base_sources(root: Path) -> dict:
     """A coherent fixture source map over a tmp tree (all rotating slots set
     to what discovery would find in that tree; stable slots — including the
@@ -481,6 +518,7 @@ def make_full_fixture_tree(root: Path) -> None:
                             dist={"PASS": 4, "FAIL": 1, "INCONCLUSIVE": 1})
     make_schedule_snapshot(root / "cockpit" / "schedule_snapshot.json")
     make_scheduling_package(root / "state" / "AUTH-C_scheduling_package.md")
+    make_calendar_config(root / "configs" / "current_calendar.yaml")
 
 
 # ---------------------------------------------------------------------------
@@ -560,6 +598,212 @@ def test_incomplete_newest_run_dir_is_skipped_and_disclosed(tmp_path):
     stale = discovery_mod.discover_newer_incomplete_runs(
         tmp_path / "runs", "forward_run_20261201")
     assert stale == ["forward_run_20261202"]
+
+
+# ---------------------------------------------------------------------------
+# 2b. Freshness contract (2026-12-04 repair): discovered vs complete runs,
+#     six independent fields, LATEST demoted on a newer incomplete run,
+#     and the AUTH-C production nightly layout is visible.
+# ---------------------------------------------------------------------------
+
+
+def test_dir_stamp_parses_production_cycle_layout():
+    assert discovery_mod.dir_stamp("daily_cycle_20261205_043000") \
+        == (20261205, 43000), \
+        "production nightly dirs must carry an executable stamp"
+
+
+def test_production_nightly_layout_is_discovered(tmp_path):
+    """The AUTH-C chain writes runs/production/daily_cycle_<stamp>/ — the
+    dashboard must follow it like any other run family (previously the
+    first successful scheduled run would have been invisible)."""
+    make_forward_run(tmp_path, "forward_run_20261202", cycle_id="old")
+    prod = make_production_run(tmp_path, "daily_cycle_20261205_043000",
+                               cycle_id="prod-1")
+    src = base_sources(tmp_path)
+    assert Path(src["daily_summary"]) == prod / "summary.json"
+    assert src["daily_run_dir"] == prod
+    assert src["latest_discovered_run"] == "daily_cycle_20261205_043000"
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    assert "prod-1" in _section_html(html, "run-status")
+
+
+def test_production_incomplete_dir_disclosed(tmp_path):
+    make_forward_run(tmp_path, "forward_run_20261202", cycle_id="r1")
+    (tmp_path / "runs" / "production" / "daily_cycle_20261205_043000") \
+        .mkdir(parents=True)
+    src = base_sources(tmp_path)
+    assert src["daily_run_dir"].name == "forward_run_20261202"
+    assert src["newer_incomplete_runs"] == ["daily_cycle_20261205_043000"]
+
+
+def test_latest_discovered_run_covers_all_families(tmp_path):
+    make_forward_run(tmp_path, "forward_run_20261202", cycle_id="r1")
+    (tmp_path / "runs" / "forward_run_20261203").mkdir(parents=True)
+    make_production_run(tmp_path, "daily_cycle_20261201_215900",
+                        cycle_id="c1")
+    src = base_sources(tmp_path)
+    assert src["latest_discovered_run"] == "forward_run_20261203", \
+        "newest run-shaped dir regardless of completeness"
+
+
+def test_freshness_fields_render_and_latest_demoted(tmp_path):
+    """Six independent freshness fields; a newer incomplete run means the
+    displayed (older, complete) run must NOT carry the LATEST chip."""
+    make_full_fixture_tree(tmp_path)   # 20261202 complete + 20261203 empty
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    rs = _section_html(html, "run-status")
+    for field in ("displayed_run", "latest_discovered_run",
+                  "latest_complete_run", "latest_run_completion_status",
+                  "data_freshness_status", "missing_sessions"):
+        assert field in rs, f"freshness field {field} must render"
+    assert "INCOMPLETE_MISSING_SUMMARY" in rs
+    assert "NEWER_RUN_INCOMPLETE" in rs
+    # LATEST demoted: the trio chip renders dim, with the reason stated
+    assert '<span class="chip dim">LATEST' in rs, \
+        "a newer incomplete run must demote the LATEST chip"
+    assert "不是最新业务数据" in rs
+    assert "2026-12-03" in rs, "the missing session is named"
+
+
+def test_freshness_fields_fresh_when_no_newer_run(tmp_path):
+    """A run whose covered session is yesterday (UTC) leaves NO missing
+    session — genuinely CURRENT, LATEST chip solid (date-relative so the
+    fixture holds on any real day)."""
+    import datetime as _dt
+    yday = (_dt.datetime.now(_dt.timezone.utc)
+            - _dt.timedelta(days=1)).date()
+    make_forward_run(tmp_path, f"forward_run_{yday.strftime('%Y%m%d')}",
+                     cycle_id="r1", asof=f"{yday.isoformat()}T21:30:00+00:00")
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    rs = _section_html(html, "run-status")
+    assert "CURRENT" in rs
+    assert '<span class="chip ok">LATEST' in rs, \
+        "with no newer run the displayed run is genuinely LATEST"
+    assert "INCOMPLETE_MISSING_SUMMARY" not in rs
+
+
+def test_freshness_missing_sessions_rule():
+    """Sessions strictly after the displayed run's last session, up to
+    YESTERDAY (a session whose data is not yet published today is not
+    'missing' — it is still in its publication window). Holidays from the
+    operator calendar are excluded; weekends never count."""
+    import datetime as _dt
+    holidays = { _dt.date(2026, 11, 26) }
+    got = freshness_mod.missing_sessions(
+        _dt.date(2026, 12, 2), _dt.date(2026, 12, 8), holidays)
+    # Dec 3 (Thu) + Dec 4 (Fri) are past-and-uncovered; Dec 5/6 weekend;
+    # Dec 7 (Mon) is yesterday-relative-to-Dec-8; Dec 8 is today (excluded)
+    assert got == [_dt.date(2026, 12, 3), _dt.date(2026, 12, 4),
+                   _dt.date(2026, 12, 7)]
+    assert freshness_mod.missing_sessions(
+        _dt.date(2026, 12, 7), _dt.date(2026, 12, 8), holidays) == []
+    assert freshness_mod.missing_sessions(None, _dt.date(2026, 12, 8),
+                                          holidays) is None
+
+
+def test_freshness_status_priority():
+    assert freshness_mod.data_freshness_status(
+        displayed="forward_run_20261202",
+        latest_discovered="forward_run_20261203",
+        missing=[]) == "NEWER_RUN_INCOMPLETE"
+    assert freshness_mod.data_freshness_status(
+        displayed="forward_run_20261202",
+        latest_discovered="forward_run_20261202",
+        missing=["2026-12-03"]) == "STALE_BY_N_SESSIONS"
+    assert freshness_mod.data_freshness_status(
+        displayed="forward_run_20261202",
+        latest_discovered="forward_run_20261202",
+        missing=[]) == "CURRENT"
+
+
+def test_calendar_holiday_parser_fail_soft():
+    text = 'holidays:\n  - "2026-12-25"  # Christmas\n  - "2026-11-26"\n'
+    import datetime as _dt
+    assert freshness_mod.parse_calendar_holidays(text) == {
+        _dt.date(2026, 12, 25), _dt.date(2026, 11, 26)}
+    assert freshness_mod.parse_calendar_holidays(None) is None
+    # no holidays block parses as an EMPTY set (weekdays-only basis), not
+    # an error — only a missing/unreadable file is None
+    assert freshness_mod.parse_calendar_holidays("junk: [") == set()
+    assert freshness_mod.parse_calendar_holidays("") is None
+
+
+# ---------------------------------------------------------------------------
+# 2c. Display repairs (2026-12-04): absolute version numbers, no escaped
+#     HTML-as-text, replay/forward split, MOCK/SHADOW/PAPER/LIVE modes,
+#     LICENSE attestation semantics note.
+# ---------------------------------------------------------------------------
+
+
+def _register_with_n_versions(path: Path, n: int) -> None:
+    versions = [
+        {"version": f"v{i:02d}", "train_end": f"2026-{(i % 12) + 1:02d}-15",
+         "source": "historical_replay" if i < n - 1 else "forward_daily",
+         "applied_days": 1, "created_at": "2026-12-01T00:00:00+00:00",
+         "weights": {"B1_buy_hold_50_50": 1.0}}
+        for i in range(n)]
+    make_versions_register(path, versions, last_version=f"v{n - 1:02d}")
+
+
+def test_recent_versions_table_uses_absolute_numbers(tmp_path):
+    """With 7 registered versions the 最近5个版本 table must show V3..V7
+    (absolute indices) — the old bug labeled them V1..V5."""
+    make_full_fixture_tree(tmp_path)
+    _register_with_n_versions(
+        tmp_path / "state" / "learning" / "versions.json", 7)
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    lr = _section_html(html, "learning")
+    det = "".join(re.findall(r"<details.*?</details>", lr, re.S))
+    assert "<td>V7</td>" in det, "latest version must be numbered V7"
+    assert "<td>V3</td>" in det, "oldest row of the last-5 window is V3"
+    assert "<td>V1</td>" not in det, "V1 is outside the last-5 window"
+
+
+def test_kv_values_render_html_not_escaped_text(tmp_path):
+    """The 最新版本 / as_of-status rows mix plain text and chip/mono markup —
+    they must render as HTML, never as visible &lt;span …&gt; text."""
+    make_full_fixture_tree(tmp_path)
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    lr = _section_html(html, "learning")
+    assert "&lt;span" not in lr, "HTML tags must not leak as literal text"
+    assert "&#x27;" not in lr
+    assert "<span class='mono'>" in lr
+
+
+def test_learning_splits_replay_and_forward_counts(tmp_path):
+    make_full_fixture_tree(tmp_path)
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    lr = _section_html(html, "learning")
+    assert "历史回放" in lr and "真实前向" in lr, \
+        "replay vs real-forward version counts must be split"
+
+
+def test_accounts_label_modes_mock_shadow_paper_live(tmp_path):
+    make_full_fixture_tree(tmp_path)
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    acc = _section_html(html, "accounts")
+    assert "MOCK" in acc and "SHADOW" in acc
+    assert "PAPER" in acc
+    assert "LIVE" in acc and "PROHIBITED" in acc
+
+
+def test_data_quality_explains_attestation_vs_gate(tmp_path):
+    """The raw manifest label (…OPERATOR_ATTESTATION) and the run blocker
+    (LICENSE_NOT_VERIFIED) are the same manifest's two layers — the page
+    must say so instead of leaving an apparent contradiction."""
+    make_full_fixture_tree(tmp_path)
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    dq = _section_html(html, "data-quality")
+    assert "LICENSE_VERIFIED_PER_OPERATOR_ATTESTATION" in dq
+    assert "操作者" in dq and "声明" in dq and "阻断" in dq
 
 
 def test_missing_sources_render_not_started_blocks():
@@ -683,6 +927,10 @@ def test_parse_provider_activation_fields(tmp_path):
 def test_normalize_schtasks_date_formats():
     assert mod.normalize_schtasks_date("2026/12/5 6:30:00") == "2026-12-05T06:30:00"
     assert mod.normalize_schtasks_date("12/05/2026 06:30:00") == "2026-12-05T06:30:00"
+    # localized AM/PM-suffixed forms (Get-ScheduledTask on en-US machines)
+    assert mod.normalize_schtasks_date("12/5/2026 6:30:00 AM") == "2026-12-05T06:30:00"
+    assert mod.normalize_schtasks_date("12/5/2026 9:05:00 PM") == "2026-12-05T21:05:00"
+    assert mod.normalize_schtasks_date("12/5/2026 12:30:00 AM") == "2026-12-05T00:30:00"
     assert mod.normalize_schtasks_date("n/a") is None
     assert mod.normalize_schtasks_date(None) is None
 
@@ -845,7 +1093,8 @@ def test_readonly_and_independence_guarantees():
                 imported.add(node.module.split(".")[0])
         allowed = {"__future__", "argparse", "datetime", "decimal", "html",
                    "json", "os", "re", "sqlite3", "pathlib", "discovery",
-                   "page", "metrics", "support", "blocks_data", "blocks_ops",
+                   "page", "metrics", "support", "freshness",
+                   "blocks_data", "blocks_ops",
                    "sys"}
         unexpected = imported - allowed
         assert not unexpected, f"{py.name}: unexpected imports: {unexpected}"
