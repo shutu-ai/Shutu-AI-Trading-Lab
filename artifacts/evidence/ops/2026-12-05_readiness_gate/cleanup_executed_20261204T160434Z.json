@@ -1,0 +1,15 @@
+{
+  "after_sha256": "EB2826E79A0C7A05841E086BB40DC1CC4491BB9C2E37174760B6A38BAC6AAF90",
+  "approval_basis": "APPROVED by operator jabin, 2026-12-05, session evidence 2026-12-05_readiness_gate",
+  "approval_note": "C:\\Users\\jabin\\AppData\\Local\\Temp\\pytest-of-jabin\\pytest-1669\\test_execute_with_approval_not0\\approval_note.txt",
+  "backup": "C:\\Users\\jabin\\AppData\\Local\\Temp\\pytest-of-jabin\\pytest-1669\\test_execute_with_approval_not0\\degradation_daily.json.pre_cleanup_20261204T160434Z",
+  "before_sha256": "DB7BB67D2C9C940B1F9BAF31D79D103E4FD25F8044E641BD9E51BC0055C1DFA2",
+  "executed_at_utc": "20261204T160434Z",
+  "frozen_evidence": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\artifacts\\evidence\\ops\\2026-12-04_final_acceptance_repair\\degradation_daily_polluted_snapshot.json",
+  "kept_as_of": "2026-12-02",
+  "removed_as_of": [
+    "2024-01-02",
+    "2024-09-17"
+  ],
+  "target": "C:\\Users\\jabin\\AppData\\Local\\Temp\\pytest-of-jabin\\pytest-1669\\test_execute_with_approval_not0\\degradation_daily.json"
+}
