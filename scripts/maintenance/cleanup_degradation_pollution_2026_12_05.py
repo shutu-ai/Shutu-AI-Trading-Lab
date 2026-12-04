@@ -110,17 +110,37 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {detail}")
         return 2
 
-    # gate 1: byte-identity with the frozen evidence
+    # gate 0: the production default needs the explicit extra flag —
+    # incident defense in depth: even if the pytest interlock below ever
+    # fails open again, no un-flagged invocation can rewrite the real
+    # ledger. Constant comparison — needs no filesystem, runs FIRST.
+    if args.execute and not args.allow_default_target \
+            and target.resolve() == PRODUCTION_DEFAULT.resolve():
+        return _refuse(
+            "DEFAULT_TARGET_REQUIRES_FLAG",
+            "the target IS the production default ledger: --execute "
+            "requires --allow-default-target (operator flow: --execute "
+            "--approval-note <file> --allow-default-target)")
+
+    # gate 1: byte-identity with the frozen evidence. The expected bytes
+
+    # gate 1: byte-identity with the frozen evidence. The expected bytes
+    # come from the frozen snapshot AS CHECKED OUT (runtime-derived), so
+    # the gate is consistent on every platform; the documented
+    # production-machine sha (LF bytes) is printed as a reference.
+    frozen_bytes = FROZEN_EVIDENCE.read_bytes()
+    expected_sha = _sha(frozen_bytes)
     if not target.is_file():
         return _refuse("LEDGER_NOT_FOUND", str(target))
     live_bytes = target.read_bytes()
     live_sha = _sha(live_bytes)
-    if live_sha != FROZEN_SHA:
+    if live_sha != expected_sha:
         return _refuse(
             "FROZEN_EVIDENCE_MISMATCH",
-            f"live sha256 {live_sha} != frozen {FROZEN_SHA} — the file "
-            "changed since the evidence was frozen; stop and re-freeze "
-            "(directive §6: 不一致即停止)")
+            f"live sha256 {live_sha} != frozen snapshot sha256 "
+            f"{expected_sha} (production-machine reference {FROZEN_SHA}) — "
+            "the file changed since the evidence was frozen; stop and "
+            "re-freeze (directive §6: 不一致即停止)")
 
     # gate 2: entry identity AND content deep-equal the frozen snapshot
     payload = json.loads(live_bytes.decode("utf-8"))
@@ -182,17 +202,6 @@ def main(argv: list[str] | None = None) -> int:
                        "--execute requires --approval-note <file> — the "
                        "operator's written approval basis")
     note_text = note.read_text(encoding="utf-8", errors="replace").strip()
-
-    # gate 4a: the production default needs the explicit extra flag —
-    # incident defense in depth: even if the pytest interlock below ever
-    # fails open again, no un-flagged invocation can rewrite the real ledger
-    if args.execute and not args.allow_default_target \
-            and target.resolve() == PRODUCTION_DEFAULT.resolve():
-        return _refuse(
-            "DEFAULT_TARGET_REQUIRES_FLAG",
-            "the target IS the production default ledger: --execute "
-            "requires --allow-default-target (operator flow: --execute "
-            "--approval-note <file> --allow-default-target)")
 
     # gate 4: tests never execute on the production ledger
     from trading_lab.strategy_learning.runtime_isolation import (

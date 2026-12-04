@@ -1,0 +1,7 @@
+# Sha-gated operational evidence must be byte-exact: the cleanup and
+# repair gates hash these files (readiness-gate §6). Git end-of-line
+# conversion changes checkout bytes per platform and would break every
+# byte-identity check. Other evidence (logs, markdown) is content, not
+# byte-pinned, and stays out of this rule.
+artifacts/evidence/ops/2026-12-04_final_acceptance_repair/** -text
+artifacts/evidence/ops/2026-12-05_readiness_gate/** -text

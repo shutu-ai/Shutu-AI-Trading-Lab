@@ -58,6 +58,9 @@ class TestInterlockV2Hardening:
                 default_path=DEGRADATION_PRODUCTION_PATH,
                 error=DegradationStateError, label="daily-degradation ledger")
 
+    @pytest.mark.skipif(sys.platform != "win32",
+                        reason=r"C:\shutu path grammar is Windows; on "
+                               "POSIX the whole string is one filename")
     def test_non_default_path_under_production_root_refuses(self):
         from trading_lab.strategy_learning import runtime_isolation as ri
 
@@ -68,6 +71,9 @@ class TestInterlockV2Hardening:
                 variant, default_path=DEGRADATION_PRODUCTION_PATH,
                 error=DegradationStateError, label="daily-degradation ledger")
 
+    @pytest.mark.skipif(sys.platform != "win32",
+                        reason=r"targets the production ledger default "
+                               "(C:\\shutu) — absent on non-Windows")
     def test_subprocess_writer_interlock_refuses(self):
         """The 2026-12-04 incident ran through a SUBPROCESS whose env
         lacked the pytest marker (built at import time). The interlock
