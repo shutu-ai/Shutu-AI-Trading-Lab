@@ -5,7 +5,24 @@ collected bar) and the operator's current calendar supply, then prints
 the next legal trading session strictly after it as JSON. The
 unattended scheduler uses this to target each night's update window —
 the date is ALWAYS derived from real state (snapshot + supplied
-calendar), never hardcoded."""
+calendar), never hardcoded.
+
+Readiness-gate §3 extension: ``--session <YYYY-MM-DD>`` additionally
+derives the BOUNDED DECISION INSTANT for that session — the earliest
+asof at which the session's daily decision could legally be made:
+
+    decision_asof = max(
+        max(prev-bar ts_available_utc),   # information_available_at
+        ET-midnight of the session,       # session-resolution floor
+    )
+
+Availability instants come verbatim from the snapshot's recorded
+``ts_available_utc`` (PIT_ASSUMED_NEXT_OPEN) — they are NEVER re-derived
+from the calendar. A catch-up firing uses this bounded asof so the
+reconstructed decision sees exactly the information frame of the target
+session (late-fetched info events are excluded by the workflow's
+``max(available_at, received_at) <= asof`` PIT filter).
+"""
 from __future__ import annotations
 
 import argparse
@@ -18,11 +35,68 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from trading_lab.data.calendar import ET  # noqa: E402
+
+
+def _parse_utc_instant(raw: str) -> dt.datetime:
+    """ISO-8601 with explicit offset (``Z`` accepted); naive refused."""
+    text = raw.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    parsed = dt.datetime.fromisoformat(text)
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"naive availability instant refused: {raw!r}")
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def bounded_decision_asof(
+    prev_availability: "list[dt.datetime] | tuple[dt.datetime, ...]",
+    session: dt.date,
+) -> dt.datetime:
+    """Earliest legal decision instant for ``session`` (see module doc).
+
+    ``prev_availability``: recorded ``ts_available_utc`` instants of all
+    bars whose event date is strictly BEFORE ``session`` (any symbol).
+    Naive instants raise — fail closed. Returns a UTC-aware datetime."""
+    floor = dt.datetime.combine(session, dt.time(0, 0), tzinfo=ET) \
+        .astimezone(dt.timezone.utc)
+    for instant in prev_availability:
+        if instant.tzinfo is None or instant.utcoffset() is None:
+            raise ValueError(
+                f"naive availability instant refused: {instant!r}")
+    if not prev_availability:
+        return floor
+    latest_prev = max(prev_availability)
+    return latest_prev if latest_prev > floor else floor
+
+
+def _prev_availability_instants(snapshot_dir: Path,
+                                session: dt.date) -> list[dt.datetime]:
+    """Recorded availability instants of bars from every symbol whose
+    event date is strictly before ``session``."""
+    instants: list[dt.datetime] = []
+    for bars_file in sorted(snapshot_dir.glob("*/bars.jsonl")):
+        for line in bars_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            event_date = dt.date.fromisoformat(
+                str(row["ts_event_utc"])[:10])
+            if event_date < session:
+                instants.append(
+                    _parse_utc_instant(str(row["ts_available_utc"])))
+    return instants
+
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--snapshot-dir", required=True)
     ap.add_argument("--calendar-config", required=True)
+    ap.add_argument("--session", default=None,
+                    help="derive the BOUNDED DECISION ASOF for this "
+                         "calendar trading session instead of only the "
+                         "next session")
     args = ap.parse_args(argv)
 
     manifest = json.loads(
@@ -36,6 +110,40 @@ def main(argv=None) -> int:
     )
     supply = load_supply_from_config(Path(args.calendar_config))
     calendar = VersionedMarketCalendar.from_supply(supply)
+
+    if args.session is not None:
+        session = dt.date.fromisoformat(args.session)
+        try:
+            if not calendar.is_trading_day(session):
+                print(json.dumps({
+                    "error": "NOT_A_TRADING_SESSION",
+                    "session": args.session,
+                }))
+                return 1
+        except Exception as exc:
+            print(json.dumps({
+                "error": "SESSION_OUTSIDE_CALENDAR_SUPPLY",
+                "session": args.session,
+                "detail": str(exc),
+            }))
+            return 1
+        prev = _prev_availability_instants(Path(args.snapshot_dir), session)
+        asof = bounded_decision_asof(prev, session)
+        floor = dt.datetime.combine(session, dt.time(0, 0), tzinfo=ET) \
+            .astimezone(dt.timezone.utc)
+        basis = ("prev_bar_available_at"
+                 if prev and max(prev) >= floor
+                 else "session_et_midnight")
+        print(json.dumps({
+            "last_session": last_session.isoformat(),
+            "next_session": _next_session(calendar, last_session),
+            "supply_valid_until": supply.valid_until.isoformat(),
+            "target_session": session.isoformat(),
+            "decision_asof_utc": asof.isoformat(),
+            "information_available_at": asof.isoformat(),
+            "availability_basis": basis,
+        }))
+        return 0
 
     day = last_session + dt.timedelta(days=1)
     for _ in range(15):   # bounded: a 15-day run of non-sessions means the
@@ -53,6 +161,20 @@ def main(argv=None) -> int:
         day += dt.timedelta(days=1)
     print(json.dumps({"error": "NO_NEXT_SESSION_WITHIN_SCAN"}))
     return 1
+
+
+def _next_session(calendar, last_session: dt.date) -> str | None:
+    """The next legal trading session strictly after ``last_session``
+    (bounded scan; None when the supply window ends within 15 days)."""
+    day = last_session + dt.timedelta(days=1)
+    for _ in range(15):
+        try:
+            if calendar.is_trading_day(day):
+                return day.isoformat()
+        except Exception:
+            pass
+        day += dt.timedelta(days=1)
+    return None
 
 
 if __name__ == "__main__":
