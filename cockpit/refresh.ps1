@@ -1,16 +1,17 @@
-# Trading Cockpit refresh entrypoint (R5-R7 D线, phase 2).
+# Trading Cockpit refresh entrypoint (R5-R7 D线, phase 2; productized).
 #
-# One command: regenerate cockpit/index.html from the latest on-disk
-# artifacts, then open it in the default browser.
+# One command: (1) snapshot the local ShutuDailyRun scheduled task into
+# cockpit\schedule_snapshot.json (fail-soft — absence renders as UNKNOWN on
+# the page, never an invented state), (2) regenerate cockpit/index.html from
+# the latest on-disk artifacts, then (3) open it in the default browser.
 #
-#   pwsh -File cockpit\refresh.ps1            # regenerate + open
-#   pwsh -File cockpit\refresh.ps1 -NoOpen    # regenerate only (for wiring,
-#                                             # e.g. at the tail of a daily run)
+#   pwsh -File cockpit\refresh.ps1            # snapshot + regenerate + open
+#   pwsh -File cockpit\refresh.ps1 -NoOpen    # snapshot + regenerate only
 #
-# Read-only: generation only READS C:\shutu artifacts (SQLite via mode=ro)
-# and writes exactly one file — cockpit\index.html. It never touches
-# trading/ledger/authorization state. A-line wiring into daily_run.ps1 is
-# owned by the mainline; this script only provides the entrypoint.
+# Read-only boundary: the Python generator only READS C:\shutu artifacts
+# (SQLite via mode=ro) and writes exactly one file — cockpit\index.html.
+# This script additionally writes only cockpit\schedule_snapshot.json (its
+# own directory, a query cache of the local Windows Task Scheduler entry).
 #
 # EXIT CODES: 0 = report regenerated; 2 = generation failed (the old report,
 # if any, is left untouched on disk).
@@ -25,6 +26,35 @@ $CockpitDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $CockpitDir
 $OutFile = Join-Path $CockpitDir "index.html"
 
+# --- 1) schedule snapshot (fail-soft: any failure leaves the old snapshot) ---
+$TaskName = "ShutuDailyRun"
+$SnapPath = Join-Path $CockpitDir "schedule_snapshot.json"
+try {
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+    $info = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop
+    $action = @($task.Actions)[0]
+    $nextIso = $null
+    if ($info.NextRunTime) {
+        try { $nextIso = ([DateTime]$info.NextRunTime).ToString("yyyy-MM-ddTHH:mm:ss") } catch { $nextIso = $null }
+    }
+    $snap = [ordered]@{
+        task_name     = $TaskName
+        status        = [string]$task.State
+        next_run_time = [string]$info.NextRunTime
+        next_run_iso  = $nextIso
+        last_run_time = [string]$info.LastRunTime
+        last_result   = [string]$info.LastTaskResult
+        task_to_run   = (@($action.Execute) + @($action.Arguments) -join " ").Trim()
+        query_utc     = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        query_source  = "Get-ScheduledTask (cockpit/refresh.ps1)"
+    }
+    $snap | ConvertTo-Json | Set-Content -Path $SnapPath -Encoding UTF8
+    Write-Host "[cockpit] schedule snapshot written: $SnapPath"
+} catch {
+    Write-Host "[cockpit] schedule snapshot unavailable ($($_.Exception.Message)) — page will show UNKNOWN"
+}
+
+# --- 2) regenerate the dashboard ---
 # Prefer the repo venv python (as daily_run.ps1 does), else any `python`.
 if (-not $Python) {
     $Venv = Join-Path $RepoRoot ".venv\Scripts\python.exe"

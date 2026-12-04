@@ -28,6 +28,19 @@ Phase 3 additions:
 - ``mtime_iso`` renders a file's filesystem mtime as UTC ISO — the single
   helper both the generator and the no-fabrication test use, so displayed
   timestamps are byte-identical to the metadata they cite.
+
+Productization additions:
+- shadow accounts follow the newest forward-run copy
+  (``forward_run_*/daily_cycle/shadow/shadow_accounts.json``), falling back
+  to the legacy fixed ``runs/shadow/shadow_accounts.json`` slot.
+- ``discover_shadow_state_dirs`` enumerates every shadow account's
+  persistent ``state/shadow/<account>/daily_state.json`` (real equity
+  history, including accounts that have not started yet).
+- ``discover_ai_research_reports`` lists the newest AI research rounds.
+- scheduling facts resolve to the AUTH-C package under the state root plus
+  an optional ``schedule_snapshot.json`` beside this module (written by
+  refresh.ps1 from a local schtasks query — the Python layer stays
+  stdlib-only and never spawns processes).
 """
 
 from __future__ import annotations
@@ -42,8 +55,10 @@ __all__ = [
     "SOURCE_KEYS",
     "SHUTU_ROOT",
     "REPO_ROOT",
+    "COCKPIT_DIR",
     "DAILY_REQUESTS_COLUMNS",
     "dir_stamp",
+    "run_summary_path",
     "discover_sources",
     "discover_latest_daily_run",
     "discover_newer_incomplete_runs",
@@ -55,14 +70,24 @@ __all__ = [
     "discover_latest_first_forward",
     "discover_latest_cline_run",
     "discover_latest_r7_cycle_report",
+    "discover_latest_acceptance_evidence",
+    "discover_latest_cycles_jsonl",
+    "discover_latest_shadow_accounts",
+    "discover_shadow_state_dirs",
+    "discover_ai_research_reports",
     "discover_report_html_files",
     "mtime_iso",
     "read_json",
     "read_jsonl",
+    "read_text",
     "read_sqlite_rows_ro",
     "read_daily_requests_ro",
     "auth_a_day_usage",
 ]
+
+# Cockpit's own directory (schedule snapshot written by refresh.ps1 lives
+# here; resolved from this module's location — never a hardcoded checkout).
+COCKPIT_DIR = Path(__file__).resolve().parent
 
 # Live state root (fixed roots per R4 T1.3; discovery only resolves the
 # rotating run directories underneath it).
@@ -75,6 +100,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 _RE_DAILY = re.compile(r"^daily_(\d{4})-(\d{2})-(\d{2})(?:_r(\d+))?$")
 _RE_FORWARD_RUN = re.compile(r"^forward_run_(\d{8})$")
 _RE_FORWARD = re.compile(r"^forward_(\d{8})(?:_.+)?$")
+_RE_AI_CYCLE = re.compile(r"^ai_cycle_(\d{8})_round(\d+)$")
 _RE_RESEARCH_WINDOW = re.compile(
     r"^research_window_\d{4}-\d{2}-\d{2}_(\d{4})-(\d{2})-(\d{2})$")
 _RE_STAMP_TIME = re.compile(r"^(\d{8})_(\d{6})$")
@@ -110,6 +136,11 @@ def dir_stamp(name: str) -> tuple[int, ...] | None:
     m = _RE_FORWARD.match(name)
     if m:
         return (int(m.group(1)),)
+    m = _RE_AI_CYCLE.match(name)
+    if m:
+        # ai_cycle_YYYYMMDD_roundN -> (date, round) — round sorts after the
+        # plain day family so round 2 of the same day outranks round 1.
+        return (int(m.group(1)), int(m.group(2)))
     m = _RE_RESEARCH_WINDOW.match(name)
     if m:
         return (_date_int(m.group(1), m.group(2), m.group(3)),)
@@ -149,6 +180,19 @@ def _summary_present(run_dir: Path) -> bool:
     if (run_dir / "summary.json").is_file():
         return True
     return (run_dir / "daily_cycle" / "summary.json").is_file()
+
+
+def run_summary_path(run_dir: Path) -> Path | None:
+    """The summary.json of a discovered run directory, whichever layout the
+    producer used: ``<run>/summary.json`` (plain daily flow) or
+    ``<run>/daily_cycle/summary.json`` (forward-run wrapper). None when
+    neither exists (caller renders NOT_STARTED)."""
+    run_dir = Path(run_dir)
+    for cand in (run_dir / "summary.json",
+                 run_dir / "daily_cycle" / "summary.json"):
+        if cand.is_file():
+            return cand
+    return None
 
 
 def discover_latest_daily_run(runs_root: Path) -> Path | None:
@@ -294,6 +338,98 @@ def discover_latest_r7_cycle_report(repo_root: Path) -> Path | None:
     return _latest(candidates)
 
 
+def discover_ai_research_reports(repo_root: Path, cap: int = 2) -> list[Path]:
+    """Newest-first ``artifacts/evidence/r7/ai_cycle_*/ai_research_report.json``
+    reports (directory-name timestamp desc, name tie-break), capped (the
+    newest AI rounds; the cap is always disclosed next to the display)."""
+    root = Path(repo_root) / "artifacts" / "evidence" / "r7"
+    candidates: list[tuple[tuple[int, ...], str, Path]] = []
+    for d in _iter_dirs(root):
+        if not d.name.startswith("ai_cycle_"):
+            continue
+        f = d / "ai_research_report.json"
+        stamp = dir_stamp(d.name)
+        if stamp is None or not f.is_file():
+            continue
+        candidates.append((stamp, d.name, f))
+    candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+    return [f for _, _, f in candidates[:cap]] if cap and cap > 0 \
+        else [f for _, _, f in candidates]
+
+
+def discover_latest_acceptance_evidence(runs_root: Path) -> Path | None:
+    """Newest ``forward_run_*/acceptance_evidence.json`` (the nightly
+    wrapper's own run record; stamped by directory name)."""
+    root = Path(runs_root)
+    candidates: list[tuple[tuple[int, ...], str, Path]] = []
+    for d in _iter_dirs(root):
+        if not d.name.startswith("forward_run_"):
+            continue
+        f = d / "acceptance_evidence.json"
+        stamp = dir_stamp(d.name)
+        if stamp is None or not f.is_file():
+            continue
+        candidates.append((stamp, d.name, f))
+    return _latest(candidates)
+
+
+def discover_latest_cycles_jsonl(runs_root: Path) -> Path | None:
+    """Newest ``forward_run_*/daily_cycle/cycles.jsonl``."""
+    root = Path(runs_root)
+    candidates: list[tuple[tuple[int, ...], str, Path]] = []
+    for d in _iter_dirs(root):
+        if not d.name.startswith("forward_run_"):
+            continue
+        f = d / "daily_cycle" / "cycles.jsonl"
+        stamp = dir_stamp(d.name)
+        if stamp is None or not f.is_file():
+            continue
+        candidates.append((stamp, d.name, f))
+    return _latest(candidates)
+
+
+def discover_latest_shadow_accounts(runs_root: Path) -> Path | None:
+    """Newest shadow-accounts snapshot.
+
+    Preferred: ``forward_run_*/daily_cycle/shadow/shadow_accounts.json``
+    (each nightly run writes its own copy — newest stamped directory wins,
+    so the page follows the newest EXECUTED session). Fallback: the older
+    fixed ``runs/shadow/shadow_accounts.json`` slot when no forward-run
+    copy exists."""
+    root = Path(runs_root)
+    candidates: list[tuple[tuple[int, ...], str, Path]] = []
+    for d in _iter_dirs(root):
+        if not d.name.startswith("forward_run_"):
+            continue
+        f = d / "daily_cycle" / "shadow" / "shadow_accounts.json"
+        stamp = dir_stamp(d.name)
+        if stamp is None or not f.is_file():
+            continue
+        candidates.append((stamp, d.name, f))
+    found = _latest(candidates)
+    if found is not None:
+        return found
+    legacy = root / "shadow" / "shadow_accounts.json"
+    return legacy if legacy.is_file() else None
+
+
+def discover_shadow_state_dirs(state_root: Path) -> dict[str, Path]:
+    """Every shadow account's persistent state file
+    ``state/shadow/<account>/daily_state.json`` (the equity history the
+    account actually accumulated; missing accounts simply don't appear —
+    the renderer shows the known account roster as NOT_STARTED)."""
+    root = Path(state_root) / "shadow"
+    out: dict[str, Path] = {}
+    try:
+        for d in sorted(root.iterdir()):
+            f = d / "daily_state.json"
+            if d.is_dir() and f.is_file():
+                out[d.name] = f
+    except OSError:
+        return {}
+    return out
+
+
 def discover_report_html_files(
     runs_root: Path,
     names: tuple[str, ...] = ("report.html", "research.html"),
@@ -342,7 +478,8 @@ def mtime_iso(path) -> str | None:
 
 SOURCE_KEYS: tuple[str, ...] = (
     # rotating run slots (None = no candidate found)
-    "daily_run_dir", "daily_summary", "forward_evidence",
+    "daily_run_dir", "daily_summary", "acceptance_evidence", "cycles_jsonl",
+    "forward_evidence",
     "merged_dir", "collection_manifest", "merge_report",
     "updates_dir", "update_manifest",
     "competition_report", "learning_replay",
@@ -350,12 +487,17 @@ SOURCE_KEYS: tuple[str, ...] = (
     "legacy_llm_jsonl", "legacy_fetch_report",
     # stable state slots (concrete path; existence checked at render time)
     "daily_state", "learning_versions", "learning_versions_dir",
-    "daily_requests_sqlite", "shadow_accounts",
-    "auth_states", "budget_sqlite", "llm_calls_sqlite", "llm_calls_jsonl",
+    "daily_requests_sqlite", "shadow_accounts", "shadow_state_dirs",
+    "auth_states", "provider_activation", "budget_sqlite",
+    "llm_calls_sqlite", "llm_calls_jsonl",
     # phase 3: learning degradation + challenger state (fixed paths)
     "degradation_daily", "challenger_state",
     # phase 3: R7 research evidence (repo tree, relative to this module)
     "r7_registry_dir", "r7_hypotheses", "r7_experiments", "r7_cycle_report",
+    "r7_ai_reports",
+    # scheduling: AUTH-C package facts + a query snapshot written by
+    # cockpit/refresh.ps1 (schtasks/Get-ScheduledTask output, fail-soft)
+    "scheduling_package", "schedule_snapshot",
     # phase 3: report index (stat-only listing of runs-tree reports)
     "report_html_index",
     # disclosure slot: names of newer run dirs without a summary yet
@@ -364,7 +506,8 @@ SOURCE_KEYS: tuple[str, ...] = (
 
 
 def discover_sources(shutu_root: Path = SHUTU_ROOT,
-                     *, repo_root: Path | None = None) -> dict[str, Path | list[str] | None]:
+                     *, repo_root: Path | None = None,
+                     cockpit_dir: Path | None = None) -> dict:
     """Resolve every cockpit source slot for the given state root.
 
     Rotating slots resolve to the newest artifact-bearing directory (or a
@@ -375,14 +518,19 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT,
     R7 evidence resolves against ``repo_root`` (default: the checkout that
     contains this module). ``report_html_index`` is the mtime-sorted
     report.html / research.html listing under the runs root.
+    ``shadow_state_dirs`` maps every discovered shadow account to its
+    persistent daily_state.json. ``schedule_snapshot`` lives in the
+    cockpit's own directory (``cockpit_dir``; default: this module's dir).
     """
     shutu_root = Path(shutu_root)
     repo = Path(repo_root) if repo_root is not None else REPO_ROOT
+    cockpit = Path(cockpit_dir) if cockpit_dir is not None else COCKPIT_DIR
     runs = shutu_root / "runs"
     state = shutu_root / "state"
     data = shutu_root / "data"
 
     run_dir = discover_latest_daily_run(runs)
+    summary_path = run_summary_path(run_dir) if run_dir is not None else None
     merged = discover_latest_merged(data / "merged")
     updates = discover_latest_updates(data / "updates")
     ff_dir = discover_latest_first_forward(runs)
@@ -391,7 +539,9 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT,
 
     return {
         "daily_run_dir": run_dir,
-        "daily_summary": (run_dir / "summary.json") if run_dir else None,
+        "daily_summary": summary_path,
+        "acceptance_evidence": discover_latest_acceptance_evidence(runs),
+        "cycles_jsonl": discover_latest_cycles_jsonl(runs),
         "forward_evidence": discover_latest_forward_evidence(state),
         "merged_dir": merged,
         "collection_manifest": (merged / "collection_manifest.json") if merged else None,
@@ -408,8 +558,10 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT,
         "legacy_llm_jsonl": (cline / "llm_calls.jsonl") if cline else None,
         "legacy_fetch_report": (cline / "fetch_report.json") if cline else None,
         "daily_state": state / "daily_r4" / "daily_state.json",
-        "shadow_accounts": runs / "shadow" / "shadow_accounts.json",
+        "shadow_accounts": discover_latest_shadow_accounts(runs),
+        "shadow_state_dirs": discover_shadow_state_dirs(state),
         "auth_states": state / "llm" / "auth_states.json",
+        "provider_activation": shutu_root / "secrets" / "provider_activation.yaml",
         "budget_sqlite": state / "llm" / "budget.sqlite3",
         "llm_calls_sqlite": state / "llm" / "llm_calls.sqlite3",
         "llm_calls_jsonl": state / "llm" / "llm_calls.jsonl",
@@ -419,6 +571,9 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT,
         "r7_hypotheses": r7_registry / "hypotheses.jsonl",
         "r7_experiments": r7_registry / "experiments.jsonl",
         "r7_cycle_report": discover_latest_r7_cycle_report(repo),
+        "r7_ai_reports": discover_ai_research_reports(repo),
+        "scheduling_package": state / "AUTH-C_scheduling_package.md",
+        "schedule_snapshot": cockpit / "schedule_snapshot.json",
         "report_html_index": discover_report_html_files(runs),
         "newer_incomplete_runs": discover_newer_incomplete_runs(
             runs, run_dir.name if run_dir else None),
@@ -466,6 +621,20 @@ def read_jsonl(path) -> tuple[list[dict], str]:
         return rows, "OK"
     except (OSError, ValueError) as exc:
         return [{"_error": str(exc)}], "ERROR"
+
+
+def read_text(path) -> tuple[str, str]:
+    """Read a text artifact verbatim: (text, status) with status in
+    {OK, MISSING, ERROR}."""
+    if path is None:
+        return "", "MISSING"
+    path = Path(path)
+    if not path.exists():
+        return "", "MISSING"
+    try:
+        return path.read_text(encoding="utf-8"), "OK"
+    except (OSError, ValueError) as exc:
+        return str(exc), "ERROR"
 
 
 def read_sqlite_rows_ro(path, table: str = "budget_rows") -> tuple[list[tuple], str]:

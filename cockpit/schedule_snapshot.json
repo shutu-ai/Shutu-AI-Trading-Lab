@@ -1,0 +1,11 @@
+{
+  "task_name": "ShutuDailyRun",
+  "status": "Ready",
+  "next_run_time": "12/05/2026 06:30:00",
+  "next_run_iso": "2026-12-05T06:30:00",
+  "last_run_time": "11/30/1999 00:00:00",
+  "last_result": "267011",
+  "task_to_run": "pwsh.exe -File C:\\shutu\\runs\\run_production.ps1",
+  "query_utc": "2026-12-04T11:33:05Z",
+  "query_source": "Get-ScheduledTask (cockpit/refresh.ps1)"
+}
