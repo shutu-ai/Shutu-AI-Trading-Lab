@@ -103,6 +103,13 @@ def test_refresh_ps1_captures_run_identity_settings():
                   "execution_time_limit", "trigger_start"):
         assert field in src, f"snapshot must carry {field}"
     assert "Get-ScheduledTask" in src and "schedule_snapshot.json" in src
+    # review finding #6: Task Scheduler State values are Ready/Running/
+    # Queued/Disabled/Unknown — NEVER the literal "Enabled". The stale-
+    # next-run nulling must key on Disabled (the only non-firing state),
+    # so a freshly re-enabled task (Ready) keeps its NextRunTime.
+    assert '-notin @("Disabled"' in src, \
+        "next-run nulling must key on Disabled, not on a nonexistent " \
+        "'Enabled' literal (re-enablement would blank the next run)"
 
 
 def test_local_schedule_snapshot_carries_identity_fields():

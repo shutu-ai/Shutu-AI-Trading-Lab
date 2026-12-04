@@ -152,6 +152,10 @@ def test_fetch_info_failure_reuses_prior_file_disclosed(tmp_path):
 
 
 def test_fetch_info_failure_without_prior_runs_informationless(tmp_path):
+    """No prior events file: the cycle degrades to NO_INFORMATION — and
+    the LLM activation travels WITH the info file only (the workflow
+    refuses an activation without events), so the critical cycle still
+    succeeds (PARTIAL from the fetch, never an ABORT)."""
     shim, run = _with_failing(
         tmp_path, "fetch_info_events.py",
         {"exit": 3, "stdout": "", "stderr": "network unreachable"})
@@ -160,6 +164,39 @@ def test_fetch_info_failure_without_prior_runs_informationless(tmp_path):
     cycle = calls(shim, "run_business_mvp.py")[0]
     assert "--info-file" not in cycle["argv"], \
         "no stale file to pass: the cycle runs with NO_INFORMATION"
+    assert "--llm-activation" not in cycle["argv"], \
+        "the LLM analyzer is dropped with its info file (MOCK fallback)"
+    assert run.evidence["stages"]["daily_cycle_2026-12-03"]["exit"] == 0, \
+        "the decision cycle itself succeeds without information"
+    assert run.evidence["business_result"]["ai_provider"] == \
+        "MOCK_FALLBACK_NO_INFO", \
+        "the honesty label follows what actually ran"
+
+
+def test_fetch_uses_per_run_dir_and_refreshes_shared_file(tmp_path):
+    """Review finding #3: fetch_info_events refuses an existing
+    events.jsonl, so a FIXED shared fetch dir would be stale forever
+    (permanent PARTIAL, frozen info). Each run fetches into its OWN
+    dir; a successful fetch refreshes the shared file the cycle reads.
+    Two successive runs must both be FRESH."""
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_catchup_responses())
+    run1 = _run(tmp_path, shim, now="2026-12-05T04:30:00Z")
+    assert run1.returncode == 0, run1.output
+    assert run1.evidence["info_status"] == "FRESH"
+
+    shim.configure(_catchup_responses())
+    run2 = _run(tmp_path, shim, now="2026-12-06T04:30:00Z")
+    assert run2.returncode == 0, run2.output
+    assert run2.evidence["info_status"] == "FRESH", \
+        "a second nightly fetch must be FRESH, never permanently STALE"
+    fetch_dirs = [c["argv"][c["argv"].index("--output-dir") + 1]
+                  for c in calls(shim, "fetch_info_events.py")]
+    assert len(fetch_dirs) == 2 and fetch_dirs[0] != fetch_dirs[1], \
+        "each run fetches into its own directory (no refused overwrite)"
+    assert fetch_dirs[0].endswith(run1.evidence["target_session"]) is False
+    assert (tmp_path / "runs" / "production" / "info" / "events.jsonl") \
+        .is_file(), "the shared file the cycle reads got refreshed"
 
 
 def test_shadow_failure_is_partial(tmp_path):

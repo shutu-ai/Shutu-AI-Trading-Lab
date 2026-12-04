@@ -78,6 +78,9 @@ def success_responses(deriv_ans: str, cycle_session: str, cycle_asof: str,
             "information_available_at": asof,
             "availability_basis": "prev_bar_available_at"})})
     cycle_calls = (len(session_asofs or {}) or 1)
+    # a NORMAL-mode target cycle runs at the real clock (no bounded
+    # helper answer) — it needs its own shim entry beyond the bounded ones
+    target_cycle = 0 if cycle_session in (session_asofs or {}) else 1
     base_summary = cycle_summary(session=cycle_session)
     if summary_overrides:
         for key, value in summary_overrides.items():
@@ -96,11 +99,15 @@ def success_responses(deriv_ans: str, cycle_session: str, cycle_asof: str,
     # actually-idempotent record — the fresh decision cycle does not
     replay_summary = dict(base_summary)
     replay_summary["idempotent_replay"] = True
-    cycle_entries = [_cycle_entry() for _ in range(cycle_calls)] + [
-        {"exit": 0, "stdout": "ok",
-         "write": {"argv_flag": "--output-dir", "filename": "summary.json",
-                   "content": replay_summary}}]
+    cycle_entries = ([_cycle_entry() for _ in range(cycle_calls + target_cycle)]
+                     + [{"exit": 0, "stdout": "ok",
+                         "write": {"argv_flag": "--output-dir",
+                                   "filename": "summary.json",
+                                   "content": replay_summary}}])
 
+    # the shadow books run once per DECIDED session (review finding #4):
+    # bounded sessions + the target cycle
+    decided_sessions = cycle_calls + target_cycle
     return {
         "next_trading_day.py": deriv_entries,
         "update_market_data.py": [
@@ -117,11 +124,13 @@ def success_responses(deriv_ans: str, cycle_session: str, cycle_asof: str,
                 "argv_flag": "--output-dir", "filename": "events.jsonl",
                 "content": []}}],
         "run_business_mvp.py": cycle_entries,
-        "run_shadow_accounts.py": [{"exit": 0, "stdout": "ok"}],
+        "run_shadow_accounts.py": [
+            {"exit": 0, "stdout": "ok"} for _ in range(decided_sessions)],
         "run_learning_daily.py": [
             {"exit": 0,
              "stdout": json.dumps({"verdict": "DUE", "wrote_versions": 2})}],
-        "run_learning_shadow.py": [{"exit": 0, "stdout": "ok"}],
+        "run_learning_shadow.py": [
+            {"exit": 0, "stdout": "ok"} for _ in range(decided_sessions)],
         "generate.py": [{"exit": 0, "stdout": "ok"}],
     }
 

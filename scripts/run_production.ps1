@@ -345,106 +345,138 @@ $rcMerge = Invoke-Stage "merge" $false @(
     "--calendar-config", $CalendarConfig)
 if ($rcMerge -ne 0) { Abort "merge" $rcMerge "MERGE_FAILED" }
 
-# ---- information fetch (OPTIONAL; fallback decided in the semantics pass) --
+# ---- information fetch (OPTIONAL). Each run fetches into its OWN dir —
+# fetch_info_events refuses an existing events.jsonl, so a fixed shared
+# dir would be stale forever (review finding #3). A successful fetch
+# refreshes the shared file the cycle reads.
 $InfoDir = Join-Path $OutRoot "info"
 $InfoFile = Join-Path $InfoDir "events.jsonl"
+$FetchDir = Join-Path $OutRoot "info\$Stamp"
 $rcInfo = Invoke-Stage "fetch_info" $true @(
     (Join-Path $RepoRoot "scripts\fetch_info_events.py"),
-    "--output-dir", $InfoDir, "--max-items", "1")
+    "--output-dir", $FetchDir, "--max-items", "1")
 
 $InfoArgs = @()
-if ($rcInfo -eq 0 -and (Test-Path $InfoFile)) {
-    $S.info_status = "FRESH"
-    $InfoArgs = @("--info-file", $InfoFile)
-} elseif (Test-Path $InfoFile) {
-    $S.info_status = "STALE_REUSED_DISCLOSED"
-    $InfoArgs = @("--info-file", $InfoFile)
-} else {
-    $S.info_status = "NONE"
+if ($rcInfo -eq 0) {
+    $freshEvents = Join-Path $FetchDir "events.jsonl"
+    if (Test-Path $freshEvents) {
+        New-Item -ItemType Directory -Force $InfoDir | Out-Null
+        Copy-Item $freshEvents $InfoFile -Force
+        $S.info_status = "FRESH"
+        $InfoArgs = @("--info-file", $InfoFile)
+    } else {
+        Add-Stage "fetch_info" 2 $true "FETCH_PRODUCED_NO_EVENTS"
+    }
 }
-
-# ---- decision cycles (§3): NORMAL = one cycle at the real UtcNow frame;
-# CATCHUP = every unprocessed session oldest-first at its BOUNDED frame.
-$targetSummaryDir = $null
-$allSessions = @()
-if ($S.run_mode -eq "CATCHUP") {
-    $listOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
-        --snapshot-dir $MergedDir --calendar-config $CalendarConfig --list-sessions
-    if ($LASTEXITCODE -ne 0) { Abort "list_sessions" $LASTEXITCODE "LIST_SESSIONS_FAILED" }
-    try { $allSessions = ($listOut | ConvertFrom-Json).sessions } catch {
-        Abort "list_sessions" 2 "LIST_SESSIONS_UNPARSABLE" }
-    # business progress = the workflow state's processed sessions; data
-    # progress = the merged manifest — independently tracked (§5)
-    $lastProcessed = $null
-    $stateFile = Join-Path $StateDir "daily_state.json"
-    if (Test-Path $stateFile) {
-        try {
-            $st = Get-Content $stateFile -Raw | ConvertFrom-Json
-            if ($st.processed_sessions) {
-                $lastProcessed = ($st.processed_sessions |
-                    ForEach-Object { [datetime]::Parse($_).Date } |
-                    Measure-Object -Maximum).Maximum
-            }
-        } catch { $lastProcessed = $null }
+if ($InfoArgs.Count -eq 0) {
+    if (Test-Path $InfoFile) {
+        $S.info_status = "STALE_REUSED_DISCLOSED"
+        $InfoArgs = @("--info-file", $InfoFile)
+    } else {
+        $S.info_status = "NONE"
     }
-    foreach ($sIso in @($allSessions)) {
-        $sDate = [datetime]::Parse($sIso).Date
-        if ($lastProcessed -and $sDate -le $lastProcessed) { continue }
-        if ($sDate -gt $Target) { break }
-        $boundedOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
-            --snapshot-dir $MergedDir --calendar-config $CalendarConfig --session $sIso
-        if ($LASTEXITCODE -ne 0) { Abort "bounded_asof_$sIso" $LASTEXITCODE "BOUNDED_ASOF_FAILED" }
-        $boundedAsof = Get-JsonStringField "$boundedOut" "decision_asof_utc"
-        $boundedInfoAt = Get-JsonStringField "$boundedOut" "information_available_at"
-        $boundedBasis = Get-JsonStringField "$boundedOut" "availability_basis"
-        if (-not $boundedAsof) { Abort "bounded_asof_$sIso" 2 "BOUNDED_ASOF_UNPARSABLE" }
-        $sOut = Join-Path $RunDir "sessions\$sIso"
-        $cycleArgv = @(
-            (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
-            "--mode", "daily", "--asof", $boundedAsof,
-            "--snapshot-dir", $MergedDir,
-            "--state-dir", $StateDir, "--output-dir", $sOut
-        ) + $InfoArgs + @(
-            "--llm-activation", $ACTIVATION,
-            "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
-            "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
-        $rcCycle = Invoke-Stage "daily_cycle_$sIso" $false $cycleArgv
-        if ($rcCycle -ne 0) { Abort "daily_cycle_$sIso" $rcCycle "CYCLE_FAILED" }
-        $S.sessions_decided += $sIso
-        if ($sIso -eq $TargetIso) {
-            $S.decision_asof = $boundedAsof
-            $S.information_available_at = $boundedInfoAt
-            $S.availability_basis = $boundedBasis
-            $targetSummaryDir = $sOut
-        }
-    }
-    if (-not $targetSummaryDir) {
-        Abort "daily_cycle" 2 "TARGET_SESSION_NOT_IN_MERGED_SESSIONS"
-    }
-} else {
-    $Asof = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
-    $S.decision_asof = $Asof
-    $S.information_available_at = $Asof
-    $sOut = Join-Path $RunDir "sessions\$TargetIso"
-    $cycleArgv = @(
-        (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
-        "--mode", "daily", "--asof", $Asof,
-        "--snapshot-dir", $MergedDir,
-        "--state-dir", $StateDir, "--output-dir", $sOut
-    ) + $InfoArgs + @(
+}
+# the LLM analyzer travels WITH its information file — the workflow
+# refuses an activation without events, and dropping them together
+# turns an information outage into a MOCK-fallback cycle instead of a
+# critical abort (review finding #2)
+$LlmArgs = @()
+if ($InfoArgs.Count -gt 0) {
+    $LlmArgs = @(
         "--llm-activation", $ACTIVATION,
         "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
         "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
-    $rcCycle = Invoke-Stage "daily_cycle" $false $cycleArgv
-    if ($rcCycle -ne 0) { Abort "daily_cycle" $rcCycle "CYCLE_FAILED" }
-    $S.sessions_decided += $TargetIso
-    $targetSummaryDir = $sOut
-    # session list for the pending-execution field (best-effort here:
-    # the catch-up branch is the one whose correctness depends on it)
-    $listOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
-        --snapshot-dir $MergedDir --calendar-config $CalendarConfig --list-sessions
-    if ($LASTEXITCODE -eq 0) {
-        try { $allSessions = @(($listOut | ConvertFrom-Json).sessions) } catch {}
+}
+
+# ---- session list + business progress (§5): data progress = the merged
+# manifest, business progress = the workflow state — tracked independently
+$targetSummaryDir = $null
+$allSessions = @()
+$sessionAsof = @{}
+$listOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+    --snapshot-dir $MergedDir --calendar-config $CalendarConfig --list-sessions
+$listExit = $LASTEXITCODE
+if ($listExit -eq 0) {
+    try { $allSessions = @(($listOut | ConvertFrom-Json).sessions) } catch {}
+}
+if ($listExit -ne 0 -and $S.run_mode -eq "CATCHUP") {
+    Abort "list_sessions" $listExit "LIST_SESSIONS_FAILED"
+}
+$lastProcessed = $null
+$stateFile = Join-Path $StateDir "daily_state.json"
+if (Test-Path $stateFile) {
+    try {
+        $st = Get-Content $stateFile -Raw | ConvertFrom-Json
+        if ($st.processed_sessions) {
+            $lastProcessed = ($st.processed_sessions |
+                ForEach-Object { [datetime]::Parse($_).Date } |
+                Measure-Object -Maximum).Maximum
+        }
+    } catch { $lastProcessed = $null }
+}
+
+# ---- decision cycles: ONE unified backfill loop in EVERY mode (review
+# finding #1). Every unprocessed session in (lastProcessed, Target]
+# decides oldest-first; a missed session from an earlier failed night is
+# recovered at its BOUNDED frame while the current target in NORMAL mode
+# keeps the real UtcNow frame. Data collection stays one session per run.
+foreach ($sIso in @($allSessions)) {
+    $sDate = [datetime]::Parse($sIso).Date
+    if ($lastProcessed -and $sDate -le $lastProcessed) { continue }
+    if ($sDate -gt $Target) { break }
+    $sOut = Join-Path $RunDir "sessions\$sIso"
+    if ($sIso -eq $TargetIso -and $S.run_mode -eq "NORMAL") {
+        $asofS = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+        $S.information_available_at = $asofS
+        $S.availability_basis = "real_clock"
+    } else {
+        $boundedOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+            --snapshot-dir $MergedDir --calendar-config $CalendarConfig --session $sIso
+        if ($LASTEXITCODE -ne 0) { Abort "bounded_asof_$sIso" $LASTEXITCODE "BOUNDED_ASOF_FAILED" }
+        $asofS = Get-JsonStringField "$boundedOut" "decision_asof_utc"
+        if (-not $asofS) { Abort "bounded_asof_$sIso" 2 "BOUNDED_ASOF_UNPARSABLE" }
+        if ($sIso -eq $TargetIso) {
+            $S.information_available_at = Get-JsonStringField "$boundedOut" "information_available_at"
+            $S.availability_basis = Get-JsonStringField "$boundedOut" "availability_basis"
+        }
+    }
+    $cycleArgv = @(
+        (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
+        "--mode", "daily", "--asof", $asofS,
+        "--snapshot-dir", $MergedDir,
+        "--state-dir", $StateDir, "--output-dir", $sOut
+    ) + $InfoArgs + $LlmArgs
+    $rcCycle = Invoke-Stage "daily_cycle_$sIso" $false $cycleArgv
+    if ($rcCycle -ne 0) { Abort "daily_cycle_$sIso" $rcCycle "CYCLE_FAILED" }
+    $S.sessions_decided += $sIso
+    $sessionAsof[$sIso] = $asofS
+    if ($sIso -eq $TargetIso) {
+        $S.decision_asof = $asofS
+        $targetSummaryDir = $sOut
+    }
+}
+if (-not $targetSummaryDir) {
+    if ($S.run_mode -eq "NORMAL" -and @($allSessions).Count -eq 0) {
+        # list-sessions unavailable on a normal night: legacy single-cycle
+        # fallback for the target at the real clock (honest, no backfill)
+        $asofS = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+        $S.information_available_at = $asofS
+        $S.availability_basis = "real_clock"
+        $sOut = Join-Path $RunDir "sessions\$TargetIso"
+        $cycleArgv = @(
+            (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
+            "--mode", "daily", "--asof", $asofS,
+            "--snapshot-dir", $MergedDir,
+            "--state-dir", $StateDir, "--output-dir", $sOut
+        ) + $InfoArgs + $LlmArgs
+        $rcCycle = Invoke-Stage "daily_cycle_$TargetIso" $false $cycleArgv
+        if ($rcCycle -ne 0) { Abort "daily_cycle_$TargetIso" $rcCycle "CYCLE_FAILED" }
+        $S.sessions_decided += $TargetIso
+        $sessionAsof[$TargetIso] = $asofS
+        $S.decision_asof = $asofS
+        $targetSummaryDir = $sOut
+    } else {
+        Abort "daily_cycle" 2 "TARGET_SESSION_NOT_IN_MERGED_SESSIONS"
     }
 }
 
@@ -458,12 +490,15 @@ if (Test-Path $summaryPath) {
         $cut = Get-JsonStringField $cutBlock "SPY"
         if (-not $cut) { $cut = Get-JsonStringField $cutBlock "QQQ" }
         $S.market_data_cutoff = $cut
+        $aiProvider = "REAL:DEEPSEEK"
+        if ($LlmArgs.Count -eq 0) { $aiProvider = "MOCK_FALLBACK_NO_INFO" }
         $S.business_result = @{
             cycle_id = (Get-JsonStringField $sumRaw "cycle_id")
             action = (Get-JsonStringField $sumRaw "action")
             decision_status = (Get-JsonStringField $sumRaw "decision_status")
             session_date = (Get-JsonStringField $sumRaw "session_date")
             pending_open = (Get-JsonStringField $sumRaw "pending_open")
+            ai_provider = $aiProvider
         }
         Copy-Item $summaryPath (Join-Path $RunDir "summary.json") -Force
     } catch {
@@ -481,12 +516,21 @@ if ($decisionStatus -eq "PENDING" -and @($allSessions).Count -gt 0) {
 }
 Write-Evidence
 
-# ---- fixed-strategy shadow accounts (OPTIONAL) ------------------------------
-$rcShadow = Invoke-Stage "shadow_accounts" $true @(
-    (Join-Path $RepoRoot "scripts\run_shadow_accounts.py"),
-    "--snapshot-dir", $MergedDir, "--asof", $S.decision_asof,
-    "--state-root", (Join-Path $StateRoot "shadow"),
-    "--output-root", (Join-Path $RunDir "shadow"))
+# ---- fixed-strategy shadow accounts (OPTIONAL): one application per
+# DECIDED session at its own frame — in a multi-session catch-up the
+# books must not skip the backfilled sessions (review finding #4)
+$shadowWorst = 0
+$shadowLog = Join-Path $LogDir "shadow_accounts.log"
+foreach ($sIso in @($S.sessions_decided)) {
+    New-Item -ItemType Directory -Force $LogDir | Out-Null
+    & $Python (Join-Path $RepoRoot "scripts\run_shadow_accounts.py") `
+        --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --output-root (Join-Path $RunDir "shadow\$sIso") *>> $shadowLog
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { $shadowWorst = $rc }
+}
+Add-Stage "shadow_accounts" $shadowWorst $true
 
 # ---- learning trigger (OPTIONAL; NOT_DUE is a legal no-op) ------------------
 $rcLearning = Invoke-Stage "learning_trigger" $true @(
@@ -503,12 +547,19 @@ if (Test-Path $learningLog) {
     if ($m.Success) { $S.learning_verdict = $m.Groups[1].Value }
 }
 
-# ---- learning_blend shadow (OPTIONAL) ---------------------------------------
-$rcBlend = Invoke-Stage "learning_blend_shadow" $true @(
-    (Join-Path $RepoRoot "scripts\run_learning_shadow.py"),
-    "--snapshot-dir", $MergedDir, "--asof", $S.decision_asof,
-    "--state-root", (Join-Path $StateRoot "shadow"),
-    "--today", $TargetIso)
+# ---- learning_blend shadow (OPTIONAL): per decided session, as above ----
+$blendWorst = 0
+$blendLog = Join-Path $LogDir "learning_blend_shadow.log"
+foreach ($sIso in @($S.sessions_decided)) {
+    New-Item -ItemType Directory -Force $LogDir | Out-Null
+    & $Python (Join-Path $RepoRoot "scripts\run_learning_shadow.py") `
+        --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --today $TargetIso *>> $blendLog
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { $blendWorst = $rc }
+}
+Add-Stage "learning_blend_shadow" $blendWorst $true
 
 # ---- Cockpit refresh (OPTIONAL) ---------------------------------------------
 $rcCockpit = Invoke-Stage "cockpit_refresh" $true @(
@@ -523,10 +574,7 @@ $replayArgv = @(
     "--mode", "daily", "--asof", $S.decision_asof,
     "--snapshot-dir", $MergedDir,
     "--state-dir", $StateDir, "--output-dir", $ReplayDir
-) + $InfoArgs + @(
-    "--llm-activation", $ACTIVATION,
-    "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
-    "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
+) + $InfoArgs + $LlmArgs
 $rcReplay = Invoke-Stage "idempotent_replay" $true $replayArgv
 
 # ---- final status per the declared contract (§4): never unconditional ------

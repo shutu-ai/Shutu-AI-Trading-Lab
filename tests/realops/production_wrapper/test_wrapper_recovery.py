@@ -112,6 +112,55 @@ def test_crash_after_update_recovers_without_skipping(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Review finding #1 (CRITICAL): a cycle failure on a NORMAL night must be
+# recovered by the NEXT night's firing — the unified backfill loop runs in
+# every mode, so the missed session is decided (bounded frame) alongside
+# the new target (real UtcNow frame). Never a silent skip.
+# ---------------------------------------------------------------------------
+
+
+def test_normal_mode_cycle_failure_recovers_next_firing(tmp_path):
+    # night 1 — NORMAL (target == today 12-03): the decision cycle fails
+    shim = ShimPython(tmp_path / "shim")
+    broken = _chain()
+    broken["run_business_mvp.py"] = [
+        {"exit": 4, "stdout": "", "stderr": "HALT"}]
+    shim.configure(broken)
+    run1 = _run(tmp_path, shim, now="2026-12-03T21:20:00Z")
+    assert run1.returncode == 6
+    assert run1.evidence["stages"]["daily_cycle_2026-12-03"]["exit"] == 4
+
+    # the merge advanced the data view to 12-03 (what the real merge did
+    # before the crash); business progress still ends 12-02
+    merged2 = tmp_path / "data" / "merged" / "production_20261203_212000"
+    merged2.mkdir(parents=True)
+    (merged2 / "collection_manifest.json").write_text(json.dumps({
+        "schema": "collection_manifest_v1",
+        "window": {"start": "2020-07-27", "end": "2026-12-03"}}),
+        encoding="utf-8")
+
+    # night 2 — NORMAL (derived target 12-04 == today): 12-03 MUST be
+    # decided (bounded frame) alongside 12-04 (real clock frame)
+    shim.configure(_chain(
+        deriv_ans=deriv("2026-12-04", BOUNDED_1204, last="2026-12-03"),
+        cycle_session="2026-12-04", cycle_asof=BOUNDED_1204,
+        list_sessions=["2026-12-03", "2026-12-04"],
+        session_asofs={"2026-12-03": BOUNDED_1203}))
+    run2 = _run(tmp_path, shim, now="2026-12-04T21:20:00Z")
+    assert run2.returncode == 0, run2.output
+    ev = run2.evidence
+    assert ev["sessions_decided"] == ["2026-12-03", "2026-12-04"], \
+        "the night-1 missed session is recovered, never silently skipped"
+    all_cycles = calls(shim, "run_business_mvp.py")
+    # night 2 = two decision cycles + the replay (which repeats the
+    # target frame and sorts last) — drop it before comparing frames
+    cycles = all_cycles[-3:-1]
+    asofs = [c["argv"][c["argv"].index("--asof") + 1] for c in cycles]
+    assert asofs == [BOUNDED_1203, "2026-12-04T21:20:00Z"], \
+        "missed session at its bounded frame, today's at the real clock"
+
+
+# ---------------------------------------------------------------------------
 # Point 2: interruption AFTER merge completes (decision cycle fails)
 # ---------------------------------------------------------------------------
 
@@ -209,6 +258,32 @@ def test_crash_before_evidence_generation_still_writes_evidence(tmp_path):
         "even the pre-evidence crash leaves its per-stamp evidence"
     assert run1.evidence["status"] == "PARTIAL"
     assert run1.evidence["stages"]["cockpit_refresh"]["exit"] == 2
+
+
+def test_shadow_books_follow_every_backfilled_session(tmp_path):
+    """Review finding #4: in a multi-session catch-up the shadow books
+    must decide EACH backfilled session (at that session's frame), not
+    only the target — otherwise the forward evidence diverges across
+    books and the blend loses sessions."""
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_chain(
+        deriv_ans=deriv("2026-12-04", BOUNDED_1204, last="2026-12-02"),
+        cycle_session="2026-12-04", cycle_asof=BOUNDED_1204,
+        list_sessions=["2026-12-03", "2026-12-04"],
+        session_asofs={"2026-12-03": BOUNDED_1203,
+                       "2026-12-04": BOUNDED_1204}))
+    _state_with_processed(tmp_path, ["2026-11-30", "2026-12-01", "2026-12-02"])
+    run = _run(tmp_path, shim, now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+
+    shadow_asofs = [c["argv"][c["argv"].index("--asof") + 1]
+                    for c in calls(shim, "run_shadow_accounts.py")]
+    assert shadow_asofs == [BOUNDED_1203, BOUNDED_1204], \
+        "fixed shadows follow every decided session, oldest first"
+    blend_asofs = [c["argv"][c["argv"].index("--asof") + 1]
+                   for c in calls(shim, "run_learning_shadow.py")]
+    assert blend_asofs == [BOUNDED_1203, BOUNDED_1204], \
+        "learning_blend shadow follows every decided session too"
 
 
 # ---------------------------------------------------------------------------

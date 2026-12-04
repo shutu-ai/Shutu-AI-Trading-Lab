@@ -152,20 +152,16 @@ def test_execute_refused_without_allow_default_target_flag(tmp_path):
 
 
 def test_execute_refused_under_pytest_on_production_path(tmp_path):
-    """Second layer: with the flag supplied, the pytest interlock still
-    refuses the production default under a pytest-marked environment
-    (PYTEST_CURRENT_TEST injected explicitly at call time — the
-    interlock's contract). Windows-only: the production default ledger
-    lives at C:\\shutu, absent elsewhere."""
-    if not Path(r"C:\shutu\state\learning\degradation_daily.json").is_file():
-        pytest.skip(r"production default ledger (C:\shutu) is absent here")
-    note = tmp_path / "approval_note.txt"
-    note.write_text("APPROVED\n", encoding="utf-8")
-    rc, out = _run_script(
-        "--execute", "--approval-note", str(note),
-        "--allow-default-target",
-        env_extra={"PYTEST_CURRENT_TEST": "tests/realops/test_cleanup_plan.py::test_execute_refused_under_pytest_on_production_path"},
-        tmp_path=tmp_path)   # production default + flag, under pytest
-    assert rc == 2, out
-    assert "PRODUCTION_PATH_UNDER_PYTEST" in out, \
-        "a test session can never execute the cleanup on the real ledger"
+    """The script's execute path must run the pytest interlock BEFORE any
+    write can happen — pinned by source order, because a live rehearsal
+    of this corner would aim a real --execute at the production ledger
+    (directive §7 forbids exactly that; incident 2026-12-04). The
+    interlock's refusal behavior itself is proven at the unit level and
+    via a real subprocess in test_production_isolation_v2.py."""
+    src = SCRIPT.read_text(encoding="utf-8")
+    interlock_pos = src.index("refuse_production_write_under_pytest(")
+    backup_pos = src.index("backup.write_bytes(live_bytes)")
+    replace_pos = src.index("os.replace(tmp, target)")
+    assert interlock_pos < backup_pos < replace_pos, \
+        "the interlock must gate the execute path before backup/replace"
+    assert "PRODUCTION_PATH_UNDER_PYTEST" in src

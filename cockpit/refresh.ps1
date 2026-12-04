@@ -42,18 +42,20 @@ try {
     $lt = [int]$task.Principal.LogonType
     $logonType = if ($LogonMap.ContainsKey($lt)) { $LogonMap[$lt] }
                  else { [string]$task.Principal.LogonType }
-    # Honesty (readiness-gate): a task that is not Enabled never fires —
-    # Get-ScheduledTaskInfo still reports the STORED NextRunTime, which
-    # would be stale. Null it and say why.
+    # Honesty (readiness-gate): a DISABLED task never fires — the stored
+    # NextRunTime would be stale, so null it and say why. Review finding
+    # #6: scheduler State values are Ready/Running/Queued/Disabled/Unknown
+    # (never the literal "Enabled"); keying on anything else would blank
+    # the next run of a freshly RE-ENABLED (Ready) task.
     $nextRunTime = $null
     $nextIso = $null
     $nextRunNote = ""
-    if ("$($task.State)" -eq "Enabled") {
+    if ("$($task.State)" -notin @("Disabled")) {
         $nextRunTime = [string]$info.NextRunTime
         if ($nextRunTime) {
             try { $nextIso = ([DateTime]$nextRunTime).ToString("yyyy-MM-ddTHH:mm:ss") } catch { $nextIso = $null }
         }
-        $nextRunNote = "derived from Get-ScheduledTaskInfo (task Enabled)"
+        $nextRunNote = "derived from Get-ScheduledTaskInfo (task State=$($task.State) — fires per trigger)"
     } else {
         $nextRunNote = ("task State={0} — scheduler will not fire; stored " +
                         "NextRunTime nulled as stale") -f $task.State
