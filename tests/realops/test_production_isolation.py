@@ -46,7 +46,11 @@ from trading_lab.strategy_learning.daily_degradation import (  # noqa: E402
     DEFAULT_STATE_PATH as DEGRADATION_PRODUCTION_PATH,
     run_daily_degradation,
 )
-from helpers_production_guard import diff_snapshots, snapshot_tree  # noqa: E402
+from helpers_production_guard import (  # noqa: E402
+    diff_snapshots,
+    production_run_active,
+    snapshot_tree,
+)
 
 TODAY = dt.date(2024, 1, 2)
 
@@ -197,3 +201,49 @@ class TestLearningShadowHarnessRedirectsEverySink:
         assert "--challenger-state" in body, \
             "_argv must redirect the challenger watchdog off the " \
             "production ledger"
+
+
+class TestActiveRunLockDetection:
+    """M7 (release-freeze round): the publication-wait phase holds a
+    nightly run for HOURS while writing NOTHING — the mtime heuristics
+    go blind exactly there. The wrapper's run-lock
+    (``runs/production/active_run.lock``, heartbeat-refreshed) is the
+    explicit ops-vs-tests mutex signal; the conftest session gate must
+    refuse to start while the lock is fresh."""
+
+    @staticmethod
+    def _fake_root(tmp_path: Path) -> Path:
+        (tmp_path / "runs" / "production").mkdir(parents=True)
+        (tmp_path / "state" / "daily_r4").mkdir(parents=True)
+        return tmp_path
+
+    def test_fresh_lock_reports_active_with_explicit_reason(
+            self, tmp_path: Path):
+        root = self._fake_root(tmp_path)
+        lock = root / "runs" / "production" / "active_run.lock"
+        lock.write_text(
+            json.dumps({"pid": 4242, "host": "ops-box",
+                        "started_utc": "2026-12-05T04:30:00Z",
+                        "heartbeat_utc": "2026-12-05T04:31:00Z"}),
+            encoding="utf-8")
+        active, reason = production_run_active(root, now=time.time())
+        assert active, "a fresh run-lock means a nightly run is in flight"
+        assert "active run lock" in reason, \
+            f"the refusal reason must name the lock signal, got: {reason!r}"
+
+    def test_stale_lock_reports_idle(self, tmp_path: Path):
+        root = self._fake_root(tmp_path)
+        lock = root / "runs" / "production" / "active_run.lock"
+        lock.write_text("{}", encoding="utf-8")
+        stale = time.time() - 31 * 60
+        os.utime(lock, (stale, stale))
+        active, reason = production_run_active(root, now=time.time())
+        assert not active, \
+            "a >30 min stale lock means the run ended (or was killed)"
+        assert reason == ""
+
+    def test_no_lock_reports_idle(self, tmp_path: Path):
+        root = self._fake_root(tmp_path)
+        active, reason = production_run_active(root, now=time.time())
+        assert not active
+        assert reason == ""

@@ -277,6 +277,26 @@ def test_all_green_is_completed_zero(tmp_path):
     assert ev["info_status"] == "FRESH"
 
 
+def test_run_lock_lifecycle_artifact(tmp_path):
+    """M7: every operational run creates the run-lock (ops-vs-tests
+    mutex) and keeps it heartbeat-fresh through stage boundaries; it is
+    never deleted — staleness is the idle signal, so the conftest gate's
+    30-minute freshness window self-expires after the run ends."""
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_catchup_responses())
+    run = _run(tmp_path, shim)
+    assert run.returncode == 0, run.output
+    lock_path = tmp_path / "runs" / "production" / "active_run.lock"
+    assert lock_path.is_file(), \
+        "the run-lock must exist after a full operational run"
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    assert lock["pid"], "the lock records the wrapper process identity"
+    assert lock["started_utc"], "the lock records when the run started"
+    assert lock["heartbeat_utc"], "the lock carries its last heartbeat"
+    assert str(lock["heartbeat_utc"]) >= str(lock["started_utc"]), \
+        "the heartbeat is never older than the start"
+
+
 def test_each_run_leaves_its_own_evidence_file(tmp_path):
     shim = ShimPython(tmp_path / "shim")
     shim.configure(_catchup_responses())

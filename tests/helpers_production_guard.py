@@ -30,10 +30,16 @@ _DAILY_STATE_FRESH_SECONDS = 10 * 60    # daily_state.json touched < 10 min
 def production_run_active(root: Path, *,
                           now: float | None = None) -> tuple[bool, str]:
     """``(active, reason)``: is a nightly production run plausibly IN
-    FLIGHT right now? Read-only check over file mtimes:
+    FLIGHT right now? Read-only checks:
 
-    - any file under ``<root>/runs/production`` modified within the
-      last 30 minutes (a run's stage logs/evidence land there);
+    - ``<root>/runs/production/active_run.lock`` (M7, release-freeze
+      round): the wrapper creates it before any operational stage and
+      heartbeat-touches it through the publication wait and at every
+      stage boundary; file mtime newer than 30 minutes means the run is
+      IN FLIGHT (or ended seconds ago). This is the ONLY signal that
+      stays live through the wait phase, which writes nothing else;
+    - any other file under ``<root>/runs/production`` modified within
+      the last 30 minutes (a run's stage logs/evidence land there);
     - ``<root>/state/daily_r4/daily_state.json`` modified within the
       last 10 minutes (the decision cycle's persistence).
 
@@ -43,6 +49,16 @@ def production_run_active(root: Path, *,
     """
     now = time.time() if now is None else now
     root = Path(root)
+
+    lock_file = root / "runs" / "production" / "active_run.lock"
+    if lock_file.is_file():
+        try:
+            lock_age = now - lock_file.stat().st_mtime
+        except OSError:
+            lock_age = None
+        if lock_age is not None and lock_age < _RUN_OUTPUT_FRESH_SECONDS:
+            return True, (f"active run lock heartbeat {int(lock_age)}s old "
+                          "— a nightly production run is IN FLIGHT")
 
     newest_output: tuple[float, str] | None = None
     prod_runs = root / "runs" / "production"

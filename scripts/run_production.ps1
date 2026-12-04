@@ -121,6 +121,27 @@ function Write-Evidence {
     }
     $ev | ConvertTo-Json -Depth 6 | Set-Content $EvFile -Encoding utf8
     Copy-Item $EvFile (Join-Path $OutRoot "acceptance_evidence.json") -Force
+    Touch-RunLock
+}
+
+# ---- run lock (M7, release-freeze round): the ops-vs-tests mutex -----------
+# The publication wait can hold a run for HOURS with zero file writes —
+# mtime-based active-run detection goes blind exactly there. The lock is
+# created before any operational stage and heartbeat-touched in the wait
+# loop and at every stage/evidence boundary. It is NEVER deleted:
+# staleness (>30 min without a heartbeat) is what marks the run idle.
+# Task-vs-task overlap stays covered by the scheduler's IgnoreNew; this
+# lock covers run-vs-testsuite (tests/conftest.py refuses to start a
+# pytest session while the lock is fresh — tests/helpers_production_guard.py).
+$LockFile = Join-Path $OutRoot "active_run.lock"
+function Touch-RunLock {
+    New-Item -ItemType Directory -Force $OutRoot | Out-Null
+    [ordered]@{
+        pid = $PID
+        host = $env:COMPUTERNAME
+        started_utc = $ExecutionStartedAt
+        heartbeat_utc = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+    } | ConvertTo-Json | Set-Content $LockFile -Encoding utf8
 }
 
 function Add-Stage {
@@ -129,6 +150,7 @@ function Add-Stage {
                 log = (Join-Path $LogDir "$Name.log") }
     if ($Reason) { $entry.reason = $Reason }
     $S.stages[$Name] = $entry
+    Touch-RunLock
 }
 
 # ConvertFrom-Json auto-converts ISO-8601 strings into [datetime] and
@@ -262,6 +284,10 @@ if ($VerifyOnly) {
     exit 0
 }
 
+# the lock exists only for OPERATIONAL runs — a -VerifyOnly check is not
+# a run and must leave zero writes behind
+Touch-RunLock
+
 # ---- authorization gate BEFORE anything runs (§2) --------------------------
 $auth = Test-AuthorizationScope $Target
 if (-not $auth.ok) {
@@ -305,6 +331,7 @@ Write-Evidence
 # the task's P1DT6H ExecutionTimeLimit, not by any in-script bound)
 while ((UtcNow).Date -eq $Target -and (UtcNow) -lt $targetCloseUtc) {
     Write-Host "[production] waiting for $((Get-Date $targetCloseUtc).ToString('yyyy-MM-dd HH:mm')) UTC (target session close + publication; bounded by the task's P1DT6H execution limit)"
+    Touch-RunLock
     Start-Sleep -Seconds 900
 }
 Write-Evidence

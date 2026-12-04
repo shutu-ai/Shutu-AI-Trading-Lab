@@ -71,6 +71,23 @@ def test_stage_exit_codes_are_captured_into_evidence():
         "the null-prone legacy field is gone"
 
 
+def test_publication_wait_heartbeat_touches_the_run_lock():
+    """M7 (release-freeze round): the publication wait is the long silent
+    window — up to hours of 900 s sleeps with zero file writes, exactly
+    where the mtime-based active-run detection goes blind. The run-lock
+    heartbeat must be touched INSIDE the wait loop so the conftest gate
+    stays live through it. The wait cannot be exercised live (a real
+    900 s sleep per iteration), so this is pinned by code contract."""
+    code = _script_code()
+    start = code.find("while ((UtcNow).Date -eq $Target")
+    assert start != -1, "the publication-wait loop must stay defined"
+    end = code.find("\n}", start)
+    assert end != -1, "unterminated publication-wait loop"
+    loop_body = code[start:end]
+    assert "Touch-RunLock" in loop_body, \
+        "the wait loop must heartbeat the run-lock (M7 mutex coverage)"
+
+
 def test_current_data_authorized_set_only_after_scope_check():
     """Readiness-gate §2 ordering pin: the signed environment may be set
     ONLY after the operator record's scope was verified (index of the
