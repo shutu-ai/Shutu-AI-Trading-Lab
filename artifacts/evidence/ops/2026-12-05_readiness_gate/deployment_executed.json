@@ -1,0 +1,11 @@
+{
+  "deployed_at_utc": "2026-12-04T17:59:50Z",
+  "before_sha256": "0D687D0999DC7C18FE78F846D06BB979B700B7A9256A8793AF90A5A06FCA27AF",
+  "after_sha256": "881AC921E159F41F79DFBDC6032E2E3FD642D4AA66D618AB3349BA3106F292B5",
+  "canonical_sha256": "881AC921E159F41F79DFBDC6032E2E3FD642D4AA66D618AB3349BA3106F292B5",
+  "match": true,
+  "backup_in_evidence": "run_production.deployed_before_readiness_gate.ps1",
+  "verify_only_exit": 0,
+  "verify_only_note": "re-run against the DEPLOYED path; no network, no writes",
+  "scheduler_state": "STILL DISABLED — re-enable is the operator's signed step"
+}
