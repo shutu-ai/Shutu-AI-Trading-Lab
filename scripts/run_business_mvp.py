@@ -251,11 +251,20 @@ def _run_daily(args: argparse.Namespace, config: BusinessConfig) -> int:
         ai_provider = (f"REAL:DEEPSEEK:{activation.model} "
                        f"(budget=${activation.budget_usd}, "
                        f"cap={activation.max_calls} calls)")
-    workflow = DailyWorkflow.open(
-        config=config, snapshot_dir=Path(args.snapshot_dir),
-        state_dir=Path(args.state_dir),
-        info_file=Path(args.info_file) if args.info_file else None,
-        llm_client=llm_client, llm_version=llm_version)
+    try:
+        workflow = DailyWorkflow.open(
+            config=config, snapshot_dir=Path(args.snapshot_dir),
+            state_dir=Path(args.state_dir),
+            info_file=Path(args.info_file) if args.info_file else None,
+            llm_client=llm_client, llm_version=llm_version)
+    except DailyWorkflowHalt as exc:
+        # a HALT can surface at OPEN too (latched state / reload
+        # reconciliation failure) — same operator-decision contract
+        print(f"HALT: {exc}", file=sys.stderr)
+        print("  operator decision required: inspect the state dir, "
+              "resolve, then restart (HALT is latched in the state file).",
+              file=sys.stderr)
+        return 4
     try:
         result = workflow.run_daily_cycle(asof=asof)
     except DailyWorkflowHalt as exc:
