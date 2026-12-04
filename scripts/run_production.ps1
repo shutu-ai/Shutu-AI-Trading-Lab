@@ -88,7 +88,8 @@ $S = @{
     decision_asof = ""; information_available_at = ""; availability_basis = ""
     market_data_cutoff = $null; pending_execution_session = $null
     sessions_decided = @(); auth_ref = $null; info_status = "NONE"
-    business_result = $null; stages = [ordered]@{}
+    business_result = $null; learning_verdict = $null
+    failed_optional_stages = @(); stages = [ordered]@{}
 }
 
 function Write-Evidence {
@@ -109,6 +110,8 @@ function Write-Evidence {
         sessions_decided = $S.sessions_decided
         stages = $S.stages
         business_result = $S.business_result
+        learning_verdict = $S.learning_verdict
+        failed_optional_stages = $S.failed_optional_stages
         info_status = $S.info_status
         authorization_ref = $S.auth_ref
         run_dir = $RunDir
@@ -319,6 +322,19 @@ $rcUpdate = Invoke-Stage "update" $false @(
     "--calendar-config", $CalendarConfig)
 if ($rcUpdate -ne 0) { Abort "update" $rcUpdate "UPDATE_FAILED" }
 
+# data-not-published honesty (§3.5/§4): the vendor answered OK but
+# delivered ZERO rows for the target session — abort before anything
+# downstream consumes an unchanged view as if it were fresh
+$mPath = Join-Path $UpdateDir "update_manifest.json"
+if (Test-Path $mPath) {
+    $mRaw = Get-Content $mPath -Raw
+    $rowCount = 0
+    foreach ($m in [regex]::Matches($mRaw, '"row_count"\s*:\s*(\d+)')) {
+        $rowCount += [int]$m.Groups[1].Value
+    }
+    if ($rowCount -eq 0) { Abort "update" 0 "NO_BARS_FOR_TARGET_SESSION" }
+}
+
 # ---- verified merge (CRITICAL) ---------------------------------------------
 $MergedDir = Join-Path $DataRoot "merged\production_$Stamp"
 $rcMerge = Invoke-Stage "merge" $false @(
@@ -350,6 +366,7 @@ if ($rcInfo -eq 0 -and (Test-Path $InfoFile)) {
 # ---- decision cycles (§3): NORMAL = one cycle at the real UtcNow frame;
 # CATCHUP = every unprocessed session oldest-first at its BOUNDED frame.
 $targetSummaryDir = $null
+$allSessions = @()
 if ($S.run_mode -eq "CATCHUP") {
     $listOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
         --snapshot-dir $MergedDir --calendar-config $CalendarConfig --list-sessions
@@ -382,15 +399,16 @@ if ($S.run_mode -eq "CATCHUP") {
         $boundedBasis = Get-JsonStringField "$boundedOut" "availability_basis"
         if (-not $boundedAsof) { Abort "bounded_asof_$sIso" 2 "BOUNDED_ASOF_UNPARSABLE" }
         $sOut = Join-Path $RunDir "sessions\$sIso"
-        $rcCycle = Invoke-Stage "daily_cycle_$sIso" $false @(
+        $cycleArgv = @(
             (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
             "--mode", "daily", "--asof", $boundedAsof,
             "--snapshot-dir", $MergedDir,
-            "--state-dir", $StateDir, "--output-dir", $sOut,
-            @($InfoArgs),
+            "--state-dir", $StateDir, "--output-dir", $sOut
+        ) + $InfoArgs + @(
             "--llm-activation", $ACTIVATION,
             "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
             "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
+        $rcCycle = Invoke-Stage "daily_cycle_$sIso" $false $cycleArgv
         if ($rcCycle -ne 0) { Abort "daily_cycle_$sIso" $rcCycle "CYCLE_FAILED" }
         $S.sessions_decided += $sIso
         if ($sIso -eq $TargetIso) {
@@ -408,18 +426,26 @@ if ($S.run_mode -eq "CATCHUP") {
     $S.decision_asof = $Asof
     $S.information_available_at = $Asof
     $sOut = Join-Path $RunDir "sessions\$TargetIso"
-    $rcCycle = Invoke-Stage "daily_cycle" $false @(
+    $cycleArgv = @(
         (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
         "--mode", "daily", "--asof", $Asof,
         "--snapshot-dir", $MergedDir,
-        "--state-dir", $StateDir, "--output-dir", $sOut,
-        @($InfoArgs),
+        "--state-dir", $StateDir, "--output-dir", $sOut
+    ) + $InfoArgs + @(
         "--llm-activation", $ACTIVATION,
         "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
         "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
+    $rcCycle = Invoke-Stage "daily_cycle" $false $cycleArgv
     if ($rcCycle -ne 0) { Abort "daily_cycle" $rcCycle "CYCLE_FAILED" }
     $S.sessions_decided += $TargetIso
     $targetSummaryDir = $sOut
+    # session list for the pending-execution field (best-effort here:
+    # the catch-up branch is the one whose correctness depends on it)
+    $listOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+        --snapshot-dir $MergedDir --calendar-config $CalendarConfig --list-sessions
+    if ($LASTEXITCODE -eq 0) {
+        try { $allSessions = @(($listOut | ConvertFrom-Json).sessions) } catch {}
+    }
 }
 
 # ---- business result from the target session's summary (§4) ----------------
@@ -444,6 +470,15 @@ if (Test-Path $summaryPath) {
         $S.business_result = @{ error = "SUMMARY_UNPARSABLE" }
     }
 }
+# a PENDING decision names its fill session: the next snapshot session
+# strictly after the decision session (the workflow executes it there)
+$decisionStatus = [string]$S.business_result.decision_status
+if ($decisionStatus -eq "PENDING" -and @($allSessions).Count -gt 0) {
+    $nextFill = @($allSessions |
+        Where-Object { [datetime]::Parse($_).Date -gt $Target } |
+        Select-Object -First 1)
+    $S.pending_execution_session = if ($nextFill) { [string]$nextFill[0] } else { $null }
+}
 Write-Evidence
 
 # ---- fixed-strategy shadow accounts (OPTIONAL) ------------------------------
@@ -459,6 +494,14 @@ $rcLearning = Invoke-Stage "learning_trigger" $true @(
     "--snapshot-dir", $MergedDir,
     "--today", $TargetIso,
     "--state-dir", (Join-Path $StateRoot "learning"))
+# the trigger's verdict (DUE / NOT_DUE / idempotent no-op) is a business
+# FACT recorded in the evidence — never a pass/fail signal by itself
+$learningLog = Join-Path $LogDir "learning_trigger.log"
+if (Test-Path $learningLog) {
+    $m = [regex]::Match((Get-Content $learningLog -Raw),
+        '"verdict"\s*:\s*"([^"]+)"')
+    if ($m.Success) { $S.learning_verdict = $m.Groups[1].Value }
+}
 
 # ---- learning_blend shadow (OPTIONAL) ---------------------------------------
 $rcBlend = Invoke-Stage "learning_blend_shadow" $true @(
@@ -475,17 +518,46 @@ Write-Evidence
 
 # ---- idempotency replay (OPTIONAL): same target frame, same state ----------
 $ReplayDir = Join-Path $RunDir "replay"
-$rcReplay = Invoke-Stage "idempotent_replay" $true @(
+$replayArgv = @(
     (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
     "--mode", "daily", "--asof", $S.decision_asof,
     "--snapshot-dir", $MergedDir,
-    "--state-dir", $StateDir, "--output-dir", $ReplayDir,
-    @($InfoArgs),
+    "--state-dir", $StateDir, "--output-dir", $ReplayDir
+) + $InfoArgs + @(
     "--llm-activation", $ACTIVATION,
     "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
     "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
+$rcReplay = Invoke-Stage "idempotent_replay" $true $replayArgv
 
-$S.status = "COMPLETED"; $S.exit = 0
+# ---- final status per the declared contract (§4): never unconditional ------
+# COMPLETED needs every invoked stage exit 0 AND an idempotent replay;
+# any optional-stage failure (or a replay that is NOT a replay) -> PARTIAL.
+$replayNotIdempotent = $false
+if ($rcReplay -eq 0) {
+    $replaySummary = Join-Path $ReplayDir "summary.json"
+    if (Test-Path $replaySummary) {
+        if ((Get-Content $replaySummary -Raw) -match '"idempotent_replay"\s*:\s*false') {
+            $replayNotIdempotent = $true
+        }
+    } else {
+        $replayNotIdempotent = $true   # a replay must produce its summary
+    }
+}
+if ($replayNotIdempotent -and $S.stages["idempotent_replay"]) {
+    $S.stages["idempotent_replay"].reason = "REPLAY_NOT_IDEMPOTENT"
+}
+$failedOptional = @()
+foreach ($k in @($S.stages.Keys)) {
+    $e = $S.stages[$k]
+    if ($e.optional -and $e.exit -ne 0) { $failedOptional += $k }
+}
+if ($replayNotIdempotent) { $failedOptional += "idempotent_replay" }
+if ($failedOptional.Count -gt 0) {
+    $S.status = "PARTIAL"; $S.exit = 7
+    $S.failed_optional_stages = $failedOptional
+} else {
+    $S.status = "COMPLETED"; $S.exit = 0
+}
 Write-Evidence
-Write-Host "[production] DONE ($($S.run_mode), target $TargetIso) — evidence in $EvFile"
-exit 0
+Write-Host "[production] DONE ($($S.status), $($S.run_mode), target $TargetIso) — evidence in $EvFile"
+exit $S.exit
