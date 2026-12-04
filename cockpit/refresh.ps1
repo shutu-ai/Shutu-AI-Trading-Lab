@@ -33,15 +33,37 @@ try {
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
     $info = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop
     $action = @($task.Actions)[0]
+    # LogonType spelling is edition-dependent (pwsh CIM renders
+    # "Interactive", WinPS 5.1 renders "InteractiveToken" — same scheduler
+    # fact). Normalize to the task-XML vocabulary via the numeric enum so
+    # the snapshot (and the page's unattended disclosure) is stable.
+    $LogonMap = @{ 0 = "None"; 1 = "Password"; 2 = "S4U"
+                   3 = "InteractiveToken"; 4 = "Group"; 5 = "ServiceAccount" }
+    $lt = [int]$task.Principal.LogonType
+    $logonType = if ($LogonMap.ContainsKey($lt)) { $LogonMap[$lt] }
+                 else { [string]$task.Principal.LogonType }
+    # Honesty (readiness-gate): a task that is not Enabled never fires —
+    # Get-ScheduledTaskInfo still reports the STORED NextRunTime, which
+    # would be stale. Null it and say why.
+    $nextRunTime = $null
     $nextIso = $null
-    if ($info.NextRunTime) {
-        try { $nextIso = ([DateTime]$info.NextRunTime).ToString("yyyy-MM-ddTHH:mm:ss") } catch { $nextIso = $null }
+    $nextRunNote = ""
+    if ("$($task.State)" -eq "Enabled") {
+        $nextRunTime = [string]$info.NextRunTime
+        if ($nextRunTime) {
+            try { $nextIso = ([DateTime]$nextRunTime).ToString("yyyy-MM-ddTHH:mm:ss") } catch { $nextIso = $null }
+        }
+        $nextRunNote = "derived from Get-ScheduledTaskInfo (task Enabled)"
+    } else {
+        $nextRunNote = ("task State={0} — scheduler will not fire; stored " +
+                        "NextRunTime nulled as stale") -f $task.State
     }
     $snap = [ordered]@{
         task_name     = $TaskName
         status        = [string]$task.State
-        next_run_time = [string]$info.NextRunTime
+        next_run_time = $nextRunTime
         next_run_iso  = $nextIso
+        next_run_note = $nextRunNote
         last_run_time = [string]$info.LastRunTime
         last_result   = [string]$info.LastTaskResult
         task_to_run   = (@($action.Execute) + @($action.Arguments) -join " ").Trim()
@@ -49,7 +71,7 @@ try {
         # (P0-4 verification facts — verbatim scheduler metadata, never
         # inferred)
         principal_id  = [string]$task.Principal.UserId
-        logon_type    = [string]$task.Principal.LogonType
+        logon_type    = $logonType
         run_level     = [string]$task.Principal.RunLevel
         start_when_available = [bool]$task.Settings.StartWhenAvailable
         execution_time_limit = [string]$task.Settings.ExecutionTimeLimit

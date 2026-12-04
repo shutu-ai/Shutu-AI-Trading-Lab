@@ -87,8 +87,34 @@ def test_local_schedule_snapshot_carries_identity_fields():
                   "multiple_instances", "trigger_type", "trigger_start",
                   "query_utc", "next_run_iso"):
         assert field in snap, f"snapshot missing {field}"
-    assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$",
-                    str(snap["next_run_iso"]))
     assert snap["logon_type"] == "InteractiveToken", \
         "disclosed honestly: the unattended task requires a logged-on user"
     assert snap["start_when_available"] is True
+    # next_run_iso is ISO only while the task can actually fire; the
+    # Disabled branch (nulls + note) is pinned by
+    # test_disabled_task_snapshot_never_advertises_a_next_run
+    if str(snap.get("status")) != "Disabled":
+        assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$",
+                        str(snap["next_run_iso"]))
+
+
+def test_disabled_task_snapshot_never_advertises_a_next_run():
+    """Readiness-gate §2: while the task is Disabled it never fires, so
+    the snapshot must null the next-run fields (the stored value would
+    be stale) and carry the explanatory note."""
+    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    if str(snap.get("status")) != "Disabled":
+        assert pytest_approx_enabled_snapshot(snap), \
+            "enabled snapshot must carry a real ISO next-run"
+        return
+    assert snap.get("next_run_iso") is None, \
+        "Disabled task: next_run_iso must be null (stale stored value)"
+    assert snap.get("next_run_time") is None, \
+        "Disabled task: next_run_time must be null (stale stored value)"
+    assert snap.get("next_run_note"), \
+        "Disabled task: snapshot must explain why the next run is null"
+
+
+def pytest_approx_enabled_snapshot(snap) -> bool:
+    iso = str(snap.get("next_run_iso") or "")
+    return bool(re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$", iso))

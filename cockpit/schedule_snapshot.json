@@ -1,19 +1,20 @@
 {
   "task_name": "ShutuDailyRun",
-  "status": "Ready",
-  "next_run_time": "12/5/2026 6:30:00 AM",
-  "next_run_iso": "2026-12-05T06:30:00",
-  "last_run_time": "11/30/1999 12:00:00 AM",
+  "status": "Disabled",
+  "next_run_time": null,
+  "next_run_iso": null,
+  "next_run_note": "task State=Disabled — scheduler will not fire; stored NextRunTime nulled as stale",
+  "last_run_time": "11/30/1999 00:00:00",
   "last_result": "267011",
   "task_to_run": "pwsh.exe -File C:\\shutu\\runs\\run_production.ps1",
-  "principal_id": "S-1-5-21-321902527-393976468-2775259901-1001",
+  "principal_id": "jabin",
   "logon_type": "InteractiveToken",
-  "run_level": "LeastPrivilege",
+  "run_level": "Limited",
   "start_when_available": true,
   "execution_time_limit": "P1DT6H",
   "multiple_instances": "IgnoreNew",
   "trigger_type": "MSFT_TaskDailyTrigger",
   "trigger_start": "2026-12-04T06:30:00+02:00",
-  "query_utc": "2026-12-04T13:00:45Z",
-  "query_source": "Get-ScheduledTask (cockpit/refresh.ps1 fields; queried via WinPS 5.1 - pwsh harness spawn unavailable this session)"
+  "query_utc": "2026-12-04T14:15:23Z",
+  "query_source": "Get-ScheduledTask (cockpit/refresh.ps1)"
 }

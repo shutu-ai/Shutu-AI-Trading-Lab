@@ -1031,6 +1031,59 @@ def test_schedule_missing_snapshot_is_unknown_not_installed(tmp_path):
     assert "不虚构安装状态" in sc
 
 
+def test_schedule_disabled_shows_disabled_not_green_next_run(tmp_path):
+    """Directive §2 (readiness gate): while the task is Disabled the page
+    must present the disabled state honestly — the hero chip names it and
+    the schedule block explains a disabled task never fires."""
+    make_full_fixture_tree(tmp_path)
+    make_schedule_snapshot(
+        tmp_path / "cockpit" / "schedule_snapshot.json",
+        status="Disabled", next_run_time=None, next_run_iso=None)
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    hero = _section_html(html, "hero")
+    assert "已禁用" in hero, "hero next-run chip must name the disabled state"
+    assert "won't fire" in hero or "不会触发" in hero
+    sc = _section_html(html, "schedule")
+    assert "已禁用" in sc
+    assert "不会触发" in sc, "next-run row must explain a disabled task never fires"
+
+
+def test_schedule_disabled_ignores_stale_stored_next_run(tmp_path):
+    """Get-ScheduledTaskInfo reports the STORED NextRunTime even for a
+    Disabled task; the page must not present it as a pending firing
+    (no green ok chip, no next-run instant in the hero)."""
+    make_full_fixture_tree(tmp_path)
+    make_schedule_snapshot(
+        tmp_path / "cockpit" / "schedule_snapshot.json",
+        status="Disabled")   # next_run_* left at the stale fixture defaults
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    hero = _section_html(html, "hero")
+    assert "已禁用" in hero
+    assert "2026-12-05T06:30:00" not in hero, \
+        "stale stored NextRunTime must not surface as the hero next-run"
+    sc = _section_html(html, "schedule")
+    assert "已禁用" in sc
+
+
+def test_logon_disclosure_accepts_pwsh_interactive_rendering(tmp_path):
+    """pwsh renders the CIM LogonType enum as 'Interactive'; WinPS 5.1
+    renders 'InteractiveToken'. The unattended-boundary disclosure must
+    not depend on which edition wrote the snapshot."""
+    make_full_fixture_tree(tmp_path)
+    snap_path = tmp_path / "cockpit" / "schedule_snapshot.json"
+    make_schedule_snapshot(snap_path)
+    payload = json.loads(snap_path.read_text(encoding="utf-8"))
+    payload["logon_type"] = "Interactive"
+    snap_path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    sc = _section_html(html, "schedule")
+    assert "锁定屏幕可" in sc, \
+        "InteractiveToken disclosure must fire for the pwsh rendering too"
+
+
 # ---------------------------------------------------------------------------
 # 8. P0-8: admission markers preserved verbatim
 # ---------------------------------------------------------------------------

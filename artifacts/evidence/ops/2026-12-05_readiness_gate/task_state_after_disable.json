@@ -1,0 +1,8 @@
+{
+  "query_utc": "2026-12-04T14:09:31Z",
+  "state_after": "Disabled",
+  "next_run_time": "12/05/2026 06:30:00",
+  "last_task_result": "267011",
+  "definition_retained": true,
+  "action_unchanged": "pwsh.exe -File C:\\shutu\\runs\\run_production.ps1"
+}

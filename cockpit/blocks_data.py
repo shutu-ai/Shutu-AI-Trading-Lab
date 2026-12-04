@@ -69,10 +69,15 @@ def build_hero(src: dict) -> str:
     max_calls = (totals or {}).get("max_calls")
 
     next_run = None
+    snap_status = ""
     if st_snap == "OK" and isinstance(snap, dict):
-        next_run = snap.get("next_run_iso") \
-            or normalize_schtasks_date(snap.get("next_run_time")) \
-            or snap.get("next_run_time")
+        snap_status = str(snap.get("status") or "")
+        # a Disabled task never fires: the stored NextRunTime is stale —
+        # readiness-gate honesty (never present it as a pending firing)
+        if snap_status != "Disabled":
+            next_run = snap.get("next_run_iso") \
+                or normalize_schtasks_date(snap.get("next_run_time")) \
+                or snap.get("next_run_time")
 
     decision = str(record.get("decision_status") or "NONE")
     first_shadow = sorted(accounts)[0] if accounts else None
@@ -100,9 +105,14 @@ def build_hero(src: dict) -> str:
                  sub=f"train_end {(reg or {}).get('last_train_end')}" if reg else "",
                  kind="ok" if last_v else "ns"),
         kpi_card("下次计划运行",
-                 next_run or UNKNOWN,
-                 sub="schtasks 快照（本地时区）" if next_run else "快照缺失——见调度区",
-                 kind="ok" if next_run else "unk"),
+                 ("已禁用（不会触发）" if snap_status == "Disabled"
+                  else next_run or UNKNOWN),
+                 sub=("调度已停用——等待操作者重新启用审批"
+                      if snap_status == "Disabled"
+                      else "schtasks 快照（本地时区）" if next_run
+                      else "快照缺失——见调度区"),
+                 kind=("warn" if snap_status == "Disabled"
+                       else "ok" if next_run else "unk")),
     ]
     body = '<div class="kpi-row">' + "".join(kpis) + "</div>"
     ev = [
@@ -261,16 +271,22 @@ def build_schedule(src: dict) -> str:
     ]
     body = ""
     installed = st_snap == "OK" and isinstance(snap, dict) and snap.get("task_name")
+    disabled = installed and str(snap.get("status")) == "Disabled"
     next_run_raw = None
     if installed:
-        next_run_raw = snap.get("next_run_time")
-        next_iso = normalize_schtasks_date(next_run_raw)
+        # a Disabled task never fires: mark the stored NextRunTime inert
+        # instead of presenting a stale instant as a pending firing
+        next_run_raw = None if disabled else snap.get("next_run_time")
+        next_iso = None if disabled else normalize_schtasks_date(next_run_raw)
         body += state_trio(exists=True, latest=None, success=None,
                            extra=chip(f"INSTALLED {snap.get('task_name')}", "ok")
                            + chip(f"状态 {snap.get('status')}", status_kind(str(snap.get('status')))))
         body += kv_rows([
-            ("Next Run（schtasks 原值）", esc(next_run_raw)),
-            ("Next Run（ISO 复述）", esc(next_iso) if next_iso else UNKNOWN),
+            ("Next Run（schtasks 原值）",
+             "N/A（已禁用——不会触发）" if disabled else esc(next_run_raw)),
+            ("Next Run（ISO 复述）",
+             "N/A（已禁用）" if disabled
+             else (esc(next_iso) if next_iso else UNKNOWN)),
             ("任务状态", chip(str(snap.get("status")), status_kind(str(snap.get("status"))))),
             ("TaskToRun", f"<span class='mono'>{esc(snap.get('task_to_run'))}</span>"),
             ("查询时间（UTC）", f"<span class='mono'>{esc(snap.get('query_utc'))}</span>"),
@@ -299,7 +315,11 @@ def build_schedule(src: dict) -> str:
             body += kv_rows([
                 (labels.get(k, k), f"<span class='mono'>{esc(str(snap.get(k)))}</span>")
                 for k in identity_fields])
-            if str(snap.get("logon_type")) == "InteractiveToken":
+            # pwsh renders the CIM enum as "Interactive"; WinPS 5.1 as
+            # "InteractiveToken" — same scheduler fact, edition-dependent
+            # spelling. The unattended disclosure must not depend on which
+            # edition wrote the snapshot.
+            if str(snap.get("logon_type")) in ("InteractiveToken", "Interactive"):
                 body += ("<p class='note'>InteractiveToken：任务仅在注册用户"
                          "处于登录状态时运行（锁定屏幕可、注销不可）——无人值守"
                          "需保持登录，注销夜的触发将不执行（如实披露）。</p>")
