@@ -1,0 +1,835 @@
+# AUTH-C production daily run (unattended). Date-AGNOSTIC: the target
+# trading day is derived EVERY run from the latest snapshot + supplied
+# calendar (scripts/next_trading_day.py) — no hardcoded dates.
+#
+# RELEASE FREEZE (M9, 2026-12-05 round): formal scheduling runs a
+# FROZEN git worktree — `git worktree add --detach C:\shutu\ops_repo
+# <accepted-sha>` — and the task action executes THIS script FROM that
+# worktree with -ExpectedRepoSha <sha>. RepoRoot then resolves to the
+# worktree itself (script-relative default below), the freeze gate
+# refuses any HEAD/worktree drift before a stage runs, and cockpit
+# output lands in <StateRoot>\cockpit (never inside the frozen tree).
+# The old copy-deploy to C:\shutu\runs\run_production.ps1 is retired
+# (AUTH_C_ENABLEMENT_PACKAGE.md carries the freeze deployment steps).
+# Chain: update (AUTH-A counter) -> verified merge -> Fed fetch -> daily
+# cycle (real LLM) -> fixed shadows -> learning trigger + learning_blend
+# shadow -> idempotency re-run -> Cockpit refresh -> evidence.
+#
+# 2026-12-04 fixes (final-acceptance repair, evidence:
+# artifacts/evidence/ops/2026-12-04_final_acceptance_repair/):
+# 1. CATCH-UP: the old guard no-op'ed on UtcNow.Date -ne $Target, so a
+#    PAST target (missed session) could never self-heal — every later
+#    firing exited 0 forever. Now: future target -> no-op (weekend before
+#    a Monday target), past target -> run the catch-up immediately.
+# 2. EVIDENCE: $CycleExit was referenced but never assigned, so
+#    acceptance_evidence.json reported cycle_exit: null. Captured now.
+# 3. HONESTY: the publication-wait comment claimed a 12h bound; the loop
+#    is bounded by the task's ExecutionTimeLimit (P1DT6H). Stated as such.
+#
+# 2026-12-05 readiness-gate fixes (P0, evidence:
+# artifacts/evidence/ops/2026-12-05_readiness_gate/):
+# 4. TEMPORAL SEMANTICS (§3): the decision cycle no longer runs at the
+#    firing wall clock. Catch-up firings run EVERY unprocessed session
+#    oldest-first at that session's BOUNDED decision asof
+#    (next_trading_day.py --session: max(prev-bar availability,
+#    ET-midnight)), so a backfilled decision sees exactly the target
+#    session's information frame (late-fetched info events are excluded
+#    by the workflow's max(available,received)<=asof PIT gate). Data
+#    collection stays ONE session per run (AUTH-A pacing unchanged).
+#    Same-day firings keep the real UtcNow frame.
+# 5. AUTHORIZATION BINDING (§2): CURRENT_DATA_AUTHORIZED=SIGNED is set
+#    ONLY after the operator's continuous record is verified value-blind
+#    against the target (kind/symbols/window/per-day budget). Any miss
+#    BLOCKs (exit 5) before any stage runs.
+# 6. PER-CYCLE EVIDENCE (§5): per-stamp
+#    evidence/acceptance_evidence_<stamp>.json rewritten after every
+#    stage (a crash leaves the last completed stage recorded), plus the
+#    compat copy acceptance_evidence.json for discovery. Business
+#    result (from the cycle summary) travels with the exit codes.
+# 7. TEST SEAMS: -SecretsDir/-LlmStateDir/-Python redirect every
+#    external touchpoint; -NowUtc injects the clock (the ONLY time
+#    source is UtcNow) so offline scenario tests are deterministic.
+param(
+    [switch]$VerifyOnly,
+    [string]$RepoRoot = "",
+    [string]$SnapshotBase = "",
+    [string]$DataRoot = "C:\shutu\data",
+    [string]$StateDir = "C:\shutu\state\daily_r4",
+    [string]$StateRoot = "C:\shutu\state",
+    [string]$OutRoot = "C:\shutu\runs\production",
+    [string]$SecretsDir = "C:\shutu\secrets",
+    [string]$LlmStateDir = "C:\shutu\state\llm",
+    [string]$Python = "",
+    [string]$ExpectedRepoSha = "",
+    [datetime]$NowUtc = [datetime]::MinValue
+)
+$ErrorActionPreference = "Continue"
+# M9 (release-freeze round): RepoRoot resolves SCRIPT-RELATIVE — the
+# frozen ops worktree (a detached `git worktree` at the accepted SHA)
+# runs its OWN copy of this script, so formal scheduling never depends
+# on the dev worktree. When the task action passes -ExpectedRepoSha,
+# the freeze gate below refuses any drift before a stage runs.
+# M6 (release-freeze round): a test context must never LOAD production
+# credentials — not even offline. PYTEST_CURRENT_TEST propagates to
+# child processes, so a pytest-spawned wrapper that still carries any
+# production-shaped root refuses HERE, before the secrets are sourced.
+# Production entry points (Task Scheduler) never run under pytest, so
+# the guard is invisible to the nightly flow.
+if ($env:PYTEST_CURRENT_TEST) {
+    $prodShaped = @($SecretsDir, $DataRoot, $StateDir, $StateRoot,
+                    $OutRoot, $LlmStateDir) |
+        Where-Object { $_ -like "C:\shutu*" -or $_ -like "C:/shutu*" }
+    if ($prodShaped.Count -gt 0) {
+        Write-Error ("TEST_CONTEXT_WITH_PRODUCTION_PATHS: refusing to run " +
+            "the wrapper from a test context with production-shaped roots " +
+            "($($prodShaped -join '; ')) — tests must point every root at a " +
+            "temporary sandbox and use an isolated SecretsDir (M6)")
+        exit 5
+    }
+}
+if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
+if (-not $Python) { $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe" }
+function UtcNow {
+    if ($NowUtc -ne [datetime]::MinValue) { $NowUtc.ToUniversalTime() }
+    else { (Get-Date).ToUniversalTime() }
+}
+. (Join-Path $SecretsDir "alpaca.env.ps1")
+if (Test-Path (Join-Path $SecretsDir "deepseek.env.ps1")) {
+    . (Join-Path $SecretsDir "deepseek.env.ps1")
+}
+
+$SYMBOLS = @("SPY", "QQQ")
+$BUDGET = 6
+$AUTH_RECORD = Join-Path $SecretsDir "continuous_data_authorization_record.json"
+$ACTIVATION = Join-Path $SecretsDir "provider_activation.yaml"
+$CalendarConfig = Join-Path $RepoRoot "configs\current_calendar.yaml"
+
+# ---- run identity + evidence infrastructure (§5/§6) -----------------------
+$ExecutionStartedAt = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+$Stamp = (UtcNow).ToString("yyyyMMdd_HHmmss")
+$RunDir = Join-Path $OutRoot "daily_cycle_$Stamp"
+$EvDir = Join-Path $OutRoot "evidence"
+$EvFile = Join-Path $EvDir "acceptance_evidence_$Stamp.json"
+$LogDir = Join-Path $RunDir "logs"
+
+$S = @{
+    status = "RUNNING"; exit = 0; run_mode = "NORMAL"; target = ""
+    decision_asof = ""; information_available_at = ""; availability_basis = ""
+    market_data_cutoff = $null; pending_execution_session = $null
+    sessions_decided = @(); auth_ref = $null; info_status = "NONE"
+    business_result = $null; learning_verdict = $null
+    shadow_sessions = @(); learning_blend_sessions = @()
+    failed_optional_stages = @(); stages = [ordered]@{}
+}
+
+function Write-Evidence {
+    New-Item -ItemType Directory -Force $EvDir, $OutRoot | Out-Null
+    $gitSha = $null
+    try { $gitSha = (& git -C $RepoRoot rev-parse --short HEAD) } catch {}
+    $ev = [ordered]@{
+        status = $S.status
+        exit_code = $S.exit
+        run_mode = $S.run_mode
+        target_session = $S.target
+        execution_started_at = $ExecutionStartedAt
+        decision_asof = $S.decision_asof
+        information_available_at = $S.information_available_at
+        availability_basis = $S.availability_basis
+        market_data_cutoff = $S.market_data_cutoff
+        pending_execution_session = $S.pending_execution_session
+        sessions_decided = $S.sessions_decided
+        shadow_sessions = $S.shadow_sessions
+        learning_blend_sessions = $S.learning_blend_sessions
+        stages = $S.stages
+        business_result = $S.business_result
+        learning_verdict = $S.learning_verdict
+        failed_optional_stages = $S.failed_optional_stages
+        info_status = $S.info_status
+        authorization_ref = $S.auth_ref
+        run_dir = $RunDir
+        production_git_sha = $gitSha
+        wrapper_schema = "acceptance_evidence_v2"
+        completed_at = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+    }
+    $ev | ConvertTo-Json -Depth 6 | Set-Content $EvFile -Encoding utf8
+    Copy-Item $EvFile (Join-Path $OutRoot "acceptance_evidence.json") -Force
+    Touch-RunLock
+}
+
+# ---- run lock (M7, release-freeze round): the ops-vs-tests mutex -----------
+# The publication wait can hold a run for HOURS with zero file writes —
+# mtime-based active-run detection goes blind exactly there. The lock is
+# created before any operational stage and heartbeat-touched in the wait
+# loop and at every stage/evidence boundary. It is NEVER deleted:
+# staleness (>30 min without a heartbeat) is what marks the run idle.
+# Task-vs-task overlap stays covered by the scheduler's IgnoreNew; this
+# lock covers run-vs-testsuite (tests/conftest.py refuses to start a
+# pytest session while the lock is fresh — tests/helpers_production_guard.py).
+$LockFile = Join-Path $OutRoot "active_run.lock"
+function Touch-RunLock {
+    New-Item -ItemType Directory -Force $OutRoot | Out-Null
+    [ordered]@{
+        pid = $PID
+        host = $env:COMPUTERNAME
+        started_utc = $ExecutionStartedAt
+        heartbeat_utc = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+    } | ConvertTo-Json | Set-Content $LockFile -Encoding utf8
+}
+
+function Add-Stage {
+    param([string]$Name, $Exit, [bool]$Optional, [string]$Reason = "")
+    $entry = @{ exit = $Exit; optional = $Optional
+                log = (Join-Path $LogDir "$Name.log") }
+    if ($Reason) { $entry.reason = $Reason }
+    $S.stages[$Name] = $entry
+    Touch-RunLock
+}
+
+# ConvertFrom-Json auto-converts ISO-8601 strings into [datetime] and
+# re-renders them in the machine's LOCAL timezone — a silent frame shift
+# for asof values. Strings that cross into argv/evidence are extracted
+# VERBATIM from the raw JSON text instead.
+function Get-JsonStringField {
+    param([string]$Text, [string]$Key)
+    $m = [regex]::Match($Text, '"' + $Key + '"\s*:\s*"([^"]*)"')
+    if ($m.Success) { return $m.Groups[1].Value }
+    $m = [regex]::Match($Text, '"' + $Key + '"\s*:\s*(-?\d+(?:\.\d+)?)')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return $null
+}
+
+function Invoke-Stage {
+    param([string]$Name, [bool]$Optional, [string[]]$StageArgv)
+    New-Item -ItemType Directory -Force $LogDir | Out-Null
+    Touch-RunLock   # stage START: a long stage must not blind the §7 gate
+    & $Python @StageArgv *> (Join-Path $LogDir "$Name.log")
+    $rc = $LASTEXITCODE
+    Add-Stage $Name $rc $Optional
+    return $rc
+}
+
+function Abort {
+    param([string]$Stage, $Exit, [string]$Reason)
+    Add-Stage $Stage $Exit $false $Reason
+    $S.status = "ABORTED"; $S.exit = 6
+    Write-Evidence
+    Write-Host "[production] ABORTED at $Stage ($Reason) — evidence: $EvFile"
+    exit 6
+}
+
+# ---- value-blind authorization binding (§2) -------------------------------
+# Reads ONLY the record's structure (kind / symbols / window / budgets /
+# authorization_ref) — never any key material, and the reason is echoed
+# without record values.
+function Test-AuthorizationScope {
+    param([datetime]$TargetDate)
+    if (-not (Test-Path $AUTH_RECORD)) {
+        return @{ ok = $false; reason = "AUTHORIZATION_RECORD_MISSING" }
+    }
+    try {
+        $rec = Get-Content $AUTH_RECORD -Raw | ConvertFrom-Json
+    } catch {
+        return @{ ok = $false; reason = "AUTHORIZATION_RECORD_UNREADABLE" }
+    }
+    if ("$($rec.kind)" -ne "continuous_trading_days") {
+        return @{ ok = $false; reason = "AUTH_KIND_NOT_CONTINUOUS" }
+    }
+    $scope = $rec.scope
+    foreach ($s in $SYMBOLS) {
+        if (@($scope.symbols) -notcontains $s) {
+            return @{ ok = $false; reason = "AUTH_SYMBOLS_NOT_COVERED" }
+        }
+    }
+    try {
+        $start = [datetime]::Parse("$($scope.start)").Date
+        $end = [datetime]::Parse("$($scope.end)").Date
+    } catch {
+        return @{ ok = $false; reason = "AUTH_SCOPE_DATES_UNPARSEABLE" }
+    }
+    if ($TargetDate -lt $start -or $TargetDate -gt $end) {
+        return @{ ok = $false; reason = "AUTH_SCOPE_NOT_COVERED" }
+    }
+    $perDay = 0
+    $parsed = [int]::TryParse("$($scope.per_trading_day_budget)", [ref]$perDay)
+    if (-not $parsed -or $perDay -lt $BUDGET) {
+        return @{ ok = $false; reason = "AUTH_BUDGET_INSUFFICIENT" }
+    }
+    return @{ ok = $true; ref = "$($rec.authorization_ref)" }
+}
+
+# ---- resolve the latest merged view as the base ----------------------------
+# pick by the manifest's actual window end (name sort is wrong —
+# "research_window..." > "forward_...")
+$mergedRoot = Join-Path $DataRoot "merged"
+$base = $null
+if (Test-Path $mergedRoot) {
+    $cand = Get-ChildItem $mergedRoot -Directory |
+        Where-Object { Test-Path (Join-Path $_.FullName "collection_manifest.json") } |
+        ForEach-Object {
+            $m = Get-Content (Join-Path $_.FullName "collection_manifest.json") -Raw |
+                ConvertFrom-Json
+            [pscustomobject]@{ dir = $_.FullName
+                               end = [datetime]::Parse($m.window.end) }
+        } | Sort-Object end -Descending | Select-Object -First 1
+    if ($cand) { $base = $cand.dir }
+}
+if (-not $base) { $base = Join-Path $DataRoot "merged\research_window_2020-07-27_2026-11-27" }
+
+# ---- derive the target session from real state -----------------------------
+$derivOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+    --snapshot-dir $base --calendar-config $CalendarConfig
+if ($LASTEXITCODE -ne 0 -or -not $derivOut) {
+    Write-Host "[production] REFUSED: cannot derive next session"
+    exit 5
+}
+try { $next = $derivOut | ConvertFrom-Json } catch {
+    Write-Host "[production] REFUSED: derivation output unparsable"
+    exit 5
+}
+if (-not $next.next_session) {
+    Write-Host "[production] REFUSED: cannot derive next session"
+    exit 5
+}
+$Target = [datetime]::Parse($next.next_session).Date
+$TargetIso = $Target.ToString("yyyy-MM-dd")
+$S.target = $TargetIso
+
+# ---- preflight (-VerifyOnly): the full unattended environment, NO network --
+# verifies the authorization scope too (§2) and invokes NO stage.
+if ($VerifyOnly) {
+    $freezeShaOk = $null
+    $freezeCleanOk = $null
+    if ($ExpectedRepoSha) {
+        $freezeSha = ""
+        $freezeStatus = @()
+        try {
+            $freezeSha = (& git -C $RepoRoot rev-parse --short HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0) { $freezeSha = "" }
+            $freezeStatus = @(& git -C $RepoRoot status --porcelain 2>$null)
+            if ($LASTEXITCODE -ne 0) { $freezeStatus = @("GIT_FAILED") }
+        } catch { $freezeStatus = @("GIT_FAILED") }
+        $freezeShaOk = ($freezeSha -eq $ExpectedRepoSha)
+        $freezeCleanOk = ($freezeStatus.Count -eq 0)
+    }
+    $checks = [ordered]@{
+        creds_env_names = ((Test-Path Env:APCA_API_KEY_ID) -and (Test-Path Env:APCA_API_SECRET_KEY))
+        creds_file = (Test-Path (Join-Path $SecretsDir "alpaca.env.ps1"))
+        python = (Test-Path $Python)
+        base_snapshot = (Test-Path "$base\collection_manifest.json")
+        auth_a_record = (Test-Path $AUTH_RECORD)
+        auth_b_activation = (Test-Path $ACTIVATION)
+        calendar = (Test-Path $CalendarConfig)
+        llm_state_dir_writable = $true
+        git_sha = (& git -C $RepoRoot rev-parse --short HEAD)
+    }
+    if ($null -ne $freezeShaOk) {
+        $checks.repo_sha_match = [bool]$freezeShaOk
+        $checks.repo_worktree_clean = [bool]$freezeCleanOk
+    }
+    $auth = Test-AuthorizationScope $Target
+    $checks.auth_scope_covers_target = [bool]$auth.ok
+    foreach ($k in $checks.Keys) { Write-Host "[preflight] $k = $($checks[$k])" }
+    if (-not $auth.ok) { Write-Host "[preflight] auth reason = $($auth.reason)" }
+    if ($checks.Values -contains $false) { exit 5 }
+    Write-Host "[preflight] PASS — target session: $TargetIso; no network sent"
+    exit 0
+}
+
+# the lock exists only for OPERATIONAL runs — a -VerifyOnly check is not
+# a run and must leave zero writes behind
+Touch-RunLock
+
+# ---- freeze gate (M9, release-freeze round) --------------------------------
+# When -ExpectedRepoSha is set, the run refuses unless RepoRoot is the
+# FROZEN release: HEAD equals the approved short SHA and the worktree is
+# CLEAN (git status --porcelain empty). Any drift — a pull, a checkout,
+# an edit left by Claude Code / Codex — BLOCKs before any stage runs:
+# formal operations run the approved code, never whatever the tree
+# happens to hold right now. The gate is RE-INVOKED after the same-day
+# publication wait (which parks the process unattended for up to ~14.75
+# hours): drift during that window must not execute under a frozen
+# evidence record.
+function Test-FreezeGate {
+    if (-not $ExpectedRepoSha) { return }
+    $freezeHead = ""
+    $freezeStatus = @()
+    $freezeGitOk = $true
+    try {
+        $freezeHead = (& git -C $RepoRoot rev-parse --short HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0) { $freezeGitOk = $false }
+        $freezeStatus = @(& git -C $RepoRoot status --porcelain 2>$null)
+        if ($LASTEXITCODE -ne 0) { $freezeGitOk = $false }
+    } catch { $freezeGitOk = $false }
+    $freezeShaOk = ($freezeHead -eq $ExpectedRepoSha)
+    $freezeCleanOk = ($freezeStatus.Count -eq 0)
+    if (-not ($freezeGitOk -and $freezeShaOk -and $freezeCleanOk)) {
+        $freezeReason = if (-not $freezeGitOk) { "REPO_UNREADABLE" }
+                        elseif (-not $freezeShaOk) { "REPO_SHA_MISMATCH" }
+                        else { "REPO_WORKTREE_DIRTY" }
+        Add-Stage "freeze_check" 5 $false $freezeReason
+        $S.status = "BLOCKED"; $S.exit = 5
+        Write-Evidence
+        Write-Host "[production] BLOCKED at freeze_check ($freezeReason; HEAD=$freezeHead expected=$ExpectedRepoSha) — evidence: $EvFile"
+        exit 5
+    }
+    Add-Stage "freeze_check" 0 $false
+}
+Test-FreezeGate
+
+# ---- authorization gate BEFORE anything runs (§2) --------------------------
+$auth = Test-AuthorizationScope $Target
+if (-not $auth.ok) {
+    Add-Stage "authorization" 5 $false $auth.reason
+    $S.status = "BLOCKED"; $S.exit = 5
+    Write-Evidence
+    Write-Host "[production] BLOCKED: $($auth.reason) — evidence: $EvFile"
+    exit 5
+}
+$S.auth_ref = $auth.ref
+# ONLY NOW is the current-data environment signed (the update stage's own
+# gate still requires the record + exact scope match — neither substitutes
+# for the other)
+$env:CURRENT_DATA_AUTHORIZED = "SIGNED"
+
+# the update must run when the target session's data is actually published:
+# after 21:15 UTC on the target day (16:00 ET close + vendor publication).
+$targetCloseUtc = [datetime]::Parse(($Target.ToString("yyyy-MM-dd") + "T21:15:00Z"),
+    [System.Globalization.CultureInfo]::InvariantCulture,
+    [System.Globalization.DateTimeStyles]::AdjustToUniversal)
+# FUTURE-target guard: the scheduler fires every day; when the derived
+# target is not today but a FUTURE session (weekend before a Monday
+# target), exit 0 cleanly — the next firing re-derives.
+if ((UtcNow).Date -lt $Target) {
+    $S.status = "NO_OP"; $S.exit = 0; $S.run_mode = "NO_OP"
+    Add-Stage "no_op" 0 $false ("target {0} is in the future (today {1})" -f $TargetIso, (UtcNow).ToString("yyyy-MM-dd"))
+    Write-Evidence
+    Write-Host "[production] target session $TargetIso is in the future (today $((UtcNow).ToString('yyyy-MM-dd'))) — nothing to do (no-op)"
+    exit 0
+}
+# PAST target (a missed session): fall through and run the catch-up NOW —
+# the wait loop below is naturally skipped because that session's
+# close+publication moment has long passed.
+if ((UtcNow).Date -gt $Target) { $S.run_mode = "CATCHUP" }
+
+# initial evidence BEFORE any stage: a crash during a stage still leaves
+# the run identity + stages-so-far (§5 per-cycle evidence)
+Write-Evidence
+
+# SAME-DAY: wait for the target session's close + publication (bounded by
+# the task's P1DT6H ExecutionTimeLimit, not by any in-script bound)
+while ((UtcNow).Date -eq $Target -and (UtcNow) -lt $targetCloseUtc) {
+    Write-Host "[production] waiting for $((Get-Date $targetCloseUtc).ToString('yyyy-MM-dd HH:mm')) UTC (target session close + publication; bounded by the task's P1DT6H execution limit)"
+    Touch-RunLock
+    Start-Sleep -Seconds 900
+}
+# drift during the unattended wait must not execute under a frozen record
+Test-FreezeGate
+Write-Evidence
+
+# ---- update (CRITICAL; AUTH-A counter; one session per run) ----------------
+$UpdateDir = Join-Path $DataRoot "updates\$Stamp"
+$rcUpdate = Invoke-Stage "update" $false @(
+    (Join-Path $RepoRoot "scripts\update_market_data.py"),
+    "--transport", "live",
+    "--symbol", "SPY", "--symbol", "QQQ",
+    "--start", $TargetIso, "--end", $TargetIso,
+    "--budget", "$BUDGET",
+    "--authorization-record", $AUTH_RECORD,
+    "--output-dir", $UpdateDir,
+    "--calendar-config", $CalendarConfig)
+if ($rcUpdate -ne 0) { Abort "update" $rcUpdate "UPDATE_FAILED" }
+
+# data-not-published honesty (§3.5/§4): the vendor answered OK but
+# delivered ZERO rows for the target session — abort before anything
+# downstream consumes an unchanged view as if it were fresh
+$mPath = Join-Path $UpdateDir "update_manifest.json"
+if (Test-Path $mPath) {
+    $mRaw = Get-Content $mPath -Raw
+    $rowCount = 0
+    foreach ($m in [regex]::Matches($mRaw, '"row_count"\s*:\s*(\d+)')) {
+        $rowCount += [int]$m.Groups[1].Value
+    }
+    if ($rowCount -eq 0) { Abort "update" 0 "NO_BARS_FOR_TARGET_SESSION" }
+}
+
+# ---- verified merge (CRITICAL) ---------------------------------------------
+$MergedDir = Join-Path $DataRoot "merged\production_$Stamp"
+$rcMerge = Invoke-Stage "merge" $false @(
+    (Join-Path $RepoRoot "scripts\merge_market_data.py"),
+    "--base", $base,
+    "--update", (Join-Path $UpdateDir "historical_research"),
+    "--output-dir", $MergedDir,
+    "--calendar-config", $CalendarConfig)
+if ($rcMerge -ne 0) { Abort "merge" $rcMerge "MERGE_FAILED" }
+
+# ---- information fetch (OPTIONAL). Each run fetches into its OWN dir —
+# fetch_info_events refuses an existing events.jsonl, so a fixed shared
+# dir would be stale forever (review finding #3). A successful fetch
+# refreshes the shared file the cycle reads.
+$InfoDir = Join-Path $OutRoot "info"
+$InfoFile = Join-Path $InfoDir "events.jsonl"
+$FetchDir = Join-Path $OutRoot "info\$Stamp"
+$rcInfo = Invoke-Stage "fetch_info" $true @(
+    (Join-Path $RepoRoot "scripts\fetch_info_events.py"),
+    "--output-dir", $FetchDir, "--max-items", "1")
+
+$InfoArgs = @()
+if ($rcInfo -eq 0) {
+    $freshEvents = Join-Path $FetchDir "events.jsonl"
+    if (Test-Path $freshEvents) {
+        New-Item -ItemType Directory -Force $InfoDir | Out-Null
+        Copy-Item $freshEvents $InfoFile -Force
+        $S.info_status = "FRESH"
+        $InfoArgs = @("--info-file", $InfoFile)
+    } else {
+        Add-Stage "fetch_info" 2 $true "FETCH_PRODUCED_NO_EVENTS"
+    }
+}
+if ($InfoArgs.Count -eq 0) {
+    if (Test-Path $InfoFile) {
+        $S.info_status = "STALE_REUSED_DISCLOSED"
+        $InfoArgs = @("--info-file", $InfoFile)
+    } else {
+        $S.info_status = "NONE"
+    }
+}
+# the LLM analyzer travels WITH its information file — the workflow
+# refuses an activation without events, and dropping them together
+# turns an information outage into a MOCK-fallback cycle instead of a
+# critical abort (review finding #2)
+$LlmArgs = @()
+if ($InfoArgs.Count -gt 0) {
+    $LlmArgs = @(
+        "--llm-activation", $ACTIVATION,
+        "--llm-call-log", (Join-Path $LlmStateDir "llm_calls.jsonl"),
+        "--llm-cache", (Join-Path $LlmStateDir "assessment_cache.jsonl"))
+}
+
+# ---- session list + business progress (§5): data progress = the merged
+# manifest, business progress = the workflow state — tracked independently
+$targetSummaryDir = $null
+$allSessions = @()
+$sessionAsof = @{}
+$listOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+    --snapshot-dir $MergedDir --calendar-config $CalendarConfig --list-sessions
+$listExit = $LASTEXITCODE
+if ($listExit -eq 0) {
+    try { $allSessions = @(($listOut | ConvertFrom-Json).sessions) } catch {}
+}
+if ($listExit -ne 0 -and $S.run_mode -eq "CATCHUP") {
+    Abort "list_sessions" $listExit "LIST_SESSIONS_FAILED"
+}
+$lastProcessed = $null
+$mainProcessed = @()
+$stateFile = Join-Path $StateDir "daily_state.json"
+if (Test-Path $stateFile) {
+    try {
+        $st = Get-Content $stateFile -Raw | ConvertFrom-Json
+        if ($st.processed_sessions) {
+            $mainProcessed = @($st.processed_sessions)
+            $lastProcessed = ($mainProcessed |
+                ForEach-Object { [datetime]::Parse($_).Date } |
+                Measure-Object -Maximum).Maximum
+        }
+    } catch { $lastProcessed = $null; $mainProcessed = @() }
+}
+
+# ---- decision cycles: ONE unified backfill loop in EVERY mode (review
+# finding #1). Every unprocessed session in (lastProcessed, Target]
+# decides oldest-first; a missed session from an earlier failed night is
+# recovered at its BOUNDED frame while the current target in NORMAL mode
+# keeps the real UtcNow frame. Data collection stays one session per run.
+foreach ($sIso in @($allSessions)) {
+    $sDate = [datetime]::Parse($sIso).Date
+    if ($lastProcessed -and $sDate -le $lastProcessed) { continue }
+    if ($sDate -gt $Target) { break }
+    $sOut = Join-Path $RunDir "sessions\$sIso"
+    if ($sIso -eq $TargetIso -and $S.run_mode -eq "NORMAL") {
+        $asofS = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+        $S.information_available_at = $asofS
+        $S.availability_basis = "real_clock"
+    } else {
+        $boundedOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+            --snapshot-dir $MergedDir --calendar-config $CalendarConfig --session $sIso
+        if ($LASTEXITCODE -ne 0) { Abort "bounded_asof_$sIso" $LASTEXITCODE "BOUNDED_ASOF_FAILED" }
+        $asofS = Get-JsonStringField "$boundedOut" "decision_asof_utc"
+        if (-not $asofS) { Abort "bounded_asof_$sIso" 2 "BOUNDED_ASOF_UNPARSABLE" }
+        if ($sIso -eq $TargetIso) {
+            $S.information_available_at = Get-JsonStringField "$boundedOut" "information_available_at"
+            $S.availability_basis = Get-JsonStringField "$boundedOut" "availability_basis"
+        }
+    }
+    $cycleArgv = @(
+        (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
+        "--mode", "daily", "--asof", $asofS,
+        "--snapshot-dir", $MergedDir,
+        "--state-dir", $StateDir, "--output-dir", $sOut
+    ) + $InfoArgs + $LlmArgs
+    $rcCycle = Invoke-Stage "daily_cycle_$sIso" $false $cycleArgv
+    if ($rcCycle -ne 0) { Abort "daily_cycle_$sIso" $rcCycle "CYCLE_FAILED" }
+    $S.sessions_decided += $sIso
+    $sessionAsof[$sIso] = $asofS
+    if ($sIso -eq $TargetIso) {
+        $S.decision_asof = $asofS
+        $targetSummaryDir = $sOut
+    }
+}
+if (-not $targetSummaryDir) {
+    if ($S.run_mode -eq "NORMAL" -and @($allSessions).Count -eq 0) {
+        # list-sessions unavailable on a normal night: legacy single-cycle
+        # fallback for the target at the real clock (honest, no backfill)
+        $asofS = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+        $S.information_available_at = $asofS
+        $S.availability_basis = "real_clock"
+        $sOut = Join-Path $RunDir "sessions\$TargetIso"
+        $cycleArgv = @(
+            (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
+            "--mode", "daily", "--asof", $asofS,
+            "--snapshot-dir", $MergedDir,
+            "--state-dir", $StateDir, "--output-dir", $sOut
+        ) + $InfoArgs + $LlmArgs
+        $rcCycle = Invoke-Stage "daily_cycle_$TargetIso" $false $cycleArgv
+        if ($rcCycle -ne 0) { Abort "daily_cycle_$TargetIso" $rcCycle "CYCLE_FAILED" }
+        $S.sessions_decided += $TargetIso
+        $sessionAsof[$TargetIso] = $asofS
+        $S.decision_asof = $asofS
+        $targetSummaryDir = $sOut
+    } else {
+        Abort "daily_cycle" 2 "TARGET_SESSION_NOT_IN_MERGED_SESSIONS"
+    }
+}
+
+# ---- business result from the target session's summary (§4) ----------------
+$summaryPath = Join-Path $targetSummaryDir "summary.json"
+if (Test-Path $summaryPath) {
+    try {
+        $sumRaw = Get-Content $summaryPath -Raw
+        $cutBlock = [regex]::Match($sumRaw,
+            '"data_cut_utc"\s*:\s*\{[^}]*\}').Value
+        $cut = Get-JsonStringField $cutBlock "SPY"
+        if (-not $cut) { $cut = Get-JsonStringField $cutBlock "QQQ" }
+        $S.market_data_cutoff = $cut
+        $aiProvider = "REAL:DEEPSEEK"
+        if ($LlmArgs.Count -eq 0) { $aiProvider = "MOCK_FALLBACK_NO_INFO" }
+        $S.business_result = @{
+            cycle_id = (Get-JsonStringField $sumRaw "cycle_id")
+            action = (Get-JsonStringField $sumRaw "action")
+            decision_status = (Get-JsonStringField $sumRaw "decision_status")
+            session_date = (Get-JsonStringField $sumRaw "session_date")
+            pending_open = (Get-JsonStringField $sumRaw "pending_open")
+            ai_provider = $aiProvider
+        }
+        Copy-Item $summaryPath (Join-Path $RunDir "summary.json") -Force
+    } catch {
+        $S.business_result = @{ error = "SUMMARY_UNPARSABLE" }
+    }
+}
+# a PENDING decision names its fill session: the next snapshot session
+# strictly after the decision session (the workflow executes it there)
+$decisionStatus = [string]$S.business_result.decision_status
+if ($decisionStatus -eq "PENDING" -and @($allSessions).Count -gt 0) {
+    $nextFill = @($allSessions |
+        Where-Object { [datetime]::Parse($_).Date -gt $Target } |
+        Select-Object -First 1)
+    $S.pending_execution_session = if ($nextFill) { [string]$nextFill[0] } else { $null }
+}
+Write-Evidence
+
+# ---- book recovery candidates (D, release-freeze round) --------------------
+# The main account's decided sessions (its processed list, all runs) plus
+# this run's decisions; bounded to the merged session list and the target.
+# Recovery candidates are bounded by REAL main-account progress — never
+# the snapshot's full history.
+function Get-BookStateSessions {
+    param([string]$BookDir)
+    $f = Join-Path $BookDir "daily_state.json"
+    if (Test-Path $f) {
+        try {
+            $b = Get-Content $f -Raw | ConvertFrom-Json
+            if ($b.processed_sessions) { return @($b.processed_sessions) }
+        } catch { return @() }
+    }
+    return @()
+}
+$candidates = @(@($mainProcessed) + @($S.sessions_decided) |
+    Sort-Object -Unique)
+if (@($allSessions).Count -gt 0) {
+    $candidates = @($candidates | Where-Object {
+        @($allSessions) -contains $_ -and
+        ([datetime]::Parse($_).Date) -le $Target })
+} else {
+    $candidates = @($candidates | Where-Object {
+        ([datetime]::Parse($_).Date) -le $Target })
+}
+# bounded asof per recovery candidate (reuse the cycle loop's
+# derivations). NON-ABORTING by design (final-review finding): a
+# candidate whose asof cannot be derived — e.g. a calendar revision
+# reclassified an already-decided session — is skipped for that stage
+# this night and disclosed; a hard abort here would wedge every later
+# night at ABORTED(6) (the book never gains the session) AFTER the
+# night's critical budget was spent. The OPTIONAL-stage failure
+# machinery (PARTIAL) carries the disclosure instead.
+$script:RecoveryAsofFailed = @()
+function Complete-SessionAsof {
+    param([string[]]$Needed)
+    $ok = @()
+    foreach ($cIso in @($Needed)) {
+        if (-not $sessionAsof.ContainsKey($cIso)) {
+            $boundedOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+                --snapshot-dir $MergedDir --calendar-config $CalendarConfig --session $cIso
+            if ($LASTEXITCODE -ne 0) {
+                $script:RecoveryAsofFailed += $cIso
+                Write-Host "[production] recovery asof for $cIso unavailable (exit $LASTEXITCODE) — book skips this session this night"
+                continue
+            }
+            $asofC = Get-JsonStringField "$boundedOut" "decision_asof_utc"
+            if (-not $asofC) {
+                $script:RecoveryAsofFailed += $cIso
+                Write-Host "[production] recovery asof for $cIso unparsable — book skips this session this night"
+                continue
+            }
+            $sessionAsof[$cIso] = $asofC
+        }
+        $ok += $cIso
+    }
+    return $ok
+}
+
+# ---- fixed-strategy shadow accounts (OPTIONAL): invoked for every
+# candidate session ANY fixed book lacks — today's decisions AND
+# sessions an earlier run decided whose shadow stage failed/crashed
+# (a book left behind would otherwise never catch up: today's loop used
+# to cover only current-run decisions). A session present in EVERY book
+# is not re-invoked; apply_decision is idempotent per session, so any
+# residual overlap stays a harmless replay. In a multi-session catch-up
+# the books must not skip the backfilled sessions (review finding #4).
+$shadowWorst = 0
+$shadowLog = Join-Path $LogDir "shadow_accounts.log"
+$fixedHave = $null
+$shadowRootDir = Join-Path $StateRoot "shadow"
+if (Test-Path $shadowRootDir) {
+    foreach ($d in Get-ChildItem $shadowRootDir -Directory) {
+        if ($d.Name -eq "learning_blend") { continue }
+        $have = Get-BookStateSessions $d.FullName
+        if ($null -eq $fixedHave) { $fixedHave = $have }
+        else { $fixedHave = @($fixedHave | Where-Object { $have -contains $_ }) }
+    }
+}
+if ($null -eq $fixedHave) { $fixedHave = @() }
+$shadowNeeded = @($candidates | Where-Object { @($fixedHave) -notcontains $_ })
+$script:RecoveryAsofFailed = @()
+$shadowDerived = @(Complete-SessionAsof $shadowNeeded)
+$S.shadow_sessions = $shadowDerived
+foreach ($sIso in $shadowDerived) {
+    New-Item -ItemType Directory -Force $LogDir | Out-Null
+    & $Python (Join-Path $RepoRoot "scripts\run_shadow_accounts.py") `
+        --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --output-root (Join-Path $RunDir "shadow\$sIso") *>> $shadowLog
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { $shadowWorst = $rc }
+}
+if ($script:RecoveryAsofFailed.Count -gt 0) {
+    # an underivable recovery candidate is an optional-stage failure
+    # (PARTIAL contract) — the books must not wedge the run
+    $shadowWorst = 8
+    Add-Stage "shadow_accounts" $shadowWorst $true `
+        ("RECOVERY_ASOF_UNAVAILABLE({0})" -f ($script:RecoveryAsofFailed -join ','))
+} else {
+    Add-Stage "shadow_accounts" $shadowWorst $true
+}
+
+# ---- learning trigger (OPTIONAL; NOT_DUE is a legal no-op) ------------------
+$rcLearning = Invoke-Stage "learning_trigger" $true @(
+    (Join-Path $RepoRoot "scripts\run_learning_daily.py"),
+    "--snapshot-dir", $MergedDir,
+    "--today", $TargetIso,
+    "--state-dir", (Join-Path $StateRoot "learning"))
+# the trigger's verdict (DUE / NOT_DUE / idempotent no-op) is a business
+# FACT recorded in the evidence — never a pass/fail signal by itself
+$learningLog = Join-Path $LogDir "learning_trigger.log"
+if (Test-Path $learningLog) {
+    $m = [regex]::Match((Get-Content $learningLog -Raw),
+        '"verdict"\s*:\s*"([^"]+)"')
+    if ($m.Success) { $S.learning_verdict = $m.Groups[1].Value }
+}
+
+# ---- learning_blend shadow (OPTIONAL): independent book recovery, as
+# above — the blend account catches up on the sessions IT lacks ----
+$blendWorst = 0
+$blendLog = Join-Path $LogDir "learning_blend_shadow.log"
+$blendHave = Get-BookStateSessions (Join-Path $shadowRootDir "learning_blend")
+$blendNeeded = @($candidates | Where-Object { @($blendHave) -notcontains $_ })
+$script:RecoveryAsofFailed = @()
+$blendDerived = @(Complete-SessionAsof $blendNeeded)
+$S.learning_blend_sessions = $blendDerived
+foreach ($sIso in $blendDerived) {
+    New-Item -ItemType Directory -Force $LogDir | Out-Null
+    & $Python (Join-Path $RepoRoot "scripts\run_learning_shadow.py") `
+        --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --today $TargetIso *>> $blendLog
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { $blendWorst = $rc }
+}
+if ($script:RecoveryAsofFailed.Count -gt 0) {
+    $blendWorst = 8
+    Add-Stage "learning_blend_shadow" $blendWorst $true `
+        ("RECOVERY_ASOF_UNAVAILABLE({0})" -f ($script:RecoveryAsofFailed -join ','))
+} else {
+    Add-Stage "learning_blend_shadow" $blendWorst $true
+}
+
+# ---- Cockpit refresh (OPTIONAL) ---------------------------------------------
+# M9: the dashboard and its schedule snapshot are OPERATIONAL OUTPUT —
+# they are generated into the ops state tree (<StateRoot>\cockpit), NOT
+# into the frozen worktree, whose cleanliness the freeze gate enforces.
+$CockpitOutDir = Join-Path $StateRoot "cockpit"
+$rcCockpit = Invoke-Stage "cockpit_refresh" $true @(
+    (Join-Path $RepoRoot "cockpit\generate.py"),
+    "--out", (Join-Path $CockpitOutDir "index.html"),
+    "--cockpit-dir", $CockpitOutDir)
+Write-Evidence
+
+# ---- idempotency replay (OPTIONAL): same target frame, same state ----------
+$ReplayDir = Join-Path $RunDir "replay"
+$replayArgv = @(
+    (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
+    "--mode", "daily", "--asof", $S.decision_asof,
+    "--snapshot-dir", $MergedDir,
+    "--state-dir", $StateDir, "--output-dir", $ReplayDir
+) + $InfoArgs + $LlmArgs
+$rcReplay = Invoke-Stage "idempotent_replay" $true $replayArgv
+
+# ---- final status per the declared contract (§4): never unconditional ------
+# COMPLETED needs every invoked stage exit 0 AND an idempotent replay;
+# any optional-stage failure (or a replay that is NOT a replay) -> PARTIAL.
+$replayNotIdempotent = $false
+if ($rcReplay -eq 0) {
+    $replaySummary = Join-Path $ReplayDir "summary.json"
+    if (Test-Path $replaySummary) {
+        if ((Get-Content $replaySummary -Raw) -match '"idempotent_replay"\s*:\s*false') {
+            $replayNotIdempotent = $true
+        }
+    } else {
+        $replayNotIdempotent = $true   # a replay must produce its summary
+    }
+}
+if ($replayNotIdempotent -and $S.stages["idempotent_replay"]) {
+    $S.stages["idempotent_replay"].reason = "REPLAY_NOT_IDEMPOTENT"
+}
+$failedOptional = @()
+foreach ($k in @($S.stages.Keys)) {
+    $e = $S.stages[$k]
+    if ($e.optional -and $e.exit -ne 0) { $failedOptional += $k }
+}
+if ($replayNotIdempotent) { $failedOptional += "idempotent_replay" }
+if ($failedOptional.Count -gt 0) {
+    $S.status = "PARTIAL"; $S.exit = 7
+    $S.failed_optional_stages = $failedOptional
+} else {
+    $S.status = "COMPLETED"; $S.exit = 0
+}
+Write-Evidence
+Write-Host "[production] DONE ($($S.status), $($S.run_mode), target $TargetIso) — evidence in $EvFile"
+exit $S.exit

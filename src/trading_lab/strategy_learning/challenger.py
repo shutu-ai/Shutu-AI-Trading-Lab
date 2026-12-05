@@ -51,6 +51,9 @@ from trading_lab.strategy_learning.daily_loop import (
     strategy_daily_returns,
 )
 from trading_lab.strategy_learning.degradation import rolling_sharpe
+from trading_lab.strategy_learning.runtime_isolation import (
+    refuse_production_write_under_pytest,
+)
 from trading_lab.strategy_learning.incumbent_engine import (
     run_core_satellite_70_30,
 )
@@ -252,6 +255,9 @@ def update_challenger_state(
     tmp+replace; the newest history entry first, capped at
     ``history_cap``). Records status ONLY — never promotes."""
     state_path = Path(state_path)
+    refuse_production_write_under_pytest(
+        state_path, default_path=DEFAULT_STATE_PATH,
+        error=ChallengerStateError, label="challenger state file")
     history: list[dict[str, object]] = []
     if state_path.is_file():
         try:

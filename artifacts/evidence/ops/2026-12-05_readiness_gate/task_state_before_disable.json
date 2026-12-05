@@ -1,0 +1,16 @@
+{
+  "query_utc": "2026-12-04T14:09:10Z",
+  "task_name": "ShutuDailyRun",
+  "state_before": "Ready",
+  "next_run_time": "12/05/2026 06:30:00",
+  "last_run_time": "11/30/1999 00:00:00",
+  "last_task_result": "267011",
+  "action_execute": "pwsh.exe",
+  "action_arguments": "-File C:\\shutu\\runs\\run_production.ps1",
+  "trigger_start_boundary": "2026-12-04T06:30:00+02:00",
+  "principal_logon_type": "Interactive",
+  "settings_start_when_available": true,
+  "settings_execution_time_limit": "P1DT6H",
+  "settings_multiple_instances": "IgnoreNew",
+  "xml_sha256": "139B65430691DFAA0690C717AAC3E0048E2FBFE47FDAF7F0FEE226E721197D21"
+}

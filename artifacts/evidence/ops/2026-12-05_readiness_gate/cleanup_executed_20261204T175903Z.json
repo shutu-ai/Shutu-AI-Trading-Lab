@@ -1,0 +1,15 @@
+{
+  "after_sha256": "BAF34FFA4BD2A5B16A771FF8D64C81C7CC3A972554EA005B3444D9C60F10C368",
+  "approval_basis": "APPROVED by operator jabin \u2014 2026-12-05, readiness-gate session.\nBasis: directive section 6 + cleanup_plan.md + the 2026-12-04 incident record\n(frozen state verified sha256 DB7BB67D2C9C940B1F9BAF31D79D103E4FD25F8044E641BD9E51BC0055C1DFA2).\nDecision: execute the surgical cleanup of the two pytest-synthetic entries\n(as_of 2024-01-02, 2024-09-17), keep the 2026-12-02 record verbatim.",
+  "approval_note": "artifacts\\evidence\\ops\\2026-12-05_readiness_gate\\cleanup_approval_note.txt",
+  "backup": "C:\\shutu\\state\\learning\\degradation_daily.json.pre_cleanup_20261204T175903Z",
+  "before_sha256": "DB7BB67D2C9C940B1F9BAF31D79D103E4FD25F8044E641BD9E51BC0055C1DFA2",
+  "executed_at_utc": "20261204T175903Z",
+  "frozen_evidence": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\artifacts\\evidence\\ops\\2026-12-04_final_acceptance_repair\\degradation_daily_polluted_snapshot.json",
+  "kept_as_of": "2026-12-02",
+  "removed_as_of": [
+    "2024-01-02",
+    "2024-09-17"
+  ],
+  "target": "C:\\shutu\\state\\learning\\degradation_daily.json"
+}

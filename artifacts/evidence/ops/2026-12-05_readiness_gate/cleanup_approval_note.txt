@@ -1,0 +1,5 @@
+APPROVED by operator jabin — 2026-12-05, readiness-gate session.
+Basis: directive section 6 + cleanup_plan.md + the 2026-12-04 incident record
+(frozen state verified sha256 DB7BB67D2C9C940B1F9BAF31D79D103E4FD25F8044E641BD9E51BC0055C1DFA2).
+Decision: execute the surgical cleanup of the two pytest-synthetic entries
+(as_of 2024-01-02, 2024-09-17), keep the 2026-12-02 record verbatim.

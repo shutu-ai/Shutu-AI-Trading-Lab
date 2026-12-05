@@ -1,0 +1,22 @@
+{
+  "checked_at_utc": "2026-12-04T16:15:33Z",
+  "worktree": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01",
+  "git_head_short": "93bf715",
+  "git_head_full": "93bf715d01dc38ff7c7848765a9cec1b7f30a3f1",
+  "scheduled_task_action": "pwsh.exe -File C:\\shutu\\runs\\run_production.ps1",
+  "deployed_wrapper_sha256": "0D687D0999DC7C18FE78F846D06BB979B700B7A9256A8793AF90A5A06FCA27AF",
+  "deployed_wrapper_mtime": "2026-12-04 09:36:05",
+  "canonical_wrapper_sha256": "5328033779AE0B3BB3096A44EB3EE40452D13AAAD011C724E4CC0B9CF59F64C3",
+  "canonical_git_head": "93bf715",
+  "deployed_equals_canonical": false,
+  "python_venv_path": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\.venv\\Scripts\\python.exe",
+  "python_version": "Python 3.13.15",
+  "pwsh_command_path": "C:\\Users\\jabin\\AppData\\Local\\Microsoft\\WindowsApps\\Microsoft.PowerShell_8wekyb3d8bbwe\\pwsh.exe",
+  "pwsh_version": "7.7.0",
+  "verify_only_exit_code": 0,
+  "verify_only_target_session": "2026-12-03",
+  "verify_only_network_sent": false,
+  "credential_check_style": "value-blind (env NAMES only; no key material read or echoed)",
+  "auth_c_formal_approval_in_repo": false,
+  "scheduler_state": "Disabled (definition retained; re-enable approval-gated)"
+}
