@@ -1,0 +1,30 @@
+# TEMPORARY scheduler probe (operator adjudication 2026-12-06, task 3/4).
+# Verifies that the PowerShell 7 ABSOLUTE path launches from Task Scheduler
+# under the same run identity / LogonType as ShutuDailyRun, and that it can
+# write UTF-8-without-BOM JSON. Records: PS version, process path, Windows
+# identity, UTF-8 JSON write result. NO production credentials, NO business.
+$ErrorActionPreference = 'Stop'
+$out = [ordered]@{
+    probe_schema     = 'pwsh_path_scheduler_probe_v1'
+    time_utc         = (Get-Date).ToUniversalTime().ToString('o')
+    ps_version       = $PSVersionTable.PSVersion.ToString()
+    process_path     = (Get-Process -Id $PID).Path
+    windows_identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    utf8_json_write  = $false
+    utf8_json_note   = ''
+}
+$jsonPath = 'C:\shutu\state\ops_probe_20261206\probe_result.json'
+try {
+    $json = $out | ConvertTo-Json
+    [System.IO.File]::WriteAllText($jsonPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+    $bytes = [System.IO.File]::ReadAllBytes($jsonPath)
+    $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+    $round = (Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json).ps_version
+    $roundOk = ($round -eq $out.ps_version)
+    $out.utf8_json_write = (-not $hasBom) -and $roundOk
+    $out.utf8_json_note = 'has_bom={0}; roundtrip_ok={1}' -f $hasBom, $roundOk
+} catch {
+    $out.utf8_json_note = 'FAIL: ' + $_.Exception.Message
+}
+[System.IO.File]::WriteAllText($jsonPath, ($out | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
+exit 0
