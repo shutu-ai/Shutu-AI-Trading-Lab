@@ -51,6 +51,7 @@ class IngestStatus(StrEnum):
     DUPLICATE_CONTENT = "DUPLICATE_CONTENT"
     REFUSED_SOURCE_NOT_AUTHORIZED = "REFUSED_SOURCE_NOT_AUTHORIZED"
     REFUSED_STORAGE_NOT_ALLOWED = "REFUSED_STORAGE_NOT_ALLOWED"
+    REFUSED_CATEGORY_NOT_AUTHORIZED = "REFUSED_CATEGORY_NOT_AUTHORIZED"
     REFUSED_REVISION_TARGET_MISSING = "REFUSED_REVISION_TARGET_MISSING"
     REFUSED_INVALID_REVISION_RELATION = "REFUSED_INVALID_REVISION_RELATION"
 
@@ -113,6 +114,8 @@ class EventStore:
             return self._refuse(event, IngestStatus.REFUSED_SOURCE_NOT_AUTHORIZED)
         if not activation.storage_allowed:
             return self._refuse(event, IngestStatus.REFUSED_STORAGE_NOT_ALLOWED)
+        if str(event.category.value) not in activation.data_categories:
+            return self._refuse(event, IngestStatus.REFUSED_CATEGORY_NOT_AUTHORIZED)
         if event.revision_of is not None and event.revision_of not in self._by_id:
             return self._refuse(event, IngestStatus.REFUSED_REVISION_TARGET_MISSING)
         if event.revision_of is not None:
@@ -244,6 +247,7 @@ class EventStore:
             "event_id": event.event_id,
             "source_id": event.source_id,
             "status": str(status.value),
+            "category": str(event.category.value),
             "reasons": list(reasons),
         }
         self._refusals.append(record)

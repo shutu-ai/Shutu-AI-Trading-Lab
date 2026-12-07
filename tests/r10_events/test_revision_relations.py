@@ -36,7 +36,7 @@ def _seeded_store_with_original(tmp_path, event_factory):
     # a second fully-authorized source: cross-source revisions below come
     # from an ACTIVATED source, so only the relation check can refuse them
     store.register_activation(build_activation(
-        source_id="bs_press", data_categories=("MACRO",),
+        source_id="bs_press", data_categories=("MACRO", "MONETARY"),
         authorization_ref="AUTH-INFO-SOURCES-bs-press-2026-12"))
     assert store.append(event_factory()).status is IngestStatus.INGESTED
     return store
