@@ -115,3 +115,50 @@ class TestAggregation:
         a = aggregate(tuple(bars), to_interval="5m")[0]
         b = aggregate(tuple(bars), to_interval="5m")[0]
         assert a.source_digest == b.source_digest
+
+
+class TestCompletenessInputRejection:
+    """Round-3 P1-2: completeness refuses mixed assets, timezone-naive
+    window bounds and illegal session windows — before any slot math."""
+
+    def test_mixed_assets_refused(self):
+        bars = _full_five_minutes() + [
+            _minute_bar(5, Decimal("520.00"), asset="QQQ")]
+        with pytest.raises(BarSemanticsError, match="MIXED_ASSETS"):
+            completeness(tuple(bars), window_start=BASE,
+                         window_end=BASE + dt.timedelta(minutes=6))
+
+    def test_naive_window_start_refused(self):
+        with pytest.raises(BarSemanticsError, match="NAIVE_DATETIME"):
+            completeness(tuple(_full_five_minutes()),
+                         window_start=BASE.replace(tzinfo=None),
+                         window_end=BASE + dt.timedelta(minutes=5))
+
+    def test_naive_window_end_refused(self):
+        with pytest.raises(BarSemanticsError, match="NAIVE_DATETIME"):
+            completeness(tuple(_full_five_minutes()), window_start=BASE,
+                         window_end=(BASE + dt.timedelta(minutes=5)).replace(tzinfo=None))
+
+    def test_empty_window_refused(self):
+        with pytest.raises(BarSemanticsError, match="INVALID_WINDOW"):
+            completeness(tuple(_full_five_minutes()), window_start=BASE,
+                         window_end=BASE)
+
+    def test_negative_window_refused(self):
+        with pytest.raises(BarSemanticsError, match="INVALID_WINDOW"):
+            completeness(tuple(_full_five_minutes()),
+                         window_start=BASE + dt.timedelta(minutes=5),
+                         window_end=BASE)
+
+    def test_non_minute_aligned_window_refused(self):
+        with pytest.raises(BarSemanticsError, match="WINDOW_NOT_MINUTE_ALIGNED"):
+            completeness(tuple(_full_five_minutes()),
+                         window_start=BASE + dt.timedelta(seconds=30),
+                         window_end=BASE + dt.timedelta(minutes=5))
+
+    def test_valid_window_unchanged(self):
+        report = completeness(tuple(_full_five_minutes()), window_start=BASE,
+                              window_end=BASE + dt.timedelta(minutes=5))
+        assert report.expected_slots == 5
+        assert report.present_slots == 5
+        assert report.missing_keys == ()

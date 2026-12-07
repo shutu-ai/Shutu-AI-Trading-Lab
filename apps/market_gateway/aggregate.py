@@ -112,9 +112,40 @@ def aggregate(bars: tuple[MarketBar, ...], *,
     return tuple(out)
 
 
+def _validate_completeness_window(bars: tuple[MarketBar, ...], *,
+                                  window_start: dt.datetime,
+                                  window_end: dt.datetime) -> None:
+    """Round-3 P1-2: completeness refuses mixed assets, timezone-naive
+    bounds and illegal session windows BEFORE any slot math — a report
+    computed on nonsense input is fabrication, not measurement."""
+    assets = {b.asset_id for b in bars}
+    if len(assets) > 1:
+        raise BarSemanticsError(
+            f"MIXED_ASSETS: completeness is single-asset, got {sorted(assets)}")
+    for name, bound in (("window_start", window_start),
+                        ("window_end", window_end)):
+        if bound.tzinfo is None:
+            raise BarSemanticsError(
+                f"NAIVE_DATETIME: {name} must be timezone-aware — "
+                "completeness refuses naive time comparisons")
+    if window_end <= window_start:
+        raise BarSemanticsError(
+            f"INVALID_WINDOW: window_end {window_end.isoformat()} <= "
+            f"window_start {window_start.isoformat()}")
+    for name, bound in (("window_start", window_start),
+                        ("window_end", window_end)):
+        if bound.second or bound.microsecond:
+            raise BarSemanticsError(
+                f"WINDOW_NOT_MINUTE_ALIGNED: {name} "
+                f"{bound.isoformat()} is not minute-aligned — 1m slots "
+                "need minute-aligned session bounds")
+
+
 def completeness(bars: tuple[MarketBar, ...], *, window_start: dt.datetime,
                  window_end: dt.datetime) -> CompletenessReport:
     """Exact gap report for the 1m slots in [window_start, window_end)."""
+    _validate_completeness_window(bars, window_start=window_start,
+                                  window_end=window_end)
     minutes = int((window_end - window_start).total_seconds() // 60)
     expected = [window_start + dt.timedelta(minutes=m) for m in range(minutes)]
     present = {b.ts_event_utc for b in bars}
