@@ -112,6 +112,30 @@ class TestCrossValidation:
         for claim in ("causes", "caused by", "due to", "because of"):
             assert claim not in lowered
 
+    def test_cross_validate_bounds_window_to_horizon(self):
+        """window_minutes must describe the data actually used: a bar
+        closing beyond the horizon never moves the realized direction."""
+        fed = next(e for e in ScriptedEventStream.default_spy_qqq().events
+                   if e.event_id == "fed-0001")
+        window_end = fed.actual_available_at.value + dt.timedelta(minutes=30)
+        near = _bar(0, Decimal("600.50"))    # closes 14:34 — inside
+        far = _bar(60, Decimal("599.00"))    # closes 15:34 — outside
+        record = cross_validate(_analysis(ImpactDirection.BULLISH),
+                                (near, far),
+                                baseline_close=Decimal("600.00"),
+                                window_end=window_end)
+        assert record.realized_direction is ImpactDirection.BULLISH
+
+    def test_aftermath_bounds_window_to_horizon(self):
+        fed = next(e for e in ScriptedEventStream.default_spy_qqq().events
+                   if e.event_id == "fed-0001")
+        window_end = fed.actual_available_at.value + dt.timedelta(minutes=30)
+        near = _bar(0, Decimal("600.50"))    # +8.3 bps, inside
+        far = _bar(60, Decimal("599.00"))    # would drag it negative
+        record = track_aftermath(fed, (near, far), horizon_minutes=30,
+                                 window_end=window_end)
+        assert record.realized_move_bps == Decimal("8.3")
+
 
 class TestAftermath:
     def test_bps_math_pinned(self):

@@ -128,14 +128,19 @@ def run_vertical_slice(*, root: DevStateRoot, now_fn=None,
                             else None)
                 if baseline is None:
                     continue
+                horizon_end = (event.actual_available_at.value
+                               + dt.timedelta(
+                                   minutes=outcome.record.aftermath_horizon_minutes))
                 corroboration = cross_validate(outcome.record, post_asset,
-                                               baseline_close=baseline)
+                                               baseline_close=baseline,
+                                               window_end=horizon_end)
                 corroborations.append(dataclasses.replace(corroboration,
                                                           asset=asset))
                 aftermaths.append(dataclasses.replace(
                     track_aftermath(
                         event, post_asset,
-                        horizon_minutes=outcome.record.aftermath_horizon_minutes),
+                        horizon_minutes=outcome.record.aftermath_horizon_minutes,
+                        window_end=horizon_end),
                     asset=asset))
                 receipts.append(register_evidence(
                     root, kind="SIM_CORROBORATION", now_fn=now_fn,

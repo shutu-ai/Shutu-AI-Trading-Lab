@@ -15,6 +15,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from enum import StrEnum
 
 from trading_lab.contracts.events import MarketBar
+from trading_lab.data.bars_r10 import bar_close_utc
 from trading_lab.data.events_r10 import MarketEvent
 from trading_lab.intel.schema import AnalysisOutcome, ImpactDirection
 
@@ -67,9 +68,15 @@ class CorroborationRecord:
 
 
 def cross_validate(analysis: AnalysisOutcome, post_bars: tuple[MarketBar, ...], *,
-                   baseline_close: Decimal) -> CorroborationRecord:
+                   baseline_close: Decimal,
+                   window_end: dt.datetime | None = None) -> CorroborationRecord:
     """Compare the analysis's predicted direction with the realized
-    direction over the admitted post-event bars."""
+    direction over the admitted post-event bars. ``window_end`` bounds
+    the window: bars closing after it are EXCLUDED, so ``window_minutes``
+    always describes the data actually used."""
+    if window_end is not None:
+        post_bars = tuple(
+            b for b in post_bars if bar_close_utc(b) <= window_end)
     window_minutes = analysis.aftermath_horizon_minutes
     if not post_bars:
         return CorroborationRecord(
@@ -106,10 +113,17 @@ class AftermathRecord:
 
 
 def track_aftermath(event: MarketEvent, post_bars: tuple[MarketBar, ...], *,
-                    horizon_minutes: int) -> AftermathRecord:
+                    horizon_minutes: int,
+                    window_end: dt.datetime | None = None) -> AftermathRecord:
     """Honest aftermath state for the event's window: move-so-far from the
     first post-event bar's open to the last bar's close, and whether the
-    admitted bars actually COVER the requested horizon."""
+    admitted bars actually COVER the requested horizon. ``window_end``
+    bounds both the move computation and the completeness check (bars
+    closing after it are excluded — they are not evidence for this
+    window)."""
+    if window_end is not None:
+        post_bars = tuple(
+            b for b in post_bars if bar_close_utc(b) <= window_end)
     if not post_bars:
         return AftermathRecord(event_id=event.event_id,
                                horizon_minutes=horizon_minutes,
@@ -117,7 +131,8 @@ def track_aftermath(event: MarketEvent, post_bars: tuple[MarketBar, ...], *,
     baseline = post_bars[0].open
     move = _bps(baseline, post_bars[-1].close)
     window_start = event.actual_available_at.value
-    horizon_end = window_start + dt.timedelta(minutes=horizon_minutes)
+    horizon_end = (window_end if window_end is not None
+                   else window_start + dt.timedelta(minutes=horizon_minutes))
     last_covered = post_bars[-1].ts_event_utc + dt.timedelta(minutes=1)
     return AftermathRecord(
         event_id=event.event_id, horizon_minutes=horizon_minutes,

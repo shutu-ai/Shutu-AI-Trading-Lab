@@ -27,7 +27,7 @@ SPY/QQQ 分钟(合成 Fixture)→ Fed 事件 → AI 结构化分析 → 行情�
 
 ## 模拟与诚实性声明
 
-- 全链 OFFLINE_SIMULATION:合成 bar、模拟事件、确定性 sim-LLM、隔离模拟预算($0.0032 占用)。
+- 全链 OFFLINE_SIMULATION:合成 bar、模拟事件、确定性 sim-LLM、隔离模拟预算($0.0008 占用,与 dashboard 快照一致)。
 - 不冒充真实行情/真实 LLM/前向策略有效性;sim-LLM 方向为文档化 fixture 假设(BEARISH@0.4),其 CONTRADICT 结果如实展示。
 - 传输拒绝真实呈现:geo-0001 三理由(SOURCE_LLM_NOT_ALLOWED / EVENT_DECLARATION_FALSE / PAIR_OUTSIDE_ATTESTED_SCOPE)。
 

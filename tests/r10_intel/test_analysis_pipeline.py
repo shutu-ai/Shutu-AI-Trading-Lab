@@ -135,3 +135,40 @@ class TestGatedPipeline:
         assert all(b.ts_event_utc + dt.timedelta(minutes=1) <= fed_available
                    for b in llm.seen_bars)
         assert llm.seen_bars   # context was not emptied either
+
+    def test_pre_context_gates_on_actual_availability(self, tmp_path):
+        """A bar that closed before the event but was DELIVERED after it
+        must not reach the LLM (availability gates knowability)."""
+        stream = ScriptedEventStream.default_spy_qqq()
+        fed = next(e for e in stream.events if e.event_id == "fed-0001")
+        delayed = MarketBar(
+            asset_id="SPY", ts_event_utc=dt.datetime(2026, 12, 4, 14, 30,
+                                                     tzinfo=dt.timezone.utc),
+            ts_available_utc=dt.datetime(2026, 12, 4, 14, 40,
+                                         tzinfo=dt.timezone.utc),
+            interval="1m", open=Decimal("600.00"), high=Decimal("600.50"),
+            low=Decimal("599.75"), close=Decimal("600.25"),
+            volume=Decimal("100"), source="alpaca_iex_sim",
+            adjustment=AdjustmentKind.RAW, quality="OK")
+        llm = _recording_llm()
+        outcome = run_event_analysis(
+            fed, build_slice_activation("fed_press"), scope=SLICE_SCOPE,
+            budget=_budget(tmp_path), llm=llm,
+            pre_context_bars=(delayed,), now_fn=_now_fn)
+        assert outcome.record is not None
+        assert llm.seen_bars == ()   # delivered after the event: excluded
+
+    def test_naive_now_fn_fails_loudly(self, tmp_path):
+        """Replacement must go through the validating constructor, not
+        model_copy: a naive-datetime now_fn raises instead of writing a
+        naive analysis_generated_at into a frozen contract."""
+        stream = ScriptedEventStream.default_spy_qqq()
+        fed = next(e for e in stream.events if e.event_id == "fed-0001")
+        import pytest
+        budget = _budget(tmp_path)
+        with pytest.raises(Exception):
+            run_event_analysis(
+                fed, build_slice_activation("fed_press"), scope=SLICE_SCOPE,
+                budget=budget, llm=SimLLM(), pre_context_bars=(),
+                now_fn=lambda: dt.datetime.now())   # naive
+        assert len(budget.rows()) == 1   # reserved row stays PENDING, never silently committed

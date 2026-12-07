@@ -88,3 +88,10 @@ class TestAntiForgery:
         page = render_market_intel_page(_empty_result(),
                                         generated_at=GENERATED_AT)
         assert "CONTRADICT" not in page       # nothing ran: no agreements shown
+
+    def test_empty_run_does_not_claim_freshness(self):
+        """A zero-data run must not render a green LATEST chip — that
+        would fabricate freshness on an empty state."""
+        page = render_market_intel_page(_empty_result(),
+                                        generated_at=GENERATED_AT)
+        assert '<span class="chip ok">LATEST' not in page

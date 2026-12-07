@@ -55,7 +55,8 @@ def _ts_of(bars: tuple[MarketBar, ...], what: str) -> dt.datetime:
     if len(assets) > 1:
         raise BarSemanticsError(
             f"MIXED_ASSETS: aggregation is single-asset, got {sorted(assets)}")
-    if any(bar_close_utc(b) < b.ts_available_utc for b in bars):
+    if any(b.ts_available_utc < bar_close_utc(b) for b in bars):
+        # premature = claims availability BEFORE its own minute ended
         raise BarSemanticsError(
             "PREMATURE_BAR: aggregation refuses bars that were never "
             "admissible (premature completeness)")
@@ -90,7 +91,10 @@ def aggregate(bars: tuple[MarketBar, ...], *,
         agg = MarketBar(
             asset_id=first.asset_id,
             ts_event_utc=floor,
-            ts_available_utc=max(bar_close_utc(m) for m in members),
+            # truthful availability: when ALL constituents were actually
+            # delivered (max of member availability, >= last close for
+            # admissible members)
+            ts_available_utc=max(m.ts_available_utc for m in members),
             interval=to_interval,
             open=first.open,
             high=max(m.high for m in members),

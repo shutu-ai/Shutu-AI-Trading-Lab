@@ -56,6 +56,16 @@ class TestHistoryViewPit:
             assert store.history_view(asof) == ()
         assert store.load_all() == (premature,)   # audit keeps it
 
+    def test_delayed_availability_gates_visibility(self):
+        """A bar that closed at 14:31 but was only DELIVERED at 14:40 is
+        invisible at asof 14:35 — availability, not close alone, gates
+        what was actually knowable (same discipline as the event store)."""
+        store = MinuteBarStore()
+        store.append(_bar(0, ts_available=BASE + dt.timedelta(minutes=10)))
+        assert store.history_view(BASE + dt.timedelta(minutes=5)) == ()
+        view = store.history_view(BASE + dt.timedelta(minutes=10))
+        assert _ids(view) == ["SPY@14:30:00"]
+
     def test_out_of_order_ingest_sorted_by_close(self):
         store = MinuteBarStore()
         store.append(_bar(2))

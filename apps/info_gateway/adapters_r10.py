@@ -84,7 +84,14 @@ def fed_press_to_market_event(item: Mapping[str, str], *,
                               dataset_class: DatasetClass =
                               DatasetClass.HISTORICAL_REPLAY,
                               observed_at: dt.datetime | None = None) -> MarketEvent:
-    published = parsedate_to_datetime(item["pubDate"]).astimezone(dt.timezone.utc)
+    parsed = parsedate_to_datetime(item["pubDate"])
+    if parsed.tzinfo is None:
+        # RFC-822 "-0000" (unknown offset) parses naive — attaching the
+        # machine-local offset would silently shift the PIT anchor hours
+        raise ValueError(
+            f"NAIVE_PUBDATE: {item['pubDate']!r} carries no usable "
+            "timezone — refusing to localize the PIT anchor")
+    published = parsed.astimezone(dt.timezone.utc)
     fingerprint = _fingerprint(item)
     observed = TimeStamp(
         value=observed_at or published + dt.timedelta(seconds=30),

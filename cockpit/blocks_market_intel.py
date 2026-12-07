@@ -74,7 +74,8 @@ def _pipeline_status(result, generated_at: str) -> str:
     ran = bool(result.analyses) or bool(result.events)
     label = "PIPELINE_OK" if result.analyses else (
         "NOT_STARTED" if not ran else "NO_ANALYSES")
-    chips = state_trio(exists=bool(result.events), latest=True,
+    chips = state_trio(exists=bool(result.events),
+                       latest=bool(result.events),   # no data: no freshness claim
                        success=bool(result.analyses))
     kpis = "".join([
         _kpi("事件入库 (store)", str(result.events_ingested)),

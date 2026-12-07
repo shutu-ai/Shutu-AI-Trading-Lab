@@ -58,11 +58,17 @@ def run_event_analysis(
     available_at = event.actual_available_at.value
     context = tuple(
         bar for bar in pre_context_bars
-        if bar_close_utc(bar) <= available_at)
+        # both the minute close AND the actual delivery must precede the
+        # event's availability — availability gates knowability
+        if bar_close_utc(bar) <= available_at
+        and bar.ts_available_utc <= available_at)
     response = llm.analyze(event, pre_context_bars=context)
     budget.commit_actual(row_id, actual_cost=response.actual_cost,
                          tokens=response.tokens)
-    record = response.payload.model_copy(update={
+    # reconstruct through the VALIDATING constructor — model_copy would
+    # bypass the frozen contract's validators (naive datetimes, labels)
+    record = AnalysisOutcome(**{
+        **response.payload.model_dump(),
         "budget_row_id": row_id,
         "analysis_generated_at": now_fn(),
         "verdict_reasons": verdict.reasons,

@@ -6,6 +6,10 @@ untouched):
 
 - **complete bar**: ``ts_available_utc >= ts_event_utc + interval`` — a
   1m bar can only be complete once its minute has ENDED.
+- **visibility is availability-first** (same discipline as the event
+  store): a bar enters ``history_view(asof)`` only when it is complete
+  AND actually delivered (``ts_available_utc <= asof``) — a delayed
+  re-delivery is invisible until it arrives.
 - **premature bar**: available earlier than its own close — it claims an
   availability it cannot have; it NEVER enters a history view (audit
   keeps it in ``load_all``).
@@ -172,6 +176,8 @@ class MinuteBarStore:
         for bar in slot:
             close = bar_close_utc(bar)
             if bar.ts_available_utc < close:      # premature: never visible
+                continue
+            if bar.ts_available_utc > asof_utc:   # not yet DELIVERED
                 continue
             if close > asof_utc:                  # not yet admissible
                 continue

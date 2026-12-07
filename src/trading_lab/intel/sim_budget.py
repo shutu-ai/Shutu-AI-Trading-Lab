@@ -8,9 +8,16 @@ with the global real-call ledger. It mirrors the reserve/commit money
 discipline so a future authorized real integration keeps the same shape
 (§4.3 of the R10 plan: no second real-call ledger is created here).
 
-Semantics: ``reserve`` atomically re-reads and appends a PENDING row that
+Scope honesty: this is a SINGLE-PROCESS, in-memory-row ledger —
+``reserve`` re-reads its OWN rows (not a cross-process atomic re-read,
+and two instances on one file diverge silently), and ``commit_actual``
+rewrites the file in place (not append-only at the byte level). Those
+guarantees belong to the real ledger; do not reuse this class where
+they are required.
+
+Semantics: ``reserve`` enforces caps and appends a PENDING row that
 occupies its estimate; ``commit_actual`` records the simulated actual;
-caps are enforced at reserve time and a refused reserve writes nothing.
+a refused reserve writes nothing.
 """
 
 from __future__ import annotations

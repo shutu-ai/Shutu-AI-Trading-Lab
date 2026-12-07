@@ -58,6 +58,16 @@ class TestFedAdapter:
         result = store.append(fed_press_to_market_event(_load("fed_press_sample.json")))
         assert result.status is IngestStatus.INGESTED
 
+    def test_naive_pubdate_refused(self):
+        """RFC-822 "-0000" (unknown offset) parses NAIVE — attaching the
+        machine-local offset would silently shift the PIT anchor hours."""
+        import pytest
+        with pytest.raises(ValueError, match="NAIVE_PUBDATE"):
+            fed_press_to_market_event({
+                **_load("fed_press_sample.json"),
+                "pubDate": "Fri, 04 Dec 2026 14:32:00 -0000",
+            })
+
 
 class TestGdeltAdapter:
     def test_event_date_never_used_as_pit(self):
