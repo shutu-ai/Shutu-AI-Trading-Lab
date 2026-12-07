@@ -103,3 +103,25 @@ class TestResolveRefusals:
         monkeypatch.setattr(Path, "resolve", _boom)
         with pytest.raises(DevRootError, match="RESOLUTION_FAILED"):
             bound.resolve("events.jsonl")
+
+
+class TestProductionRootResolution:
+    def test_production_root_resolution_failure_refused(self, tmp_path, monkeypatch):
+        """Round-3 P0-1: a production root that cannot be RESOLVED must
+        fail the gate closed — never ``continue`` past it and write."""
+        tree = _scaffold(tmp_path)
+
+        class _Unresolvable:
+            def resolve(self, strict=False):
+                raise OSError("simulated production-root resolution failure")
+
+            def __str__(self):
+                return "<unresolvable-production-root>"
+
+        monkeypatch.setattr(
+            "trading_lab.data.dev_root.PRODUCTION_STATE_ROOTS",
+            (_Unresolvable(),))
+        with pytest.raises(DevRootError, match="PRODUCTION_ROOT_RESOLUTION_FAILED"):
+            DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+        assert not (tree / "artifacts").exists(), (
+            "a refused bind must not leave any state behind")

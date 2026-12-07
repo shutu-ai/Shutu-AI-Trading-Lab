@@ -6,7 +6,9 @@ INSIDE the dev tree. The gate refuses, fail-closed:
 - any resolved target under a known production root
   (``PRODUCTION_ROOT_FORBIDDEN`` — reuses the production-roots register
   from ``strategy_learning.runtime_isolation``, whose pytest interlock
-  remains the sink-level backstop);
+  remains the sink-level backstop); a production root that cannot
+  itself be resolved refuses the gate (``PRODUCTION_ROOT_RESOLUTION_FAILED``
+  — containment is never skipped);
 - any resolved target outside the dev tree (``OUTSIDE_DEV_TREE``) —
   which also catches ``..`` traversal escapes and Windows
   junction/symlink redirection, because containment is checked on the
@@ -70,8 +72,12 @@ def _validate(candidate: Path, *, dev_tree: Path, root: Path | None) -> Path:
     for prod in PRODUCTION_STATE_ROOTS:
         try:
             prod_resolved = prod.resolve()
-        except OSError:
-            continue
+        except OSError as exc:
+            raise DevRootError(
+                f"PRODUCTION_ROOT_RESOLUTION_FAILED: production root {prod} "
+                "could not be resolved — refusing to evaluate containment "
+                "(fail-closed: R10 never writes through an unverifiable "
+                f"production root) ({exc})") from exc
         if _under(candidate, prod_resolved):
             raise DevRootError(
                 f"PRODUCTION_ROOT_FORBIDDEN: {candidate} resolves under "
