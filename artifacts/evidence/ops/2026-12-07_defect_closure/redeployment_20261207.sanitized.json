@@ -1,0 +1,17 @@
+{
+  "action": "frozen_redeployment_per_operator_ruling_20261207",
+  "authorization": "operator in-session rulings 2026-12-07 (PR #9 push+PR+deploy approved; PS7 host preserved per 12-06 AUTH-C rider)",
+  "executed_at_utc": "2026-12-07T10:45:55Z",
+  "sequence": [
+    {"step": "merge_pr_9", "method": "true merge (gh pr merge 9 --merge, branch kept)", "result": "main e7e8171 -> e3cb1835c1d6a8446efac277a6e4f86f167dbd4e", "tree_identity": "merged tree bf61b86c43e2f76199d1fbeef782f35979589016 == reviewed branch tip tree (bit-identical; PR CI green covers the merged bytes)"},
+    {"step": "ci", "result": "PR #9 dual-platform SUCCESS (ubuntu 1m43s / windows 9m51s, run 47801531875)", "merge_state": "CLEAN"},
+    {"step": "disable_task", "result": "state=Disabled before any tree/action change"},
+    {"step": "refreeze_ops_repo", "path": "C:\\shutu\\ops_repo", "before_head": "e7e8171", "after_head": "e3cb183 (detached)", "worktree_clean_pre": 0, "worktree_clean_post": 0},
+    {"step": "task_action_update", "execute": "C:\\Users\\<user>\\AppData\\Local\\Microsoft\\WindowsApps\\Microsoft.PowerShell_8wekyb3d8bbwe\\pwsh.exe (PS 7.7.0 absolute path — 12-06 rider-approved host, UNCHANGED)", "arguments_after": "-File C:\\shutu\\ops_repo\\scripts\\run_production.ps1 -ExpectedRepoSha e3cb183", "note": "only the ExpectedRepoSha token changed; reverting to WinPS would be an unauthorized host change (final-review I-1)"},
+    {"step": "verify_only", "command": "run_production.ps1 -VerifyOnly -ExpectedRepoSha e3cb183", "exit_code": 0, "checks": {"creds_env_names": true, "creds_file": true, "python": true, "base_snapshot": true, "auth_a_record": true, "auth_b_activation": true, "calendar": true, "llm_state_dir_writable": true, "git_sha": "e3cb183", "repo_sha_match": true, "repo_worktree_clean": true, "auth_scope_covers_target": true}, "derived_target_session": "2026-12-04", "zero_writes": true, "no_network": true},
+    {"step": "enable_task", "state_after": "Ready", "next_run_time": "2026-12-08 06:30:00 (+02:00, unchanged)", "last_task_result_note": "7 (stale 12-07 PARTIAL record; replaced by the 12-08 run)"}
+  ],
+  "auth_c_binding": {"stop_condition_5_status": "12-07 = 1st PARTIAL trading day; 12-08 runs the FIXED code at e3cb183 — chain broken before the 12-09 deadline", "vhost_disclosure": "host is the rider-approved PS7 absolute path; Store package-family path drift remains a disclosed residual risk (RECONCILIATION.md item 4)"},
+  "pending_operator_items": {"operational_log_enable": "requires elevated prompt: wevtutil set-log \"Microsoft-Windows-TaskScheduler/Operational\" /enabled:true (pure diagnostics; non-blocking)"},
+  "sanitization_note": "SANITIZED ARCHIVAL COPY (2026-12-07): username elided in the execute path; untouched originals stay local (untracked)."
+}
