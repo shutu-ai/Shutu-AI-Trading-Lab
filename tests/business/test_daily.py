@@ -565,3 +565,37 @@ class TestCliDaily:
             "--asof", "2024-01-05T21:00:00+00:00",
             "--snapshot-dir", str(snapshot),
             "--output-dir", str(tmp_path / "out")]) == 2   # no state-dir
+
+
+class TestPendingToDecisionQuantization:
+    """2026-12-07 production failure replay (blend sessions
+    2026-12-02/12-03 INFRA_FAILURE, exit 5): a pending frozen with
+    sub-quantum allocation legs (the blend's unquantized exposures)
+    must rebuild at the next open into a target whose allocation +
+    cash sum to EXACTLY 1. The old code quantized only the CASH side
+    (rounding 0.26418913599999999 UP to 0.26418914), so the sum landed
+    on 1.000000004 and TargetPortfolio's exact-equality validation —
+    the money-safety boundary, NOT to be loosened — refused it."""
+
+    def test_quantizes_legs_exact_residual(self) -> None:
+        from trading_lab.business.daily import _pending_to_decision
+
+        pending = {
+            "allocation": {"SPY": "0.56119836400000001",
+                           "QQQ": "0.1746125"},
+            "asof_utc": "2026-12-03T14:30:00+00:00",
+            "chosen_strategy_id": "learning_blend",
+            "decision_hash": "deadbeefdeadbeef",
+            "rationale": "12-07 production replay",
+        }
+        decision = _pending_to_decision(
+            pending, account_id="MOCK-ACCT-001",
+            executable_symbols=("SPY", "QQQ"))
+        legs = {a.symbol: a.weight for a in decision.target.allocation}
+        invested = sum(legs.values(), Decimal(0))
+        assert invested + decision.target.cash_weight == Decimal(1)
+        assert decision.target.cash_weight >= 0
+        quantum = Decimal("0.00000001")
+        for w in legs.values():
+            scaled = w / quantum
+            assert scaled == scaled.to_integral_value()

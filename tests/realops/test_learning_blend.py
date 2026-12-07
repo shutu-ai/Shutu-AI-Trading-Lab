@@ -279,6 +279,30 @@ class TestBlendExposuresAndDecision:
                 applied_weights={"SPY": Decimal("0.9"),
                                  "QQQ": Decimal("0.9")})
 
+    def test_target_sums_to_exactly_one_with_subquantum_legs(
+            self, snapshot: Path):
+        """2026-12-07 production failure replay: legs finer than the
+        engine's 1e-8 weight quantum must be quantized at construction
+        (the contract rebalance.py already declares), so freezing the
+        decision into a pending and rebuilding it at the next open
+        cannot round cash UP past an exact sum of 1 — the unquantized
+        chain produced sum 1.000000004 and TargetPortfolio refused it
+        (blend sessions 2026-12-02/12-03, INFRA_FAILURE exit 5)."""
+        messy = {"SPY": Decimal("0.5611983641234"),
+                 "QQQ": Decimal("0.17461250004")}
+        decision = build_blend_decision(
+            BLEND_WEIGHTS, version="v", marks=_marks(ASOF),
+            spy_closes=_spy_closes_upto(ASOF), asof=ASOF,
+            applied_weights=messy)
+        legs = {a.symbol: a.weight for a in decision.target.allocation}
+        invested = sum(legs.values(), Decimal(0))
+        assert invested + decision.target.cash_weight == Decimal(1)
+        assert decision.target.cash_weight >= 0
+        quantum = Decimal("0.00000001")
+        for w in legs.values():
+            scaled = w / quantum
+            assert scaled == scaled.to_integral_value()
+
 
 # ---------------------------------------------------------------------------
 # 3. causal application stream
