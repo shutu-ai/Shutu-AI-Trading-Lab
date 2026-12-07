@@ -52,6 +52,7 @@ class IngestStatus(StrEnum):
     REFUSED_SOURCE_NOT_AUTHORIZED = "REFUSED_SOURCE_NOT_AUTHORIZED"
     REFUSED_STORAGE_NOT_ALLOWED = "REFUSED_STORAGE_NOT_ALLOWED"
     REFUSED_REVISION_TARGET_MISSING = "REFUSED_REVISION_TARGET_MISSING"
+    REFUSED_INVALID_REVISION_RELATION = "REFUSED_INVALID_REVISION_RELATION"
 
 
 class EventStoreError(RuntimeError):
@@ -114,6 +115,19 @@ class EventStore:
             return self._refuse(event, IngestStatus.REFUSED_STORAGE_NOT_ALLOWED)
         if event.revision_of is not None and event.revision_of not in self._by_id:
             return self._refuse(event, IngestStatus.REFUSED_REVISION_TARGET_MISSING)
+        if event.revision_of is not None:
+            target = self._by_id[event.revision_of]
+            reasons: list[str] = []
+            if target.source_id != event.source_id:
+                reasons.append("SOURCE_MISMATCH")
+            if target.dedup_group_id != event.dedup_group_id:
+                reasons.append("GROUP_MISMATCH")
+            if event.revision_of in self._superseded_by:
+                reasons.append("TARGET_ALREADY_SUPERSEDED")
+            if reasons:
+                return self._refuse(
+                    event, IngestStatus.REFUSED_INVALID_REVISION_RELATION,
+                    reasons=tuple(reasons))
 
         prev = self._lines[-1].digest if self._lines else None
         event_dict = json.loads(event.model_dump_json())
@@ -220,13 +234,17 @@ class EventStore:
         self._by_id[event.event_id] = event
         self._fingerprint_owner[event.content_fingerprint] = event.event_id
 
-    def _refuse(self, event: MarketEvent, status: IngestStatus) -> IngestResult:
+    def _refuse(self, event: MarketEvent, status: IngestStatus, *,
+                reasons: tuple[str, ...] = ()) -> IngestResult:
+        if not reasons:
+            reasons = (
+                f"activation={'missing' if event.source_id not in self._activations else 'present'}",)
         record = {
             "ts_utc": self._now_fn().isoformat(),
             "event_id": event.event_id,
             "source_id": event.source_id,
             "status": str(status.value),
-            "reasons": [f"activation={'missing' if event.source_id not in self._activations else 'present'}"],
+            "reasons": list(reasons),
         }
         self._refusals.append(record)
         self._refusal_path.parent.mkdir(parents=True, exist_ok=True)
