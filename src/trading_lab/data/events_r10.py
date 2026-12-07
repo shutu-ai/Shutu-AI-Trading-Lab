@@ -219,23 +219,32 @@ def llm_transmission_verdict(
     event: MarketEvent,
     activation: InfoSourceActivation,
     *,
-    scope_sources: frozenset[str],
-    scope_categories: frozenset[str],
+    scope: frozenset[tuple[str, str]],
 ) -> TransmissionVerdict:
-    """The dual gate (T0-R1 P1-F): ALL of the attested source activation,
-    the event's source-layer declaration and the attested runtime scope
-    must agree. Reasons are collected (not fail-fast) for audit."""
+    """The dual gate (T0-R1 P1-F, hardened T0-R2 P0-B): ALL of the attested
+    source activation, the event's source-layer declaration and the attested
+    runtime scope must agree. Reasons are collected (not fail-fast) for audit.
+
+    Hardened checks: the activation must attest THIS event's source
+    (``ACTIVATION_SOURCE_MISMATCH`` otherwise — the wrong authorization
+    object never passes); the event's category must be inside the
+    activation's declared ``data_categories``
+    (``CATEGORY_NOT_IN_SOURCE_ACTIVATION``); and the (source, category)
+    PAIR must be inside the attested runtime scope
+    (``PAIR_OUTSIDE_ATTESTED_SCOPE``)."""
     reasons: list[str] = []
+    if activation.source_id != event.source_id:
+        reasons.append("ACTIVATION_SOURCE_MISMATCH")
     if not activation.allowed:
         reasons.append("SOURCE_ACTIVATION_NOT_ALLOWED")
     if not activation.llm_transmission_allowed:
         reasons.append("SOURCE_LLM_NOT_ALLOWED")
     if not activation.research_use_allowed:
         reasons.append("SOURCE_RESEARCH_USE_NOT_ALLOWED")
+    if str(event.category.value) not in activation.data_categories:
+        reasons.append("CATEGORY_NOT_IN_SOURCE_ACTIVATION")
     if not event.llm_transmission_allowed:
         reasons.append("EVENT_DECLARATION_FALSE")
-    if event.source_id not in scope_sources:
-        reasons.append("SOURCE_OUTSIDE_ATTESTED_SCOPE")
-    if str(event.category.value) not in scope_categories:
-        reasons.append("CATEGORY_OUTSIDE_ATTESTED_SCOPE")
+    if (event.source_id, str(event.category.value)) not in scope:
+        reasons.append("PAIR_OUTSIDE_ATTESTED_SCOPE")
     return TransmissionVerdict(allowed=not reasons, reasons=tuple(reasons))
