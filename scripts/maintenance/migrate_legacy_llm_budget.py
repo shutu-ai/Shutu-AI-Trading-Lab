@@ -1,4 +1,8 @@
-"""One-time CONTROLLED migration (R4 T1.3): legacy JSONL call ledgers ->
+"""STATUS (2026-12-07): COMPLETED one-shot migration, archived here under
+scripts/maintenance/ — do NOT run again; it carries hardcoded dev-worktree
+paths from the session that ran it (kept verbatim as historical record).
+
+One-time CONTROLLED migration (R4 T1.3): legacy JSONL call ledgers ->
 the persistent SQLite budget ledger as COMMITTED rows. Idempotent:
 re-running refuses when the legacy entry's prompt signature already
 exists in the database. Never deletes the legacy file (read-only

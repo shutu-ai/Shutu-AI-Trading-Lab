@@ -1,4 +1,8 @@
-"""One-time CONTROLLED migration (R5-R7 closure §2): the two per-round
+"""STATUS (2026-12-07): COMPLETED one-shot migration, archived here under
+scripts/maintenance/ — do NOT run again; it carries hardcoded dev-worktree
+paths from the session that ran it (kept verbatim as historical record).
+
+One-time CONTROLLED migration (R5-R7 closure §2): the two per-round
 R7 budget SQLite ledgers -> the global budget ledger at
 C:\\shutu\\state\\llm\\budget.sqlite3 as COMMITTED rows with provenance
 notes. Idempotent by provenance check; originals preserved untouched;
