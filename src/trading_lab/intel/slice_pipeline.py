@@ -21,7 +21,12 @@ from decimal import Decimal
 
 from apps.market_gateway.sim_stream import ScriptedEventStream
 from trading_lab.contracts.events import MarketBar
-from trading_lab.data.bars_r10 import MinuteBarStore
+from trading_lab.data.bars_r10 import (
+    BarIngestStatus,
+    BarSemanticsError,
+    MinuteBarStore,
+    admit,
+)
 from trading_lab.data.dev_root import DevStateRoot
 from trading_lab.data.event_store import EventStore, IngestStatus
 from trading_lab.data.events_r10 import MarketEvent
@@ -38,9 +43,36 @@ from trading_lab.intel.schema import AnalysisOutcome, SIMULATION_LABEL
 from trading_lab.intel.sim_budget import SimBudgetCaps, SimBudgetLedger
 from trading_lab.intel.sim_llm import SimLLM
 
-__all__ = ["SliceResult", "run_vertical_slice"]
+__all__ = ["SliceResult", "run_vertical_slice", "tally_bar_ingest"]
 
 _BUDGET_CAP = SimBudgetCaps(total_usd=Decimal("1.00"), max_calls=100)
+
+
+def tally_bar_ingest(bar_store: MinuteBarStore,
+                     bars) -> dict[str, int]:
+    """Round-3 P1-1: honest bar-ingest accounting. ``bars_admitted``
+    counts ONLY bars that are actually admissible (complete-at-close);
+    premature (audit-only, never visible), duplicate, revised and
+    rejected bars are counted SEPARATELY — never folded into the
+    admitted number. A rejected bar never enters the store audit."""
+    counts = {"bars_admitted": 0, "bars_premature_audited": 0,
+              "bars_duplicate": 0, "bars_revised": 0, "bars_rejected": 0}
+    for bar in bars:
+        try:
+            decision = admit(bar)
+        except BarSemanticsError:
+            counts["bars_rejected"] += 1
+            continue
+        result = bar_store.append(bar)
+        if result.status is BarIngestStatus.DUPLICATE:
+            counts["bars_duplicate"] += 1
+        elif result.status is BarIngestStatus.REVISED:
+            counts["bars_revised"] += 1
+        elif decision.complete:
+            counts["bars_admitted"] += 1
+        else:
+            counts["bars_premature_audited"] += 1
+    return counts
 
 
 @dataclass(frozen=True)
@@ -68,8 +100,7 @@ def run_vertical_slice(*, root: DevStateRoot, now_fn=None,
 
     # -- A-side: admitted bars ------------------------------------------
     bar_store = MinuteBarStore()
-    for bar in stream.bars:
-        bar_store.append(bar)
+    bar_tally = tally_bar_ingest(bar_store, stream.bars)
 
     # -- B-side: authorized event storage --------------------------------
     store = EventStore(root.resolve("state/events.jsonl"), now_fn=now_fn)
@@ -88,7 +119,7 @@ def run_vertical_slice(*, root: DevStateRoot, now_fn=None,
         root, kind="SIM_INGEST", now_fn=now_fn,
         payload={
             "simulation": SIMULATION_LABEL,
-            "bars_admitted": len(bar_store.load_all()),
+            **bar_tally,
             "events_ingested": ingested,
             "events_refused_store": refused,
             "event_ids": [e.event_id for e in store.load_all()],

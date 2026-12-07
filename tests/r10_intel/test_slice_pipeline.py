@@ -8,6 +8,7 @@ script refuses production roots before any write.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import subprocess
@@ -15,9 +16,14 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
+from apps.market_gateway.sim_stream import BASE as STREAM_BASE
+from apps.market_gateway.sim_stream import ScriptedEventStream
+from trading_lab.contracts.enums import AdjustmentKind
+from trading_lab.contracts.events import MarketBar
+from trading_lab.data.bars_r10 import MinuteBarStore
 from trading_lab.data.dev_root import DevStateRoot
 from trading_lab.intel.evidence import register_evidence
-from trading_lab.intel.slice_pipeline import run_vertical_slice
+from trading_lab.intel.slice_pipeline import run_vertical_slice, tally_bar_ingest
 from trading_lab.intel.schema import SIMULATION_LABEL
 
 REPO_ENTRY = Path(__file__).resolve().parents[2] / "scripts" / "run_r10_vertical_slice.py"
@@ -111,3 +117,57 @@ class TestSliceEndToEnd:
             timeout=120, cwd=str(tmp_path))
         assert proc.returncode != 0
         assert "PRODUCTION_ROOT_FORBIDDEN" in (proc.stdout + proc.stderr)
+
+
+def _bar(minute: int, *, close: Decimal = Decimal("600.25"),
+         premature: bool = False, interval: str = "1m",
+         asset: str = "SPY") -> MarketBar:
+    ts = STREAM_BASE + dt.timedelta(minutes=minute)
+    return MarketBar(
+        asset_id=asset, ts_event_utc=ts,
+        ts_available_utc=ts if premature else ts + dt.timedelta(minutes=1),
+        interval=interval,
+        open=Decimal("600.00"), high=Decimal("601.00"), low=Decimal("599.00"),
+        close=close, volume=Decimal("100"), source="alpaca_iex_sim",
+        adjustment=AdjustmentKind.RAW, quality="OK")
+
+
+class TestBarIngestTally:
+    """Round-3 P1-1: bars_admitted counts ACTUALLY ADMISSIBLE bars only;
+    premature (audit-only), duplicates, revisions and rejections are
+    counted separately — never folded into the admitted number."""
+
+    def test_tally_counts_each_status_separately(self):
+        store = MinuteBarStore()
+        bars = [
+            _bar(0),                                   # admitted
+            _bar(1, close=Decimal("600.30")),          # admitted
+            _bar(0),                                   # exact duplicate
+            _bar(2, premature=True),                   # audit-only
+            _bar(3, interval="7m"),                    # unsupported interval
+        ]
+        counts = tally_bar_ingest(store, bars)
+        assert counts == {
+            "bars_admitted": 2,
+            "bars_premature_audited": 1,
+            "bars_duplicate": 1,
+            "bars_revised": 0,
+            "bars_rejected": 1,
+        }
+        # the rejected bar never entered the store audit
+        assert all(b.interval == "1m" for b in store.load_all())
+
+    def test_sim_ingest_evidence_counts_separately(self, tmp_path):
+        root = _tmp_root(tmp_path)
+        run_vertical_slice(root=root)
+        evidence_path = root.resolve("evidence/evidence.jsonl")
+        records = [json.loads(line) for line in
+                   evidence_path.read_text(encoding="utf-8").splitlines()]
+        ingest = next(r for r in records if r["kind"] == "SIM_INGEST")
+        payload = ingest["payload"]
+        stream = ScriptedEventStream.default_spy_qqq()
+        assert payload["bars_admitted"] == len(stream.bars)
+        assert payload["bars_premature_audited"] == 0
+        assert payload["bars_duplicate"] == 0
+        assert payload["bars_revised"] == 0
+        assert payload["bars_rejected"] == 0
