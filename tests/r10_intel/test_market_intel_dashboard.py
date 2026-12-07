@@ -9,9 +9,15 @@ fabricated rows, never a real-data claim.
 from __future__ import annotations
 
 import re
+import sys
 from decimal import Decimal
+from pathlib import Path
 
-from cockpit.blocks_market_intel import render_market_intel_page
+COCKPIT_DIR = Path(__file__).resolve().parents[2] / "cockpit"
+sys.path.insert(0, str(COCKPIT_DIR))   # cockpit is a FLAT module dir, not a package
+
+from blocks_market_intel import render_market_intel_page   # noqa: E402
+
 from trading_lab.data.dev_root import DevStateRoot
 from trading_lab.intel.schema import SIMULATION_LABEL
 from trading_lab.intel.slice_pipeline import SliceResult, run_vertical_slice

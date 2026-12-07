@@ -19,9 +19,7 @@ Anti-forgery discipline (反伪造):
 
 from __future__ import annotations
 
-import datetime as dt
-
-from cockpit.page import chip, esc, kpi_card, state_trio, table
+from page import chip, esc, kpi_card, state_trio, table
 
 __all__ = ["render_market_intel_page"]
 
@@ -124,7 +122,7 @@ def _analyses_block(result) -> str:
         cards.append(
             f"<div class='card'><h3>{esc(a.analysis_id)} · {esc(a.category.value)}"
             f"</h3>"
-            f"<div>{chip(a.impact_direction.value, 'ok')}"
+            f"<div class='chips'>{chip(a.impact_direction.value, 'ok')}"
             f"{chip(f'horizon {a.impact_horizon.value}', 'unk')}"
             f"{chip(f'confidence {a.confidence}', 'unk')}"
             f"{chip(SIM_LABEL_CHIP, 'unk')}</div>"

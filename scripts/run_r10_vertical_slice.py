@@ -19,9 +19,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
-sys.path.insert(0, str(REPO_ROOT))   # repo root: the `apps` + `cockpit` packages
+sys.path.insert(0, str(REPO_ROOT))          # repo root: the `apps` package
+sys.path.insert(0, str(REPO_ROOT / "cockpit"))   # cockpit: FLAT module dir
 
-from cockpit.blocks_market_intel import render_market_intel_page
+from blocks_market_intel import render_market_intel_page
 from trading_lab.data.dev_root import DevRootError, DevStateRoot
 from trading_lab.intel.slice_pipeline import run_vertical_slice
 
