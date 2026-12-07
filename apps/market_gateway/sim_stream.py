@@ -122,7 +122,11 @@ class ScriptedEventStream:
                 bars.append(MarketBar(
                     asset_id=symbol,
                     ts_event_utc=ts,
-                    ts_available_utc=ts + dt.timedelta(seconds=1),
+                    # P1-D honesty: a 1m bar is COMPLETE at its minute
+                    # close — availability before then would claim a
+                    # completeness the bar cannot have (bars_r10 refuses
+                    # premature bars for historical analysis).
+                    ts_available_utc=ts + dt.timedelta(minutes=1),
                     interval="1m",
                     open=o, high=h, low=l, close=c,
                     volume=Decimal("12500"),
