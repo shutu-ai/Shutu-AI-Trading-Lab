@@ -14,6 +14,7 @@ effectiveness claims.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -22,6 +23,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT))          # repo root: the `apps` package
 sys.path.insert(0, str(REPO_ROOT / "cockpit"))   # cockpit: FLAT module dir
 
+from apps.market_gateway.sim_stream import ScriptedEventStream
 from blocks_market_intel import render_market_intel_page
 from trading_lab.data.dev_root import DevRootError, DevStateRoot
 from trading_lab.intel.slice_pipeline import run_vertical_slice
@@ -34,6 +36,13 @@ SIM_NOTICE = (
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--scenario", choices=("default", "full-window"), default="default",
+        help="full-window: the §4 acceptance fixture whose analyzed event "
+             "aftermath horizon COMPLETES in-data (final results), plus a "
+             "late event that stays PENDING")
+    args = parser.parse_args()
     # this script prints UTF-8 text (em-dashes, CJK labels); on locale
     # consoles (GBK etc.) a piped default encoding would mangle or die —
     # pin the streams (cp1252's lack of CJK is why reconfigure errors are
@@ -51,7 +60,9 @@ def main() -> int:
     print(BANNER)
     print(SIM_NOTICE)
     print(BANNER)
-    result = run_vertical_slice(root=root,
+    slice_stream = (ScriptedEventStream.full_aftermath_window()
+                    if args.scenario == "full-window" else None)
+    result = run_vertical_slice(root=root, stream=slice_stream,
                                 dashboard_renderer=render_market_intel_page)
     print(f"state root        : {root.root}")
     print(f"events ingested   : {result.events_ingested} "

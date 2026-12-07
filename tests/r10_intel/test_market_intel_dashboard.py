@@ -42,7 +42,11 @@ def _empty_result() -> SliceResult:
     return SliceResult(
         events_ingested=0, events_refused=0, analyses=(), refusals=(),
         corroborations=(), aftermaths=(), evidence=(),
-        dashboard_path=None, budget_occupied_usd=Decimal("0"), events=())
+        dashboard_path=None, budget_occupied_usd=Decimal("0"), events=(),
+        bar_tally={"bars_admitted": 0, "bars_premature_audited": 0,
+                   "bars_duplicate": 0, "bars_revised": 0,
+                   "bars_rejected": 0},
+        chart_series=())
 
 
 class TestAntiForgery:

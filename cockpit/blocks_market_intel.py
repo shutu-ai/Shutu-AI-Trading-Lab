@@ -19,6 +19,8 @@ Anti-forgery discipline (反伪造):
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from page import chip, esc, kpi_card, state_trio, table
 
 __all__ = ["render_market_intel_page"]
@@ -79,6 +81,8 @@ def _pipeline_status(result, generated_at: str) -> str:
                        success=bool(result.analyses))
     kpis = "".join([
         _kpi("事件入库 (store)", str(result.events_ingested)),
+        _kpi("准入分钟bar (admitted)", str(getattr(result, "bar_tally", {}).get(
+            "bars_admitted", 0))),
         _kpi("分析产出 (gated)", str(len(result.analyses))),
         _kpi("传输拒绝 (fail-closed)", str(len(result.refusals))),
         _kpi("证据登记", str(len(result.evidence))),
@@ -190,6 +194,50 @@ def _aftermath_block(result) -> str:
     return f'<section><h2>事件后效跟踪 Aftermath</h2>{body}</section>'
 
 
+def _price_chart_svg(series) -> str:
+    """Local inline-SVG price path (§4 acceptance): closes around the
+    event window with the pre-event baseline as a dashed line. No
+    external chart assets, no network resources."""
+    points = series.get("points") or ()
+    if len(points) < 2:
+        return ""
+    closes = [Decimal(p[1]) for p in points]
+    lo, hi = min(closes), max(closes)
+    span = (hi - lo) or Decimal("1")
+    width, height = 320, 72
+    n = len(points)
+    coords = []
+    for i, close in enumerate(closes):
+        x = 2 + i * (width - 4) / (n - 1)
+        y = 6 + float((hi - close) / span) * (height - 12)
+        coords.append(f"{x:.1f},{y:.1f}")
+    baseline_y = 6 + float(
+        (hi - Decimal(series["baseline_close"])) / span) * (height - 12)
+    return (f"<svg width='{width}' height='{height}' role='img' "
+            "aria-label='OFFLINE_SIMULATION price path'>"
+            f"<line x1='2' y1='{baseline_y:.1f}' x2='{width - 2}' "
+            f"y2='{baseline_y:.1f}' stroke='var(--muted)' "
+            "stroke-dasharray='4,3'/>"
+            f"<polyline fill='none' stroke='var(--accent)' "
+            f"points='{' '.join(coords)}'/></svg>")
+
+
+def _price_paths_block(result) -> str:
+    series = getattr(result, "chart_series", ()) or ()
+    if not series:
+        return ('<section><h2>价格路径 Price paths</h2>'
+                '<div class="muted">EMPTY — 无价格路径数据</div></section>')
+    cards = []
+    for s in series:
+        svg = _price_chart_svg(s)
+        cards.append(
+            f"<div class='card'><h3>{esc(s['event_id'])} · {esc(s['asset'])}"
+            f"</h3><p class='muted'>baseline {esc(s['baseline_close'])} · "
+            f"窗口 {esc(s['status'])}</p>{svg}</div>")
+    return ('<section><h2>价格路径 Price paths (OFFLINE_SIMULATION)</h2>'
+            + "".join(cards) + "</section>")
+
+
 def _budget_block(result) -> str:
     body = (f"<p>隔离模拟账本(独立 JSONL,行级 OFFLINE_SIMULATION 标记;非真实账本):"
             f"</p><p><b>占用 ${esc(str(result.budget_occupied_usd))}</b></p>"
@@ -218,6 +266,7 @@ def render_market_intel_page(result, *, generated_at: str) -> str:
         _refusals_block(result),
         _corroboration_block(result),
         _aftermath_block(result),
+        _price_paths_block(result),
         _budget_block(result),
         _data_quality_block(result),
     ]

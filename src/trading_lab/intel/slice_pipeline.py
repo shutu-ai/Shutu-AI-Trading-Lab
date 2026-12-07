@@ -26,6 +26,7 @@ from trading_lab.data.bars_r10 import (
     BarSemanticsError,
     MinuteBarStore,
     admit,
+    bar_close_utc,
 )
 from trading_lab.data.dev_root import DevStateRoot
 from trading_lab.data.event_store import EventStore, IngestStatus
@@ -88,15 +89,23 @@ class SliceResult:
     budget_occupied_usd: Decimal
     #: honest summaries of every stored event (dashboard event-stream table)
     events: tuple[dict, ...]
+    #: round-3 P1-1 honest bar-ingest accounting (dashboard KPI + evidence)
+    bar_tally: dict[str, int]
+    #: per event×asset pre/post-event close path for the dashboard's
+    #: price-path charts (local inline SVG data; no external assets)
+    chart_series: tuple[dict, ...]
 
 
-def run_vertical_slice(*, root: DevStateRoot, now_fn=None,
-                       dashboard_renderer=None) -> SliceResult:
-    """``dashboard_renderer`` is injected (a ``(result, generated_at) ->
-    html`` callable, wired to the D-line module by the entry script) so
-    ``src/trading_lab`` never imports the cockpit package."""
+def run_vertical_slice(*, root: DevStateRoot, stream=None,
+                       now_fn=None, dashboard_renderer=None) -> SliceResult:
+    """``stream`` defaults to :meth:`ScriptedEventStream.default_spy_qqq`;
+    the §4 acceptance run passes ``full_aftermath_window()`` (a complete
+    aftermath horizon in-data). ``dashboard_renderer`` is injected (a
+    ``(result, generated_at) -> html`` callable, wired to the D-line
+    module by the entry script) so ``src/trading_lab`` never imports the
+    cockpit package."""
+    stream = stream or ScriptedEventStream.default_spy_qqq()
     now_fn = now_fn or (lambda: dt.datetime.now(dt.timezone.utc))
-    stream = ScriptedEventStream.default_spy_qqq()
 
     # -- A-side: admitted bars ------------------------------------------
     bar_store = MinuteBarStore()
@@ -135,6 +144,7 @@ def run_vertical_slice(*, root: DevStateRoot, now_fn=None,
     refusals_out: list[PipelineOutcome] = []
     corroborations: list[CorroborationRecord] = []
     aftermaths: list[AftermathRecord] = []
+    chart_series: list[dict] = []
 
     for event in store.effective_view(late_asof):
         outcome, pre = _analyze_one(event, store=bar_store,
@@ -173,6 +183,19 @@ def run_vertical_slice(*, root: DevStateRoot, now_fn=None,
                         horizon_minutes=outcome.record.aftermath_horizon_minutes,
                         window_end=horizon_end),
                     asset=asset))
+                # §4: the dashboard's price-path chart data — the
+                # asset's closes from the pre-event baseline through the
+                # bounded window end (never beyond the horizon)
+                chart_bars = tuple(
+                    b for b in pre_asset + post_asset
+                    if bar_close_utc(b) <= horizon_end)
+                chart_series.append({
+                    "event_id": event.event_id, "asset": asset,
+                    "baseline_close": str(baseline),
+                    "status": aftermaths[-1].status.value,
+                    "points": [[b.ts_event_utc.isoformat(), str(b.close)]
+                               for b in chart_bars],
+                })
                 receipts.append(register_evidence(
                     root, kind="SIM_CORROBORATION", now_fn=now_fn,
                     payload={"simulation": SIMULATION_LABEL, "asset": asset,
@@ -217,6 +240,8 @@ def run_vertical_slice(*, root: DevStateRoot, now_fn=None,
         dashboard_path=None,   # set below when a renderer is wired
         budget_occupied_usd=budget.occupied_usd(),
         events=events_summary,
+        bar_tally=bar_tally,
+        chart_series=tuple(chart_series),
     )
     if dashboard_renderer is not None:
         page = dashboard_renderer(result, generated_at=now_fn().isoformat())
@@ -241,7 +266,6 @@ def _analyze_one(event: MarketEvent, *, store: MinuteBarStore,
 
 def _post_bars(event: MarketEvent,
                full_bars: tuple[MarketBar, ...]) -> tuple[MarketBar, ...]:
-    from trading_lab.data.bars_r10 import bar_close_utc
     available_at = event.actual_available_at.value
     return tuple(b for b in full_bars if bar_close_utc(b) > available_at)
 

@@ -173,3 +173,110 @@ class ScriptedEventStream:
             dedup_group_id="g-geo-0001",
         )
         return cls(bars=bars, events=[fed_event, geo_event])
+
+    # -- full aftermath-window script (§4 E2E acceptance) ---------------------
+
+    @classmethod
+    def full_aftermath_window(cls) -> "ScriptedEventStream":
+        """A 40-minute SPY/QQQ session engineered so ONE analyzed event's
+        30m aftermath horizon COMPLETES inside the data while a later
+        event's window stays PENDING — the §4 acceptance fixture.
+
+        Engineering (all deterministic, all synthetic):
+
+        - the last pre-event minute (14:31) closes at SPY 600.25 /
+          QQQ 520.10 — the unambiguous pre-event baseline;
+        - SPY then declines 0.10/min (BEARISH sim prediction AGREEs on
+          SPY; final move -50.0 bps at the 15:01 bar that closes inside
+          the horizon end 15:02:02) while QQQ rises 0.05/min (+27.9 bps
+          BULLISH — CONTRADICT): per-asset separation by construction;
+        - fed-0002 (MACRO, 15:05:06) never completes its 30m window
+          inside the data: PENDING with move-so-far only;
+        - geo-0001 stays transmission-refused.
+        """
+        bars: list[MarketBar] = []
+        for minute in range(40):
+            ts = BASE + dt.timedelta(minutes=minute)
+            for symbol in ("SPY", "QQQ"):
+                if symbol == "SPY":
+                    close = (Decimal("600.25")
+                             - Decimal("0.1") * max(minute - 1, 0))
+                    open_ = Decimal("600.00")
+                else:
+                    close = (Decimal("520.10")
+                             + Decimal("0.05") * max(minute - 1, 0))
+                    open_ = Decimal("520.00")
+                hi = max(open_, close) + Decimal("0.25")
+                lo = min(open_, close) - Decimal("0.25")
+                bars.append(MarketBar(
+                    asset_id=symbol,
+                    ts_event_utc=ts,
+                    # complete-at-close convention (P1-D): a 1m bar is
+                    # available only once its minute has ended
+                    ts_available_utc=ts + dt.timedelta(minutes=1),
+                    interval="1m",
+                    open=open_, high=hi, low=lo, close=close,
+                    volume=Decimal("12500"),
+                    source="alpaca_iex_sim",
+                    adjustment=AdjustmentKind.RAW,
+                    quality="OK",
+                ))
+
+        fed_event = MarketEvent(
+            event_id="fed-0001",
+            source_id="fed_press",
+            source_url="https://www.federalreserve.gov/feeds/press_all.xml",
+            credibility="OFFICIAL_PRIMARY",
+            category=EventCategory.MONETARY,
+            occurred_at=_vts(BASE + dt.timedelta(minutes=1, seconds=30)),
+            published_at=_vts(BASE + dt.timedelta(minutes=1, seconds=30)),
+            first_observed_at=_vts(BASE + dt.timedelta(minutes=1, seconds=31)),
+            ingested_at=_vts(BASE + dt.timedelta(minutes=1, seconds=32)),
+            actual_available_at=_vts(BASE + dt.timedelta(minutes=2)),
+            dataset_class=DatasetClass.SIM_SYNTHETIC,
+            entities_countries=("US",),
+            entities_assets=("SPY", "QQQ"),
+            content_fingerprint="e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+            license_scope="PUBLIC_DOMAIN",
+            llm_transmission_allowed=True,
+            dedup_group_id="g-fed-0001",
+        )
+        fed_late_event = MarketEvent(
+            event_id="fed-0002",
+            source_id="fed_press",
+            source_url="https://www.federalreserve.gov/feeds/press_all.xml",
+            credibility="OFFICIAL_PRIMARY",
+            category=EventCategory.MACRO,
+            occurred_at=_vts(BASE + dt.timedelta(minutes=35)),
+            published_at=_vts(BASE + dt.timedelta(minutes=35)),
+            first_observed_at=_vts(BASE + dt.timedelta(minutes=35, seconds=5)),
+            ingested_at=_vts(BASE + dt.timedelta(minutes=35, seconds=6)),
+            actual_available_at=_vts(BASE + dt.timedelta(minutes=35, seconds=6)),
+            dataset_class=DatasetClass.SIM_SYNTHETIC,
+            entities_countries=("US",),
+            entities_assets=("SPY", "QQQ"),
+            content_fingerprint="f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5",
+            license_scope="PUBLIC_DOMAIN",
+            llm_transmission_allowed=True,
+            dedup_group_id="g-fed-0002",
+        )
+        geo_event = MarketEvent(
+            event_id="geo-0001",
+            source_id="gdelt_sim",
+            source_url="https://api.gdeltproject.org/api/v2/doc/doc (sim)",
+            credibility="MACHINE_CODED",
+            category=EventCategory.INTERNATIONAL,
+            occurred_at=_uts(),   # machine-coded: occurrence time unknown
+            published_at=_vts(BASE + dt.timedelta(minutes=36)),
+            first_observed_at=_vts(BASE + dt.timedelta(minutes=36, seconds=5)),
+            ingested_at=_vts(BASE + dt.timedelta(minutes=36, seconds=6)),
+            actual_available_at=_vts(BASE + dt.timedelta(minutes=36, seconds=6)),
+            dataset_class=DatasetClass.SIM_SYNTHETIC,
+            entities_countries=("CN", "US"),
+            content_fingerprint="d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
+            license_scope="ATTRIBUTION_REQUIRED",
+            llm_transmission_allowed=False,   # GDELT metadata -> LLM needs license check + grant
+            dedup_group_id="g-geo-0001",
+        )
+        return cls(bars=bars,
+                   events=[fed_event, fed_late_event, geo_event])

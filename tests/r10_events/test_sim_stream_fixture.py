@@ -4,8 +4,9 @@ event fixture driving dedup/out-of-order/revision scenarios end-to-end."""
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal
 
-from apps.market_gateway.sim_stream import ScriptedEventStream
+from apps.market_gateway.sim_stream import BASE, ScriptedEventStream
 from trading_lab.contracts.events import MarketBar
 from trading_lab.data.events_r10 import DatasetClass, EventCategory
 
@@ -69,6 +70,46 @@ class TestScenarioKnobs:
         assert revisions[0].actual_available_at.value > next(
             e.actual_available_at.value for e in delivered if e.event_id == "fed-0001"
         )
+
+
+class TestFullAftermathWindow:
+    """§4 E2E: a FULL aftermath-window fixture — fed-0001's 30m horizon
+    COMPLETES inside the data (final result), fed-0002's stays PENDING;
+    closes are engineered so the pre-event baseline is unambiguous
+    (SPY 600.25 / QQQ 520.10 at 14:31, the last pre-event minute)."""
+
+    def test_bars_cover_forty_minutes_for_both_assets(self):
+        stream = ScriptedEventStream.full_aftermath_window()
+        bars = stream.bars
+        assert {b.asset_id for b in bars} == {"SPY", "QQQ"}
+        assert len(bars) == 80
+        assert all(b.interval == "1m" for b in bars)
+        assert all(b.ts_available_utc == b.ts_event_utc + dt.timedelta(minutes=1)
+                   for b in bars)
+
+    def test_baseline_closes_engineered(self):
+        stream = ScriptedEventStream.full_aftermath_window()
+        by = {(b.asset_id, b.ts_event_utc): b for b in stream.bars}
+        pre_boundary = BASE + dt.timedelta(minutes=1)   # 14:31 bar
+        assert by[("SPY", pre_boundary)].close == Decimal("600.25")
+        assert by[("QQQ", pre_boundary)].close == Decimal("520.10")
+        horizon_last = BASE + dt.timedelta(minutes=31)   # 15:01: closes 15:02
+        assert by[("SPY", horizon_last)].close == Decimal("597.25")
+        assert by[("QQQ", horizon_last)].close == Decimal("521.60")
+
+    def test_events_schedule(self):
+        stream = ScriptedEventStream.full_aftermath_window()
+        by_id = {e.event_id: e for e in stream.events}
+        assert set(by_id) == {"fed-0001", "fed-0002", "geo-0001"}
+        assert (by_id["fed-0001"].actual_available_at.value
+                == BASE + dt.timedelta(minutes=2))
+        assert (by_id["fed-0002"].actual_available_at.value
+                == BASE + dt.timedelta(minutes=35, seconds=6))
+        assert by_id["fed-0002"].category is EventCategory.MACRO
+        assert by_id["fed-0002"].source_id == "fed_press"
+        assert by_id["geo-0001"].llm_transmission_allowed is False
+        assert all(e.dataset_class is DatasetClass.SIM_SYNTHETIC
+                   for e in stream.events)
 
 
 class TestEndToEndThroughStore:

@@ -22,6 +22,7 @@ from trading_lab.contracts.enums import AdjustmentKind
 from trading_lab.contracts.events import MarketBar
 from trading_lab.data.bars_r10 import MinuteBarStore
 from trading_lab.data.dev_root import DevStateRoot
+from trading_lab.intel.corroboration import AftermathStatus, Agreement
 from trading_lab.intel.evidence import register_evidence
 from trading_lab.intel.slice_pipeline import run_vertical_slice, tally_bar_ingest
 from trading_lab.intel.schema import SIMULATION_LABEL
@@ -171,3 +172,80 @@ class TestBarIngestTally:
         assert payload["bars_duplicate"] == 0
         assert payload["bars_revised"] == 0
         assert payload["bars_rejected"] == 0
+
+
+class TestFullWindowFixture:
+    """§4 E2E acceptance: a COMPLETE aftermath window produces the final
+    engineered result, an incomplete window stays PENDING, per-asset
+    cross-validation separates the assets, and the rendered dashboard
+    matches the raw evidence line by line."""
+
+    def _run(self, tmp_path, renderer=None):
+        root = _tmp_root(tmp_path)
+        result = run_vertical_slice(
+            root=root, stream=ScriptedEventStream.full_aftermath_window(),
+            dashboard_renderer=renderer)
+        return root, result
+
+    def test_complete_window_yields_engineered_finals(self, tmp_path):
+        root, result = self._run(tmp_path)
+        assert len(result.analyses) == 2            # fed-0001 + fed-0002
+        assert len(result.refusals) == 1            # geo-0001
+        assert result.events_ingested == 3
+        assert result.bar_tally["bars_admitted"] == 80
+        by = {(c.event_id, c.asset): c for c in result.corroborations}
+        assert by[("fed-0001", "SPY")].agreement is Agreement.AGREE
+        assert by[("fed-0001", "QQQ")].agreement is Agreement.CONTRADICT
+        am = {(a.event_id, a.asset): a for a in result.aftermaths}
+        # aftermath move uses its documented convention: first POST-event
+        # bar's open (SPY 600.00 / QQQ 520.00) — the PRE-event close
+        # baseline (600.25 / 520.10) is asserted via the cross-validation
+        # agreements above (AGREE requires that baseline's engineering)
+        assert am[("fed-0001", "SPY")].status is AftermathStatus.COMPLETE
+        assert am[("fed-0001", "SPY")].final_move_bps == Decimal("-45.8")
+        assert am[("fed-0001", "QQQ")].status is AftermathStatus.COMPLETE
+        assert am[("fed-0001", "QQQ")].final_move_bps == Decimal("30.8")
+        for key in (("fed-0002", "SPY"), ("fed-0002", "QQQ")):
+            assert am[key].status is AftermathStatus.PENDING
+            assert am[key].final_move_bps is None
+            assert am[key].move_so_far_bps is not None
+
+    def test_evidence_registers_source_mode_and_grade(self, tmp_path):
+        """§4: research evidence registration carries the correct data
+        source (SIM_SYNTHETIC) and run mode (OFFLINE_SIMULATION)."""
+        root, result = self._run(tmp_path)
+        records = [json.loads(line) for line in root.resolve(
+            "evidence/evidence.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+        analysis_payloads = [r["payload"]["analysis"] for r in records
+                             if r["kind"] == "SIM_ANALYSIS"]
+        assert len(analysis_payloads) == 2
+        for payload in analysis_payloads:
+            assert payload["dataset_class"] == "SIM_SYNTHETIC"
+            assert payload["run_mode"] == "OFFLINE_SIMULATION"
+            assert payload["evidence_grade"] == "SIM_DOCUMENTED"
+
+    def test_dashboard_matches_raw_evidence(self, tmp_path):
+        from cockpit.blocks_market_intel import render_market_intel_page
+        root, result = self._run(tmp_path,
+                                 renderer=render_market_intel_page)
+        page = Path(result.dashboard_path).read_text(encoding="utf-8")
+        records = [json.loads(line) for line in root.resolve(
+            "evidence/evidence.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+        aftermath_payloads = [r["payload"]["aftermath"] for r in records
+                              if r["kind"] == "SIM_AFTERMATH"]
+        ingest = next(r["payload"] for r in records
+                      if r["kind"] == "SIM_INGEST")
+        # every aftermath move rendered on the page == the raw evidence
+        for ap in aftermath_payloads:
+            if ap["status"] == "COMPLETE":
+                assert f"{ap['final_move_bps']} bps (final)" in page
+            else:
+                assert f"{ap['move_so_far_bps']} bps (move so far" in page
+        # admitted-bar KPI == the SIM_INGEST evidence number
+        assert f"<div class='kpi-value'>{ingest['bars_admitted']}</div>" in page
+        assert "PENDING" in page
+        assert "CONTRADICT" in page
+        assert "<svg" in page          # price-path charts rendered
+        assert "fed-0001" in page and "fed-0002" in page
