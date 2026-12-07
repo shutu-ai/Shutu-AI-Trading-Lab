@@ -11,7 +11,18 @@
 | 轮 | 树 | 结果 | 说明 |
 |---|---|---|---|
 | 1 | 006de71(修复轮工作树) | **exit 0** | 七项反例测试全部在套件内;期间工作树仅改测试断言(平台项),故在最终树复跑 |
-| 2(最终) | `e59eb95` | **exit 0** | 原始日志 `regression_closeout_final_run.log`(本目录,重定向输出) |
+| 2 | e59eb95 | **exit 0** | 七项收口修复后的绑定回归 |
+| 3(终审修复轮) | c5edef3 树 | **exit 0** | 独立终审报告收到后、修复轮开始前的基线复核 |
+| 4 | b01bfac 前一工作树 | **exit 0** | 终审修复(A/B/C/D/F5)完成后复核 |
+| **5(最终)** | **`b01bfac`** | **exit 0** | 全部修复(含 F13 升级修复)后的最终树绑定回归;原始日志 `regression_closeout_final_run.log`(重定向输出) |
+
+## 终审修复轮反例测试(全部 RED→GREEN, 2026-12-07 独立终审)
+
+- F1+F2 `TestAftermath::test_second_precision_availability_still_completes` / `test_leading_gap_stays_pending` + 槽位级覆盖规则(`_slot_coverage`)
+- F5 `TestCrossValidation::test_window_minutes_reports_covered_data_not_horizon`(实测覆盖分钟)
+- F3 `TestSliceEndToEnd::test_full_window_scenario_isolated_from_default_state`(场景状态隔离,区分性断言=完整入库 3 事件)
+- F4 `TestLoadTimeRevisionValidation::test_store_with_revision_before_target_refuses_to_load`(存储打开时重验修订可用性次序)
+- F13(按效果升级) `TestAggregation::test_duplicate_slot_bucket_not_fabricated`(重复槽位不伪造完整桶)
 
 ## 裁决 §3 反例测试清单(全部在套件内 RED→GREEN)
 
@@ -35,7 +46,8 @@
 
 ## CI 绑定(裁决 §3)
 
-- **PR #12 最新 SHA `e59eb95` → run 47871089762: success(ubuntu-latest + windows-latest)**。
+- **代码树 `b01bfac`(终审修复轮最终) → run 47885338617: success(ubuntu-latest + windows-latest)**;其前 `e59eb95`(收口修复最终) → run 47871089762 success、`c5edef3`(docs) → run 47874833566 success。
+- docs 提交(本文件所在 commit)之后若再触发 CI,结论见 PR 正文绑定行(PR body edits 不产生 commit,以 body 记载的最终 run 为准)。
 - 中间 SHA 的失败史(如实记录): `006de71`/`8cce697`/`e70eeb4`/`690e40a` 均仅因同一既有测试 `test_entry_script_rejects_production_root` 在 ubuntu 的平台化断言失败(入口行为 fail-closed 正确,断言写死 Windows 专属错误码;POSIX 上以 OUTSIDE_DEV_TREE 拒绝)。修复 commit `e59eb95`(CI 日志为该分支的 RED 证据);windows job 全程绿。
 - 已知 ubuntu 子进程 readiness flake(A6 claim-race)未出现;如复现按惯例 rerun --failed 并如实记录。
 
