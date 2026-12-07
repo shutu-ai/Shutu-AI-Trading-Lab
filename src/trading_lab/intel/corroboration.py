@@ -63,6 +63,7 @@ class CorroborationRecord:
     agreement: Agreement
     window_minutes: int
     note: str
+    asset: str = ""   # the asset whose post-event window was compared
 
 
 def cross_validate(analysis: AnalysisOutcome, post_bars: tuple[MarketBar, ...], *,
@@ -101,6 +102,7 @@ class AftermathRecord:
     horizon_minutes: int
     realized_move_bps: Decimal | None   # None while the window is empty
     window_complete: bool
+    asset: str = ""
 
 
 def track_aftermath(event: MarketEvent, post_bars: tuple[MarketBar, ...], *,

@@ -19,8 +19,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
-sys.path.insert(0, str(REPO_ROOT))   # repo root: the `apps` package
+sys.path.insert(0, str(REPO_ROOT))   # repo root: the `apps` + `cockpit` packages
 
+from cockpit.blocks_market_intel import render_market_intel_page
 from trading_lab.data.dev_root import DevRootError, DevStateRoot
 from trading_lab.intel.slice_pipeline import run_vertical_slice
 
@@ -49,7 +50,8 @@ def main() -> int:
     print(BANNER)
     print(SIM_NOTICE)
     print(BANNER)
-    result = run_vertical_slice(root=root)
+    result = run_vertical_slice(root=root,
+                                dashboard_renderer=render_market_intel_page)
     print(f"state root        : {root.root}")
     print(f"events ingested   : {result.events_ingested} "
           f"(store-refused: {result.events_refused})")

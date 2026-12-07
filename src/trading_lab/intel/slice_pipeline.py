@@ -14,6 +14,7 @@ here claims real data, real LLM calls or forward effectiveness.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 from dataclasses import dataclass
 from decimal import Decimal
@@ -53,9 +54,15 @@ class SliceResult:
     evidence: tuple[EvidenceReceipt, ...]
     dashboard_path: str | None
     budget_occupied_usd: Decimal
+    #: honest summaries of every stored event (dashboard event-stream table)
+    events: tuple[dict, ...]
 
 
-def run_vertical_slice(*, root: DevStateRoot, now_fn=None) -> SliceResult:
+def run_vertical_slice(*, root: DevStateRoot, now_fn=None,
+                       dashboard_renderer=None) -> SliceResult:
+    """``dashboard_renderer`` is injected (a ``(result, generated_at) ->
+    html`` callable, wired to the D-line module by the entry script) so
+    ``src/trading_lab`` never imports the cockpit package."""
     now_fn = now_fn or (lambda: dt.datetime.now(dt.timezone.utc))
     stream = ScriptedEventStream.default_spy_qqq()
 
@@ -123,10 +130,13 @@ def run_vertical_slice(*, root: DevStateRoot, now_fn=None) -> SliceResult:
                     continue
                 corroboration = cross_validate(outcome.record, post_asset,
                                                baseline_close=baseline)
-                corroborations.append(corroboration)
-                aftermaths.append(track_aftermath(
-                    event, post_asset,
-                    horizon_minutes=outcome.record.aftermath_horizon_minutes))
+                corroborations.append(dataclasses.replace(corroboration,
+                                                          asset=asset))
+                aftermaths.append(dataclasses.replace(
+                    track_aftermath(
+                        event, post_asset,
+                        horizon_minutes=outcome.record.aftermath_horizon_minutes),
+                    asset=asset))
                 receipts.append(register_evidence(
                     root, kind="SIM_CORROBORATION", now_fn=now_fn,
                     payload={"simulation": SIMULATION_LABEL, "asset": asset,
@@ -150,7 +160,17 @@ def run_vertical_slice(*, root: DevStateRoot, now_fn=None) -> SliceResult:
                  "occupied_usd": str(budget.occupied_usd()),
                  "rows": len(budget.rows())}))
 
-    return SliceResult(
+    events_summary = tuple({
+        "event_id": e.event_id,
+        "source_id": e.source_id,
+        "category": str(e.category.value),
+        "actual_available_at": e.actual_available_at.value.isoformat(),
+        "llm_transmission_allowed": e.llm_transmission_allowed,
+        "license_scope": e.license_scope,
+        "dataset_class": str(e.dataset_class.value),
+    } for e in store.load_all())
+
+    result = SliceResult(
         events_ingested=ingested,
         events_refused=refused,
         analyses=tuple(analyses),
@@ -158,9 +178,17 @@ def run_vertical_slice(*, root: DevStateRoot, now_fn=None) -> SliceResult:
         corroborations=tuple(corroborations),
         aftermaths=tuple(aftermaths),
         evidence=tuple(receipts),
-        dashboard_path=None,   # attached by the D-line dashboard module
+        dashboard_path=None,   # set below when a renderer is wired
         budget_occupied_usd=budget.occupied_usd(),
+        events=events_summary,
     )
+    if dashboard_renderer is not None:
+        page = dashboard_renderer(result, generated_at=now_fn().isoformat())
+        dash_path = root.resolve("dashboard/index.html")
+        dash_path.parent.mkdir(parents=True, exist_ok=True)
+        dash_path.write_text(page, encoding="utf-8")
+        result = dataclasses.replace(result, dashboard_path=str(dash_path))
+    return result
 
 
 def _analyze_one(event: MarketEvent, *, store: MinuteBarStore,

@@ -1,0 +1,224 @@
+"""Market Intelligence dashboard blocks (D线 D1'/D2') — R10 独立页面.
+
+Renders a standalone ``file://``-openable HTML page from an
+OFFLINE_SIMULATION slice result. Reuses cockpit/page.py primitives
+(esc/table/kpi_card/chip/state_trio — pure string builders) but carries
+its own skeleton: the ops cockpit's render_page is title/banner-pinned
+and stays untouched. No external network resources; no ECharts yet
+(tables + chips carry the data; charts are deliberately deferred to
+avoid infra churn).
+
+Anti-forgery discipline (反伪造):
+- the OFFLINE_SIMULATION banner is mandatory on every render;
+- every source label carries its ``_sim`` suffix verbatim;
+- an empty run renders NOT_STARTED/EMPTY chips — never fabricated rows;
+- transmission refusals render with their full reason list;
+- analysis fields (facts / inferences / rationale / unknowns / …) render
+  as distinct labeled sections, mirroring the schema separation.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+
+from cockpit.page import chip, esc, kpi_card, state_trio, table
+
+__all__ = ["render_market_intel_page"]
+
+_BANNER = (
+    "OFFLINE_SIMULATION — 合成行情 + 模拟事件 + 模拟LLM + 隔离模拟预算。"
+    "非真实行情、非真实LLM调用、不构成任何前向有效性声明。")
+
+_CSS = """
+:root{--bg:#eef1f5;--panel:#fff;--text:#18202a;--muted:#5b6470;--line:#d9dde3;
+--accent:#0b62d6;--ok:#0a7d43;--okbg:#e2f4ea;--warn:#a8321e;--warnbg:#fbe6e0;
+--simbg:#fdf3d8;--simline:#8a6d00;}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--panel:#171b21;
+--text:#e6e9ee;--muted:#98a2ae;--line:#2c3138;--accent:#5aa2ff;--ok:#4cc38a;
+--okbg:#15301f;--warn:#ff7a5c;--warnbg:#38160e;--simbg:#33290f;--simline:#e2b93b;}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
+font:14px/1.5 system-ui,'Segoe UI',sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:20px 16px}
+.banner{border:1px solid var(--simline);background:var(--simbg);color:var(--text);
+border-radius:8px;padding:10px 14px;font-weight:600;margin-bottom:16px}
+header.top{display:flex;justify-content:space-between;align-items:baseline;
+margin-bottom:8px}header.top h1{font-size:20px;margin:0}
+.sub{color:var(--muted);font-size:12px;margin-bottom:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+padding:12px 14px;margin-bottom:14px}section h2{font-size:15px;margin:0 0 8px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+gap:10px;margin-bottom:14px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+padding:10px 12px}.kpi-label{color:var(--muted);font-size:12px}
+.kpi-value{font-size:18px;font-weight:700;margin-top:2px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-top:1px solid var(--line);padding:6px 8px;text-align:left;
+vertical-align:top}th{color:var(--muted);font-weight:600;border-top:none}
+.chips span{display:inline-block;border-radius:999px;padding:2px 10px;
+font-size:12px;margin-right:6px;border:1px solid var(--line)}
+.chip-ok{background:var(--okbg);color:var(--ok)}
+.chip-dim{background:var(--warnbg);color:var(--warn)}
+.chip-unk{background:var(--panel);color:var(--muted)}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;
+margin-bottom:10px}.card h3{margin:0 0 6px;font-size:14px}
+.card h4{margin:8px 0 2px;font-size:12px;color:var(--muted);text-transform:none}
+.card ul{margin:2px 0 4px 18px;padding:0}
+.muted{color:var(--muted)}.refused{color:var(--warn)}
+footer{color:var(--muted);font-size:12px;margin-top:10px}
+"""
+
+
+def _kpi(label: str, value: str) -> str:
+    return kpi_card(label, value)
+
+
+def _pipeline_status(result, generated_at: str) -> str:
+    ran = bool(result.analyses) or bool(result.events)
+    label = "PIPELINE_OK" if result.analyses else (
+        "NOT_STARTED" if not ran else "NO_ANALYSES")
+    chips = state_trio(exists=bool(result.events), latest=True,
+                       success=bool(result.analyses))
+    kpis = "".join([
+        _kpi("事件入库 (store)", str(result.events_ingested)),
+        _kpi("分析产出 (gated)", str(len(result.analyses))),
+        _kpi("传输拒绝 (fail-closed)", str(len(result.refusals))),
+        _kpi("证据登记", str(len(result.evidence))),
+        _kpi("模拟预算占用", f"${result.budget_occupied_usd}"),
+    ])
+    return (f'<div class="kpis">{kpis}</div>'
+            f'<section><h2>流水线状态 Pipeline status</h2>{chips}'
+            f'<div class="muted">状态: {esc(label)} · 生成于 {esc(generated_at)}'
+            f"</div></section>")
+
+
+def _events_block(result) -> str:
+    rows = [[
+        e["event_id"], e["source_id"], e["category"],
+        e["actual_available_at"], e["license_scope"],
+        "YES" if e["llm_transmission_allowed"] else "NO (fail-closed)",
+    ] for e in result.events]
+    if not rows:
+        rows = [["EMPTY — 无事件", "", "", "", "", ""]]
+    body = table(["event_id", "source", "category", "actual_available",
+                  "license", "LLM transmission"], rows)
+    return f'<section><h2>事件流 Event stream</h2>{body}</section>'
+
+
+def _analyses_block(result) -> str:
+    if not result.analyses:
+        return ('<section><h2>AI 结构化分析 Structured analyses</h2>'
+                '<span class="chip unk">NOT_STARTED</span>'
+                '<div class="muted">EMPTY — 无分析产出</div></section>')
+    cards = []
+    for a in result.analyses:
+        facts = "".join(
+            f"<li>{esc(f.statement)} <span class='muted'>[{esc(f.kind.value)}"
+            f" → {esc(f.evidence_ref)}]</span></li>" for f in a.facts)
+        inferences = "".join(f"<li>{esc(i)}</li>" for i in a.inferences) or \
+            "<li class='muted'>无</li>"
+        contradictions = "".join(
+            f"<li>{esc(c)}</li>" for c in a.contradicting_evidence) or \
+            "<li class='muted'>无登记</li>"
+        unknowns = "".join(f"<li>{esc(u)}</li>" for u in a.unknowns) or \
+            "<li class='muted'>无</li>"
+        cards.append(
+            f"<div class='card'><h3>{esc(a.analysis_id)} · {esc(a.category.value)}"
+            f"</h3>"
+            f"<div>{chip(a.impact_direction.value, 'ok')}"
+            f"{chip(f'horizon {a.impact_horizon.value}', 'unk')}"
+            f"{chip(f'confidence {a.confidence}', 'unk')}"
+            f"{chip(SIM_LABEL_CHIP, 'unk')}</div>"
+            f"<h4>事实 Facts</h4><ul>{facts}</ul>"
+            f"<h4>推断 Inferences</h4><ul>{inferences}</ul>"
+            f"<h4>依据 Rationale</h4><p>{esc(a.rationale)}</p>"
+            f"<h4>影响对象 Impact targets</h4><p>{esc(', '.join(a.impact_targets))}</p>"
+            f"<h4>矛盾证据 Contradicting evidence</h4><ul>{contradictions}</ul>"
+            f"<h4>未知项 Unknowns</h4><ul>{unknowns}</ul>"
+            f"<h4>后效窗口 Aftermath</h4><p>{a.aftermath_horizon_minutes} min</p>"
+            f"</div>")
+    return ('<section><h2>AI 结构化分析 Structured analyses</h2>'
+            + "".join(cards) + "</section>")
+
+
+SIM_LABEL_CHIP = "OFFLINE_SIMULATION"
+
+
+def _refusals_block(result) -> str:
+    rows = [[
+        r.event_id, f"<span class='refused'>{esc(r.refusal_kind)}</span>",
+        esc("; ".join(r.verdict.reasons)) or "—",
+    ] for r in result.refusals]
+    if not rows:
+        rows = [["EMPTY — 无拒绝", "", ""]]
+    body = table(["event_id", "refusal", "reasons (fail-closed audit)"], rows)
+    note = ('<div class="muted">未授权来源永不进入 LLM(双门判定,拒绝即审计)。'
+            "</div>") if result.refusals else ""
+    return f'<section><h2>传输拒绝 Transmission refusals</h2>{body}{note}</section>'
+
+
+def _corroboration_block(result) -> str:
+    rows = [[
+        c.event_id, c.asset, c.predicted.value, c.realized_direction.value,
+        c.agreement.value, c.note,
+    ] for c in result.corroborations]
+    if not rows:
+        rows = [["EMPTY", "", "", "", "", "— 无已完成的分析对照"]]
+    body = table(["event", "asset", "predicted", "realized", "agreement",
+                  "note (correlation, not causation)"], rows)
+    return f'<section><h2>行情交叉验证 Cross-validation</h2>{body}</section>'
+
+
+def _aftermath_block(result) -> str:
+    rows = [[
+        a.event_id, a.asset, f"{a.horizon_minutes} min",
+        "PENDING (窗口未覆盖)" if not a.window_complete else "complete",
+        "—" if a.realized_move_bps is None else f"{a.realized_move_bps} bps",
+    ] for a in result.aftermaths]
+    if not rows:
+        rows = [["EMPTY", "", "", "NOT_STARTED", "—"]]
+    body = table(["event", "asset", "horizon", "window", "realized move"], rows)
+    return f'<section><h2>事件后效跟踪 Aftermath</h2>{body}</section>'
+
+
+def _budget_block(result) -> str:
+    body = (f"<p>隔离模拟账本(独立 JSONL,行级 OFFLINE_SIMULATION 标记;非真实账本):"
+            f"</p><p><b>占用 ${esc(str(result.budget_occupied_usd))}</b></p>"
+            f"<p class='muted'>真实调用账本不在本阶段;接入统一全局账本需另行授权。</p>")
+    return f'<section><h2>模拟预算 Simulated budget</h2>{body}</section>'
+
+
+def _data_quality_block(result) -> str:
+    sources = sorted({e["source_id"] for e in result.events}) or \
+        ["(empty run — no sources)"]
+    items = "".join(
+        f"<li><code>{esc(s)}</code> — SIM fixture source (合成数据)</li>"
+        for s in sources)
+    bars_note = "行情源: <code>alpaca_iex_sim</code> — SIM fixture (合成 1m bars)"
+    body = (f"<ul>{items}</ul><p class='muted'>{bars_note}</p>"
+            "<p class='muted'>所有来源均为离线模拟 fixture;真实源接入需对应 AUTH 批准。</p>")
+    return f'<section><h2>数据质量与来源 Data quality</h2>{body}</section>'
+
+
+def render_market_intel_page(result, *, generated_at: str) -> str:
+    """Render the standalone Market Intelligence page for a slice result."""
+    blocks = [
+        _pipeline_status(result, generated_at),
+        _events_block(result),
+        _analyses_block(result),
+        _refusals_block(result),
+        _corroboration_block(result),
+        _aftermath_block(result),
+        _budget_block(result),
+        _data_quality_block(result),
+    ]
+    return (
+        "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        "<title>Market Intelligence — OFFLINE SIMULATION</title>\n"
+        f"<style>{_CSS}</style>\n</head>\n<body>\n<div class=\"wrap\">\n"
+        "<header class=\"top\"><h1>Market Intelligence</h1>"
+        f"<span class=\"muted\">R10 · {esc(generated_at)}</span></header>\n"
+        f"<div class=\"banner\">{esc(_BANNER)}</div>\n"
+        + "\n".join(blocks)
+        + f"\n<footer>OFFLINE_SIMULATION page · generated {esc(generated_at)} · "
+          "local file, no network resources</footer>\n</div>\n</body>\n</html>\n")
