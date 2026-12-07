@@ -53,7 +53,15 @@ M-2 NO_OP/crash 顶部告警着色过重/过轻;M-3 blend_target 与 applied 权
 (e2e 生产形回归、fspath 断言、on-time 推导登记等);M-6 其余文档精度项
 (快照 mojibake、DEV 页覆盖生产页时点披露)。
 
-## 待操作者裁决包(部署门 Task 10)
+## 待操作者裁决包(部署门 Task 10)——已全部裁决(2026-12-07)
+
+1. ✅ **push + PR(#9)+ CI 绿后执行重冻结部署**——操作者批准(保持 12-06 rider
+   批准的 PS7 绝对路径宿主,仅换 `-ExpectedRepoSha` 令牌);
+2. ✅ **§4 T-1 节奏:维持 D-2 + 如实披露**(不修授权、不改 wrapper);
+3. ✅ **§5 AUTH-B-R7 rider:选项 B**(仅作历史证据,scope 维持 Fed-only,暂停维持);
+4. ⏳ **Operational 历史日志启用**:需管理员权限(`wevtutil set-log
+   "Microsoft-Windows-TaskScheduler/Operational" /enabled:true`,本会话非提权环境
+   exit 5)——纯诊断项,待操作者以提权命令执行,不阻塞部署。
 
 1. PR 创建 + push(分支 `repair/r4-research-integrity-learning` → main;CI 绿后合并);
 2. 重冻结部署:禁用任务 → `C:\shutu\ops_repo` 切至新 main sha → 任务动作令牌
