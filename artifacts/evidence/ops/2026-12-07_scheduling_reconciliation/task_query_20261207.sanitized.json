@@ -1,0 +1,13 @@
+﻿{
+    "task_name":  "ShutuDailyRun",
+    "state":  "Ready",
+    "execute":  "C:\\Users\\jabin\\AppData\\Local\\Microsoft\\WindowsApps\\Microsoft.PowerShell_8wekyb3d8bbwe\\pwsh.exe",
+    "arguments":  "-File C:\\shutu\\ops_repo\\scripts\\run_production.ps1 -ExpectedRepoSha e7e8171",
+    "trigger":  "2026-12-04T06:30:00+02:00",
+    "logon_type":  "Interactive",
+    "last_run_time":  "12/07/2026 06:30:01",
+    "last_task_result":  7,
+    "next_run_time":  "12/08/2026 06:30:00",
+    "missed_runs":  0,
+    "queried_at_utc":  "2026-12-07T09:10:36Z"
+}
