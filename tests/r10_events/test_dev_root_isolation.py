@@ -1,0 +1,105 @@
+"""P0-C: DevStateRoot — the R10 entry-level write gate.
+
+Every R10 state write must resolve through a root that is bound INSIDE the
+dev tree. Misconfiguration, ``..`` traversal and Windows junction/symlink
+redirection can never land a write on a production path. The existing
+sink-level pytest interlock (strategy_learning.runtime_isolation) remains
+the backstop; this gate is the front door.
+
+``bind(root=None, *, env_var=..., dev_tree=None)``: ``dev_tree`` overrides
+repo discovery FOR ISOLATION TESTS ONLY — production entries never pass it.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from trading_lab.data.dev_root import DevRootError, DevStateRoot
+from trading_lab.strategy_learning.runtime_isolation import PRODUCTION_STATE_ROOTS
+
+
+def _scaffold(tmp_path: Path) -> Path:
+    """A fake dev-tree root with the repo marker, so bind() containment
+    checks run against an isolated tree."""
+    tree = tmp_path / "devtree"
+    (tree / "state").mkdir(parents=True)
+    (tree / "pyproject.toml").write_text("[project]\nname='scaffold'\n", encoding="utf-8")
+    return tree
+
+
+class TestBind:
+    def test_explicit_root_inside_dev_tree_accepted(self, tmp_path):
+        tree = _scaffold(tmp_path)
+        bound = DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+        assert bound.root == (tree / "state" / "r10").resolve()
+
+    def test_env_var_root_inside_dev_tree_accepted(self, tmp_path, monkeypatch):
+        tree = _scaffold(tmp_path)
+        monkeypatch.setenv("SHUTU_R10_STATE_ROOT", str(tree / "state" / "r10"))
+        bound = DevStateRoot.bind(dev_tree=tree)
+        assert bound.root == (tree / "state" / "r10").resolve()
+
+    def test_explicit_production_root_refused(self, tmp_path):
+        tree = _scaffold(tmp_path)
+        production_sub = Path(PRODUCTION_STATE_ROOTS[0]) / "state_r10_dev"
+        with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+            DevStateRoot.bind(production_sub, dev_tree=tree)
+
+    def test_root_outside_dev_tree_refused(self, tmp_path):
+        tree = _scaffold(tmp_path)
+        outside = tmp_path / "elsewhere"
+        outside.mkdir()
+        with pytest.raises(DevRootError, match="OUTSIDE_DEV_TREE"):
+            DevStateRoot.bind(outside, dev_tree=tree)
+
+    def test_missing_env_var_and_no_explicit_uses_default_inside_tree(self, tmp_path, monkeypatch):
+        tree = _scaffold(tmp_path)
+        monkeypatch.delenv("SHUTU_R10_STATE_ROOT", raising=False)
+        bound = DevStateRoot.bind(dev_tree=tree)
+        assert bound.root == (tree / "artifacts" / "r10_state").resolve()
+
+
+class TestResolveRefusals:
+    def test_valid_relative_paths_return_absolute_inside_root(self, tmp_path):
+        tree = _scaffold(tmp_path)
+        bound = DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+        resolved = bound.resolve(os.path.join("events", "ev.jsonl"))
+        assert resolved.is_absolute()
+        assert bound.root in resolved.parents
+
+    def test_traversal_escape_refused(self, tmp_path):
+        tree = _scaffold(tmp_path)
+        bound = DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+        with pytest.raises(DevRootError, match="OUTSIDE_DEV_TREE"):
+            bound.resolve(os.path.join("..", "..", "escape.jsonl"))
+
+    def test_junction_redirection_outside_tree_refused(self, tmp_path):
+        tree = _scaffold(tmp_path)
+        root = tree / "state" / "r10"
+        root.mkdir(parents=True)
+        bound = DevStateRoot.bind(root, dev_tree=tree)
+        link = root / "redirect"
+        target = tmp_path / "production-like"
+        target.mkdir()
+        if sys.platform == "win32":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link)
+        with pytest.raises(DevRootError, match="OUTSIDE_DEV_TREE"):
+            bound.resolve(os.path.join("redirect", "x.jsonl"))
+
+    def test_resolution_failure_fails_closed(self, tmp_path, monkeypatch):
+        tree = _scaffold(tmp_path)
+        bound = DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+
+        def _boom(self, strict=False):
+            raise OSError("resolve failed")
+
+        monkeypatch.setattr(Path, "resolve", _boom)
+        with pytest.raises(DevRootError, match="RESOLUTION_FAILED"):
+            bound.resolve("events.jsonl")
