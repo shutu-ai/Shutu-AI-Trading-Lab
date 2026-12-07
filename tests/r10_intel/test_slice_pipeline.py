@@ -108,7 +108,12 @@ class TestSliceEndToEnd:
 
     def test_entry_script_rejects_production_root(self, tmp_path):
         """The real entry script must refuse a production-rooted env var
-        BEFORE writing anything (P0-C entry enforcement)."""
+        BEFORE writing anything (P0-C entry enforcement). The refusal is
+        fail-closed on every platform; the reason code follows path
+        semantics (Windows: PRODUCTION_ROOT_FORBIDDEN; POSIX: the literal
+        Windows path resolves outside the POSIX dev tree →
+        OUTSIDE_DEV_TREE — both refuse before any write; CI ubuntu run
+        47870411893 is the RED evidence for the POSIX branch)."""
         env = dict(os.environ)
         env["SHUTU_R10_STATE_ROOT"] = "C:\\shutu\\state_r10_dev\\slice_should_not_exist"
         env.pop("PYTEST_CURRENT_TEST", None)   # behave like a real entry
@@ -117,7 +122,11 @@ class TestSliceEndToEnd:
             capture_output=True, encoding="utf-8", errors="replace",
             timeout=120, cwd=str(tmp_path))
         assert proc.returncode != 0
-        assert "PRODUCTION_ROOT_FORBIDDEN" in (proc.stdout + proc.stderr)
+        out = proc.stdout + proc.stderr
+        if sys.platform == "win32":
+            assert "PRODUCTION_ROOT_FORBIDDEN" in out
+        else:
+            assert "OUTSIDE_DEV_TREE" in out
 
 
 def _bar(minute: int, *, close: Decimal = Decimal("600.25"),
