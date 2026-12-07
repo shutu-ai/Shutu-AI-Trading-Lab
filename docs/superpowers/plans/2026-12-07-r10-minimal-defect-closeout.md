@@ -18,7 +18,7 @@
 - 旧证据文件 (`artifacts/evidence/**` 已提交文件) 不可改写——本轮证据一律新文件；不得改旧证据哈希规避身份检查。
 - 全量回归用 worktree `.venv/Scripts/python.exe -m pytest -q`，以退出码为准（Windows 重定向丢统计行）。全量后若 M2 证据日志被 pid 抖动改写，提交前 `git checkout --` 恢复。
 - cockpit 扁平导入纪律：`blocks_market_intel` 用 `from page import ...`，禁止 self-package 导入。
-- 提交内容：无密钥、无受限原始行情/第三方新闻正文、无生产账本/真实预算账本、无机器专属路径 (`C:\Users\jabin\...`)。
+- 提交内容：无密钥、无受限原始行情/第三方新闻正文、无生产账本/真实预算账本、无机器专属路径（用户主目录下的绝对路径）。
 - 未跟踪的 ops 生产收据 (12-05/12-06 五个文件) 保持未跟踪，不进本 PR（生产轨独立，§8）。
 - DeepSeek 正常启用、月帽关闭、总预算与调用上限不变（无代码动作，仅为边界）。
 - commit 格式 `<type>(r10): <desc>`，末行 `Co-Authored-By: Claude Code <noreply@anthropic.com>`（沿用仓库既有实践）。
@@ -212,7 +212,7 @@
 
 ### Task 12: 提交前扫描 + PR 证据组装 + CI 绑定（§7）
 
-- [ ] 扫描本轮新增文件：密钥模式、`C:\Users\jabin`、生产账本/真实预算账本引用、受限原始行情/新闻正文（sim fixture 内容除外）；发现即移除并记录
+- [ ] 扫描本轮新增文件：密钥模式、用户主目录绝对路径、生产账本/真实预算账本引用、受限原始行情/新闻正文（sim fixture 内容除外）；发现即移除并记录
 - [ ] `git status` 确认五个 ops 生产收据仍未跟踪、未混入
 - [ ] `git push`；`gh pr edit` 更新正文：四门证据、处置记录、延期清单、回归证据、三份授权包、E2E HTML/截图（相对链接）——全部绑定至 PR 最新 SHA
 - [ ] `gh run list --commit <最新SHA>` / `gh pr checks` 记录 CI 实际结果（ubuntu flake 则 `pytest --failed` 重跑并如实记录）；CI 结论写入 regression_closeout 记录的 canonical CI 栏
