@@ -176,7 +176,7 @@ def main(argv=None) -> int:
                 state_path=Path(args.challenger_state),
                 today=today,
                 repo_root=Path(args.repo_root) if args.repo_root
-                else None)
+                else REPO_ROOT)
         except Exception as exc:  # noqa: BLE001 — fail-soft by design
             challenger_result = {"error": f"{type(exc).__name__}: {exc}"}
             print(f"[learning-shadow] challenger update FAILED: {exc} "

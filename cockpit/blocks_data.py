@@ -80,15 +80,21 @@ def build_hero(src: dict) -> str:
                 or snap.get("next_run_time")
 
     decision = str(record.get("decision_status") or "NONE")
-    first_shadow = sorted(accounts)[0] if accounts else None
-    first_equity = (accounts.get(first_shadow) or {}).get("equity") if first_shadow else None
+    first_shadow = sorted(set(accounts) | set(states))[0] if (accounts or states) else None
+    first_equity = None
+    if first_shadow:
+        m_first = _account_metrics(states.get(first_shadow))
+        if m_first["points"]:
+            first_equity = m_first["points"][-1]["equity"]   # 同源：持久账本最新点
+        else:
+            first_equity = (accounts.get(first_shadow) or {}).get("equity")
     kpis = [
         kpi_card(f"主账户净值 · {main_label}",
                  str(main_equity) if main_equity is not None else NOT_STARTED,
-                 sub=f"decision {decision}",
+                 sub=(f"decision {decision} · 截面 {record.get('session_date') or '—'}"),
                  kind="unk",
                  note="MOCK_ACCOUNT_ONLY — 绝非真实资金" if main_equity is not None else ""),
-        kpi_card("影子账户净值（最新快照）",
+        kpi_card("影子账户净值（最新状态）",
                  str(first_equity) if first_equity is not None else NOT_STARTED,
                  sub=first_shadow or "等待前向数据",
                  kind="ok" if first_equity is not None else "ns"),
@@ -164,9 +170,20 @@ def build_run_status(src: dict) -> str:
     exists = True  # summary read OK above
     success = action in ("EXECUTED", "COMPLETED", "NO_TRADE")
 
+    # the acceptance chip states the REAL acceptance status — a PARTIAL
+    # run must never wear the green COMPLETED chip (the page must not
+    # contradict its own top alert)
+    acc_status = str((acc_ev or {}).get("status") or "") \
+        if st_acc == "OK" and isinstance(acc_ev, dict) else ""
+    if acc_status == "COMPLETED":
+        acc_chip = chip("流程完成（acceptance COMPLETED）", "ok")
+    elif acc_status:
+        acc_chip = chip(f"acceptance {acc_status}", "warn")
+    else:
+        acc_chip = ""
+
     body = state_trio(exists=exists, latest=latest, success=None if not success else True,
-                      extra=action_chip(action)
-                      + (chip("流程完成（acceptance COMPLETED）", "ok") if st_acc == "OK" else ""))
+                      extra=action_chip(action) + acc_chip)
     if action == "PENDING":
         body += ("<p class='note'><b>PENDING 是合法业务状态</b>：决策已记录、"
                  "按规则等待下一个交易时段开盘执行（PENDING_NEXT_SESSION_OPEN），"
@@ -288,10 +305,33 @@ def build_schedule(src: dict) -> str:
              "N/A（已禁用）" if disabled
              else (esc(next_iso) if next_iso else UNKNOWN)),
             ("任务状态", chip(str(snap.get("status")), status_kind(str(snap.get("status"))))),
+            ("Last Run（最近触发）", esc(str(snap.get("last_run_time")) or "—")),
+            ("Last Result（退出码，原值）", esc(str(snap.get("last_result")) or "—")),
             ("TaskToRun", f"<span class='mono'>{esc(snap.get('task_to_run'))}</span>"),
             ("查询时间（UTC）", f"<span class='mono'>{esc(snap.get('query_utc'))}</span>"),
             ("查询来源", str(snap.get("query_source"))),
         ])
+        # declared exit-code vocabulary (run_production.ps1 §4 contract) —
+        # always disclosed as a whole, so an unmapped verbatim value still
+        # sits next to the contract it is judged against
+        last_result_raw = str(snap.get("last_result") or "")
+        result_map = {"0": "COMPLETED 或 NO_OP（目标在未来）",
+                      "5": "BLOCKED", "6": "ABORTED", "7": "PARTIAL"}
+        mapped = result_map.get(last_result_raw, "不在契约词表内（原值如实显示）")
+        body += ("<p class='note'>Last Result 映射（声明式，源自 "
+                 "run_production.ps1 退出码契约）：0=COMPLETED 或 NO_OP"
+                 "（目标在未来）· 5=BLOCKED · 6=ABORTED · 7=PARTIAL；"
+                 f"本次 <span class='mono'>{esc(last_result_raw or '—')}</span>"
+                 f" → {esc(mapped)}。</p>")
+        # snapshot provenance (truthful): the nightly chain regenerates the
+        # PAGE but does NOT re-query the scheduler — this snapshot only
+        # refreshes when someone runs cockpit/refresh.ps1; query_utc is
+        # its actual query instant.
+        body += ("<p class='note'>快照来源（如实）：本快照由"
+                 " <span class='mono'>cockpit/refresh.ps1</span> 查询本机任务后写入"
+                 "（query_utc 即查询时刻）；夜间生产链只重生成页面，"
+                 "<b>不重查调度</b>——上表 Last Run/Result 以 query_utc 时点的"
+                 "查询为准，可能晚于最新一次运行。</p>")
         # run identity + unattended-relevant settings (2026-12-04 repair):
         # verbatim scheduler metadata — the P0-4 verification facts. An
         # InteractiveToken principal means the task runs ONLY while the
@@ -404,16 +444,29 @@ def build_accounts(src: dict, charts: dict | None = None) -> str:
     for name in roster:
         snap_acct = accounts.get(name) or {}
         m = _account_metrics(states.get(name))
-        action = snap_acct.get("action")
-        if action is None and m["state"] is not None:
-            last = (m["state"].get("completed_cycles") or [{}])[-1] \
-                if m["state"].get("completed_cycles") else None
-            action = last.get("action") if last else None
-        equity = snap_acct.get("equity")
-        if equity is None and m["points"]:
-            equity = m["points"][-1]["equity"]
-        session = snap_acct.get("session") or (
-            m["points"][-1]["session"] if m["points"] else None)
+        # ONE source per row (review 2026-12-07 I-6): the persistent
+        # book's latest completed point when it exists — action, equity
+        # and session from the same stamp, so the return/mdd columns
+        # (also state-derived) describe the same instant; the forward-run
+        # snapshot is only the fallback when no persistent state exists.
+        last_pt = m["points"][-1] if m["points"] else None
+        last_cycle = (m["state"].get("completed_cycles") or [{}])[-1] \
+            if m["state"] else {}
+        if last_pt is not None:
+            action = last_cycle.get("action") or snap_acct.get("action")
+            equity = last_pt["equity"]
+            session = last_pt["session"]
+        else:
+            action = snap_acct.get("action")
+            if action is None and m["state"] is not None:
+                last = (m["state"].get("completed_cycles") or [{}])[-1] \
+                    if m["state"].get("completed_cycles") else None
+                action = last.get("action") if last else None
+            equity = snap_acct.get("equity")
+            if equity is None and m["points"]:
+                equity = m["points"][-1]["equity"]
+            session = snap_acct.get("session") or (
+                m["points"][-1]["session"] if m["points"] else None)
         rows.append([
             f"<span class='mono'>{esc(name)}</span>",
             action_chip(action) if action else chip(NOT_STARTED, "ns"),
@@ -448,6 +501,23 @@ def build_accounts(src: dict, charts: dict | None = None) -> str:
             + "<p class='note'>执行模式边界（固定，贯穿所有账户）：本页一切"
               "净值/成交均为 MOCK（FakeBroker）或 SHADOW（前向影子）模式产物；"
               "无任何真实券商订单路径。</p>")
+    # §6 (2026-12-07): ONE declared time cross-section — the main
+    # account's numbers (equity / returns / positions / cash) are all
+    # pinned to the latest cycle summary's own stamp, shown here; shadow
+    # rows carry their own per-account session column (may legitimately
+    # lag during catch-up) and are never mixed into the main stamp.
+    cut = ((record.get("data") or {}).get("data_cut_utc") or {}) \
+        if isinstance(record.get("data"), dict) else {}
+    body += kv_rows([
+        ("统一时间截面（主账户）",
+         f"session {esc(str(record.get('session_date') or '—'))} · "
+         f"决策 asof {esc(str(record.get('asof_utc') or '—'))} · "
+         f"行情截位 {esc(str(cut.get('SPY') or cut.get('QQQ') or '—'))}"),
+    ])
+    body += ("<p class='note'>主账户的净值/收益/持仓/现金全部取自上述同一份"
+             "运行 summary（单一时间截面，不混用文件 mtime）；影子账户每行以"
+             "各自<b>持久账本的最新完成点</b>为唯一来源（action/净值/会话/收益"
+             "同源同刻），前向快照仅在无持久状态时作回退，二者不混排。</p>")
     body += state_trio(exists=bool(accounts or states), latest=st_shadow == "OK",
                       success=None, extra=chip(f"快照 asof {asof}", "unk") if asof else "")
     body += kv_rows([

@@ -1,0 +1,124 @@
+{
+  "sanitization_note": "SANITIZED ARCHIVAL COPY (2026-12-05): the local machine-user SID is redacted as [REDACTED-SANITIZED-SID-20261205]; the untouched original stays local (untracked). Every other byte is identical to the original.",
+  "action": "frozen_release_deployment_per_AUTH_C_ENABLEMENT_PACKAGE.md",
+  "authorization": "operator adjudication 2026-12-05 (R5-R7 merge & operational launch, §2)",
+  "executed_at_utc": "2026-12-05T08:26:03Z",
+  "operator": "jabin via Claude Code session (worktree business-mvp-v01)",
+
+  "merge": {
+    "approved_baseline": {
+      "FINAL_CODE_SHA": "8455ea4",
+      "PR_HEAD_SHA": "7cfcac349cacc2919c139179d7a9e3baa0a6af1d",
+      "CI_RUN": 47413016954,
+      "CI_GATE": "PASS"
+    },
+    "pre_merge_confirmation": {
+      "worktree_clean": true,
+      "remote_pr_head_sha": "7cfcac349cacc2919c139179d7a9e3baa0a6af1d",
+      "pr_state": "OPEN / MERGEABLE / CLEAN",
+      "ci_run_47413016954": "completed / success / headSha==PR_HEAD_SHA",
+      "final_code_sha_is_ancestor": true
+    },
+    "merge_method": "true merge commit (gh pr merge 8 --merge, no branch delete)",
+    "post_merge_verification": {
+      "main_sha_full": "e7e8171d37c1d07addaf736335f009ddb02abf8c",
+      "main_tree_sha": "876524523ba6c418f03585f27749c4a8fd3bf489",
+      "pr_head_tree_sha": "876524523ba6c418f03585f27749c4a8fd3bf489",
+      "trees_identical": true,
+      "main_ci_run": 47497622809,
+      "main_ci_conclusion": "success",
+      "ancestry": "8455ea4 and 7cfcac3 both ancestors of main"
+    }
+  },
+
+  "frozen_deployment": {
+    "frozen_worktree": {
+      "path": "C:\\shutu\\ops_repo",
+      "mode": "detached HEAD",
+      "sha_full": "e7e8171d37c1d07addaf736335f009ddb02abf8c",
+      "sha_gate_token": "e7e8171",
+      "note": "worktree add run from session worktree against the shared object store (equivalent to the package's git -C main-checkout form, which this isolated session must not redirect to); created at the FULL sha per operator ruling"
+    },
+    "wrapper_identity": {
+      "frozen_tree_sha256_crlf_working_form": "4C82C26CF80EF27B5572F5677B73BE29E294BB0ADA62E8C313B6B2BE98B31A8A",
+      "git_blob_sha_merged_main": "1ac631bb6956e07442b4f9426505849f08f17d41",
+      "blob_identity_check": "e7e8171:scripts/run_production.ps1 == origin/main:scripts/run_production.ps1 == HEAD(7cfcac3):scripts/run_production.ps1",
+      "line_ending_disclosure": "frozen checkout smudged CRLF (38906 B) under current core.autocrlf=true; raw blob bytes are LF (38071 B, sha256 db5520b7...). dev worktree file holds raw LF bytes from an earlier checkout era. Same blob; execution identical; freeze gate cleanliness unaffected (clean-filter normalizes).",
+      "package_step2_note": "the package's canonical hash path C:\\dev-projects\\Shutu-AI-Trading-Lab\\scripts\\run_production.ps1 does not exist (main checkout sits on a branch predating the script); blob-level identity + frozen-tree hash substitute for it"
+    },
+    "frozen_venv": {
+      "path": "C:\\shutu\\ops_repo\\.venv",
+      "python": "CPython 3.13.15 (matches dev venv)",
+      "created_from": ".venv/Scripts/python.exe -m venv (dev venv interpreter)",
+      "pip_freeze": [
+        "annotated-types==0.8.0",
+        "cffi==2.1.1",
+        "cryptography==50.0.2",
+        "pycparser==3.12",
+        "pydantic==2.14.4",
+        "pydantic_core==2.50.5",
+        "PyYAML==6.0.4",
+        "typing-inspection==0.4.5",
+        "typing_extensions==4.16.0",
+        "tzdata==2026.6"
+      ],
+      "versions_identical_to_dev_runtime_deps": true,
+      "dev_only_packages_absent": "pytest/colorama/iniconfig/pluggy/packaging/Pygments not installed (runtime-only venv)",
+      "worktree_cleanliness": ".venv/ and __pycache__/ are gitignored - freeze gate status --porcelain unaffected (verified live by preflight)"
+    },
+    "scheduled_task": {
+      "name": "ShutuDailyRun",
+      "state_after": "Disabled (unchanged - enablement is the operator's post-signature step)",
+      "action_before": "pwsh.exe -File C:\\shutu\\runs\\run_production.ps1",
+      "action_after": "pwsh.exe -File C:\\shutu\\ops_repo\\scripts\\run_production.ps1 -ExpectedRepoSha e7e8171",
+      "trigger": "CalendarTrigger daily 06:30 local (+02:00), DaysInterval=1",
+      "settings": {
+        "StartWhenAvailable": true,
+        "MultipleInstancesPolicy": "IgnoreNew",
+        "ExecutionTimeLimit": "P1DT6H",
+        "Principal": "InteractiveToken (SID [REDACTED-SANITIZED-SID-20261205])"
+      },
+      "task_xml_snapshot": "task_definition_before_freeze_deployment.xml (this directory)",
+      "sha_format_deviation_disclosure": "operator ruling requires FULL sha, not short. The accepted freeze gate compares -ExpectedRepoSha against `git rev-parse --short HEAD` (run_production.ps1 lines 306/311/358), so the ACTION carries the 7-char token e7e8171; the full sha is the approval identity recorded here and in AUTH-C. Binding the 40-char value would BLOCK every run with REPO_SHA_MISMATCH under the accepted code; changing the gate is a post-acceptance code change requiring re-acceptance - decision deferred to the AUTH-C signature gate."
+    },
+    "verify_only_preflight": {
+      "command": "pwsh -NoProfile -File C:\\shutu\\ops_repo\\scripts\\run_production.ps1 -VerifyOnly -ExpectedRepoSha e7e8171",
+      "exit_code": 0,
+      "all_checks_true": true,
+      "checks": {
+        "creds_env_names": true,
+        "creds_file": true,
+        "python": true,
+        "base_snapshot": true,
+        "auth_a_record": true,
+        "auth_b_activation": true,
+        "calendar": true,
+        "llm_state_dir_writable": true,
+        "git_sha": "e7e8171",
+        "repo_sha_match": true,
+        "repo_worktree_clean": true,
+        "auth_scope_covers_target": true
+      },
+      "derived_target_session": "2026-12-03 (past session -> first real run executes CATCHUP semantics, one session per run, AUTH-A pacing unchanged)",
+      "no_network_sent": true,
+      "zero_writes": "VerifyOnly exits before Touch-RunLock/Write-Evidence (wrapper source lines 299-340); cleanliness re-verified live by repo_worktree_clean inside the same preflight"
+    },
+    "retired_old_wrapper": {
+      "renamed_to": "C:\\shutu\\runs\\run_production.superseded_20261205.ps1",
+      "sha256": "881ac921e159f41f79dfbdc6032e2e3fd642d4aa66d618ab3349ba3106f292b5",
+      "matches_package_record": "881AC921... yes",
+      "note": "27318 B pre-readiness-gate copy; its earlier backup run_production.deployed_before_readiness_gate.ps1 already in this evidence directory"
+    },
+    "artifact_isolation": {
+      "frozen_tree_untouched_by_ops_outputs": true,
+      "evidence": "all wrapper output roots live outside RepoRoot: OutRoot=C:\\shutu\\runs\\production, StateRoot=C:\\shutu\\state (cockpit -> C:\\shutu\\state\\cockpit), DataRoot=C:\\shutu\\data, LlmStateDir=C:\\shutu\\state\\llm; plus gitignored .venv/__pycache__; repo_worktree_clean=True in live preflight"
+    }
+  },
+
+  "auth_c_draft": {
+    "written_to": "C:\\shutu\\state\\AUTH-C_formal_approval_2026-12-05.md",
+    "receipt_copy": "AUTH-C_formal_approval_2026-12-05.repo_receipt.md (this directory)",
+    "signed": false,
+    "note": "signature reserved to the account owner; scheduler stays Disabled until the signed AUTH-C exists and the operator enables the task"
+  }
+}

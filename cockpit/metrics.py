@@ -23,6 +23,7 @@ __all__ = [
     "round6",
     "weight_deltas",
     "budget_totals",
+    "ops_quality_stats",
     "parse_provider_activation",
     "normalize_schtasks_date",
     "verdict_distribution_rows",
@@ -250,3 +251,52 @@ def verdict_distribution_rows(distribution: dict | None) -> list[list[str]]:
     keys = [k for k in order if k in distribution] \
         + [k for k in sorted(distribution) if k not in order]
     return [[k, str(distribution[k])] for k in keys]
+
+
+def ops_quality_stats(records: list[dict]) -> dict:
+    """Acceptance-evidence records (one per production run, verbatim JSON
+    dicts) → declared operational-quality derivations.
+
+    - on-time rate: NORMAL runs / (NORMAL + CATCHUP) runs — NO_OP nights
+      (future target) never processed a session, so they are excluded
+      from the denominator, never counted as on-time or late.
+    - delayed catch-ups: CATCHUP runs (a past target processed late).
+    - anomalies: non-COMPLETED statuses (PARTIAL / ABORTED / BLOCKED) and
+      every failed-optional-stage occurrence, verbatim.
+    Zero denominator → on_time_rate None with status INCONCLUSIVE
+    (the zero-denominator honesty rule: no sample is not 100%).
+    """
+    records = [r for r in (records or []) if isinstance(r, dict)]
+    modes: dict[str, int] = {}
+    statuses: dict[str, int] = {}
+    anomalies: list[str] = []
+    for r in records:
+        mode = str(r.get("run_mode") or UNKNOWN_KEY)
+        modes[mode] = modes.get(mode, 0) + 1
+        status = str(r.get("status") or UNKNOWN_KEY)
+        statuses[status] = statuses.get(status, 0) + 1
+        if status not in ("COMPLETED", "NO_OP"):
+            # NO_OP (future target, nothing to process) is a legal clean
+            # no-op night — disclosed as its own mode, never an anomaly
+            failed = ", ".join(str(s) for s in
+                               (r.get("failed_optional_stages") or [])) or "—"
+            anomalies.append(
+                f"{r.get('execution_started_at', UNKNOWN_KEY)}"
+                f" · {status} · mode={mode} · target={r.get('target_session', UNKNOWN_KEY)}"
+                f" · 失败阶段: {failed}")
+    processed = modes.get("NORMAL", 0) + modes.get("CATCHUP", 0)
+    on_time = (str(round(modes.get("NORMAL", 0) / processed * 100, 1)) + "%"
+               if processed else None)
+    return {
+        "runs": len(records),
+        "modes": modes,
+        "statuses": statuses,
+        "on_time_rate": on_time,
+        "on_time_status": "OK" if processed else "INCONCLUSIVE",
+        "catchup_runs": modes.get("CATCHUP", 0),
+        "no_op_runs": modes.get("NO_OP", 0),
+        "anomalies": anomalies,
+    }
+
+
+UNKNOWN_KEY = "UNKNOWN"

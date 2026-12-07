@@ -27,6 +27,7 @@ from typing import Mapping, Sequence
 
 from trading_lab.business.types import DecisionOutput
 from trading_lab.contracts import AllocationItem, TargetPortfolio
+from trading_lab.strategy_learning.rebalance import WEIGHT_QUANTUM
 
 __all__ = [
     "LEARNING_BLEND_ID", "TREND_MA_DAYS", "VOL_TARGET", "VOL_WINDOW",
@@ -140,6 +141,12 @@ def build_blend_decision(
                                 marks=marks)
     legs = dict(applied_weights) if applied_weights is not None \
         else dict(exposures)
+    # the engine's weight quantum (rebalance.py contract): legs must be
+    # 1e-8 multiples so the pending freeze -> next-open rebuild keeps
+    # allocation + cash summing to EXACTLY 1 (2026-12-07 production
+    # failure: sub-quantum legs let the rebuild's cash rounding push the
+    # sum to 1.000000004, refused by TargetPortfolio)
+    legs = {s: w.quantize(WEIGHT_QUANTUM) for s, w in legs.items()}
     alloc = tuple(AllocationItem(symbol=s, weight=w)
                   for s, w in sorted(legs.items()) if w > 0)
     invested = sum((a.weight for a in alloc), Decimal("0"))

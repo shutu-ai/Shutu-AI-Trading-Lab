@@ -1,0 +1,79 @@
+{
+  "action": "pre_enablement_verification per operator adjudication R5-R7 Autonomous Operation Launch (2026-12-05) section 2",
+  "verified_at_utc": "2026-12-05T08:36:14Z",
+  "operator": "jabin via Claude Code session (worktree business-mvp-v01)",
+
+  "auth_c_formal_approval": {
+    "path": "C:\\shutu\\state\\AUTH-C_formal_approval_2026-12-05.md",
+    "sha256_signed_record": "dc5a01206f5fb7cb21938cd634923ad051a3f7a3f05a34c86c10b95f7f2c051b",
+    "signed": true,
+    "signature": "Jabin (account owner)",
+    "date": "2026-12-05",
+    "receipt_copy": "AUTH-C_formal_approval_2026-12-05.repo_receipt.md (this directory, refreshed to signed version)",
+    "sha_binding_deviation": "accepted by operator adjudication section 1: ExpectedRepoSha=e7e8171 gate token retained, full SHA is the approval identity; no code change, no new PR, no new dev phase"
+  },
+
+  "verification_checklist": {
+    "frozen_worktree_full_sha": {
+      "expected": "e7e8171d37c1d07addaf736335f009ddb02abf8c",
+      "observed_head_source": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.git\\worktrees\\ops_repo\\HEAD (read directly)",
+      "observed": "e7e8171d37c1d07addaf736335f009ddb02abf8c",
+      "match": true,
+      "worktree_clean": "repo_worktree_clean=True (live inside VerifyOnly preflight, 2026-12-05T08:36Z)"
+    },
+    "wrapper_sha256": {
+      "approved_record_value": "4C82C26CF80EF27B5572F5677B73BE29E294BB0ADA62E8C313B6B2BE98B31A8A",
+      "observed": "4c82c26cf80ef27b5572f5677b73be29e294bb0ada62e8c313b6b2be98b31a8a",
+      "match": true
+    },
+    "independent_python_env": {
+      "interpreter": "C:\\shutu\\ops_repo\\.venv\\Scripts\\python.exe",
+      "version": "CPython 3.13.15",
+      "import_check": "pydantic 2.14.4, yaml, cryptography, zoneinfo America/New_York OK (isolated -I mode)",
+      "ok": true
+    },
+    "auth_a_scope": {
+      "record": "C:\\shutu\\secrets\\continuous_data_authorization_record.json (structure-only read)",
+      "kind": "continuous_trading_days",
+      "authorization_ref": "AUTH-A-CONTINUOUS-20261130",
+      "symbols": ["SPY", "QQQ"],
+      "window": "2026-11-30 .. 2026-12-31",
+      "per_trading_day_budget": 6,
+      "matches_signed_auth_c": true,
+      "auth_scope_covers_target": "True (VerifyOnly preflight)"
+    },
+    "deepseek_authorization": {
+      "key_file_present": true,
+      "provider_activation_present": true,
+      "key_material_not_read_by_verification": true,
+      "scope_unchanged": "1000 calls / $20, monthly cap OFF (per signed AUTH-C)"
+    },
+    "verify_only": {
+      "command": "pwsh -NoProfile -File C:\\shutu\\ops_repo\\scripts\\run_production.ps1 -VerifyOnly -ExpectedRepoSha e7e8171",
+      "exit_code": 0,
+      "checks_all_true": true,
+      "derived_target_session": "2026-12-03",
+      "no_network_sent": true
+    }
+  },
+
+  "scheduler_observed_state": {
+    "task": "\\ShutuDailyRun",
+    "state": "Ready",
+    "next_run_time_local": "2026-12-06 06:30:00 (UTC+02:00)",
+    "last_run_time": "never (LastTaskResult 267011 = task has not yet run)",
+    "number_of_missed_runs": 0,
+    "action": "pwsh.exe -File C:\\shutu\\ops_repo\\scripts\\run_production.ps1 -ExpectedRepoSha e7e8171",
+    "trigger": "daily 06:30 (+02:00), StartWhenAvailable=true, IgnoreNew, P1DT6H, InteractiveToken",
+    "enablement_provenance_disclosure": "This session did NOT enable the task. Last session-verified state was Disabled (after action binding, 2026-12-05 ~08:3xZ earlier turn). State=Ready was first observed in this verification turn; the only file change reported to this session was the signed AUTH-C. The account owner signed AUTH-C in the same interval - enablement is attributed to the operator acting directly, outside this session. No Start-ScheduledTask / schtasks /change /enable was executed here."
+  },
+
+  "authorization_basis": {
+    "operator_adjudication": "R5-R7 Autonomous Operation Launch (2026-12-05): merge+deployment accepted; SHA deviation accepted; enablement requires operator explicit approval",
+    "signed_auth_c": "dc5a01206f5fb7cb21938cd634923ad051a3f7a3f05a34c86c10b95f7f2c051b",
+    "auth_a": "AUTH-A-CONTINUOUS-20261130 (structure verified, value-blind)",
+    "boundaries": "HOLDOUT=SEALED / PAPER_WRITE=NOT_AUTHORIZED / LIVE=PROHIBITED / DeepSeek 1000-$20 / monthly cap OFF"
+  },
+
+  "next_action": "NO manual trigger (adjudication section 3 forbids firing the production task to substitute schedule evidence). Wait for the real automatic trigger (NextRunTime 2026-12-06 06:30 local, or StartWhenAvailable catch-up after logon per InteractiveToken boundary), then verify section-3 acceptance items against C:\\shutu\\runs\\production\\ evidence."
+}

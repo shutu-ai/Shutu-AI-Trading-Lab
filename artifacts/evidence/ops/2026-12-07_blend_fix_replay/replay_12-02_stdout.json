@@ -1,0 +1,152 @@
+{
+  "action": "EXECUTED",
+  "applied_weights": {
+    "QQQ": "0.1746125",
+    "SPY": "0.566803364"
+  },
+  "asof_utc": "2026-12-02T14:30:00+00:00",
+  "band": "0.05",
+  "blend_target": {
+    "QQQ": "0.1746125",
+    "SPY": "0.566803364"
+  },
+  "blend_weights": {
+    "B1_buy_hold_50_50": 0.349225,
+    "long_trend_200": 0.005605,
+    "vol_target_10": 0.64517
+  },
+  "cash": "11203.70",
+  "challenger": {
+    "as_of": "2026-12-03",
+    "bases": {
+      "challenger": "engine_default_cost_v1",
+      "challenger_detail": "causal application stream of the registered learning versions over the library strategies' ENGINE streams (BacktestEngine, DEFAULT_COST fees, T+2 settlement)",
+      "incumbent": "engine_default_cost_v1",
+      "incumbent_detail": "fixed 70/30 core-satellite rule driven through the SAME engine (incumbent_engine.run_core_satellite_70_30: core 35/35 SPY/QQQ + 30% satellite while 20d vol <= 25%, else cash; ENGINE fees included — the legacy cost-free rule stream is deleted)",
+      "legacy_basis_not_comparable": "rule_stream_cost_free_v1"
+    },
+    "challenger": {
+      "id": "learning_blend",
+      "sharpe": -1.097927,
+      "version": "496489236af3a3eb"
+    },
+    "comparison_window": [
+      "2026-11-05",
+      "2026-12-03"
+    ],
+    "evaluation_days": 20,
+    "history": [
+      {
+        "as_of": "2026-12-03",
+        "challenger_sharpe": -1.097927,
+        "challenger_version": "496489236af3a3eb",
+        "evaluation_days": 20,
+        "incumbent_sharpe": -0.79864,
+        "status": "INCUMBENT_LEADING"
+      }
+    ],
+    "incumbent": {
+      "id": "core_satellite_70_30",
+      "sharpe": -0.79864
+    },
+    "promotion": "PROHIBITED: this competition only RECORDS status — auto-promotion is disabled; promotion requires a separate operator sign-off via the lifecycle machine (lifecycle.py)",
+    "reason": "trailing 20-day Sharpe: challenger -1.097927 vs incumbent -0.79864 -> INCUMBENT_LEADING",
+    "schema": "challenger_state_v1",
+    "status": "INCUMBENT_LEADING",
+    "updated_at": "2026-12-07T09:18:27+00:00",
+    "window_days": 20
+  },
+  "current_weights": {},
+  "decision": {
+    "decision_hash": "2d2566321f6aa71cd2ee9bef63ac3218de248d6c6ed4e4b2602a29f371d4eb63",
+    "rationale": "[learning_blend] version=496489236af3a3eb source=forward_daily weights={'B1_buy_hold_50_50': 0.349225, 'long_trend_200': 0.005605, 'vol_target_10': 0.64517} target={'QQQ': '0.17461250', 'SPY': '0.56680336'}",
+    "strategy_id": "learning_blend"
+  },
+  "decision_status": "PENDING",
+  "degradation_daily": {
+    "as_of": "2026-12-03",
+    "entries": [
+      {
+        "applied_days": 1,
+        "applied_window": [
+          "2026-12-02",
+          "2026-12-02"
+        ],
+        "as_of": "2026-12-03",
+        "evaluated_at": "2026-12-07T09:18:27+00:00",
+        "reason": "ALL_RULES_NOT_EVALUABLE: NEGATIVE_SHARPE_STREAK:insufficient applied data (1d; needs window+streak-1 = 39d for a full judgement); DRAWDOWN_EXCEEDS_PREVIOUS:no previous version application-period stream recorded (first version — the comparison baseline does not exist yet)",
+        "reasons": [],
+        "rules_not_evaluable": [
+          "NEGATIVE_SHARPE_STREAK:insufficient applied data (1d; needs window+streak-1 = 39d for a full judgement)",
+          "DRAWDOWN_EXCEEDS_PREVIOUS:no previous version application-period stream recorded (first version — the comparison baseline does not exist yet)"
+        ],
+        "status": "NOT_EVALUABLE",
+        "stream_last_session": "2026-12-02",
+        "stream_source": "shadow_learning_blend_engine_flow",
+        "version": "496489236af3a3eb"
+      },
+      {
+        "applied_days": 0,
+        "applied_window": null,
+        "as_of": "2026-12-03",
+        "evaluated_at": "2026-12-07T04:30:18+00:00",
+        "reason": "shadow-account state C:\\shutu\\state\\shadow\\learning_blend\\daily_state.json holds fewer than two markable sessions — no return stream exists yet (EMPTY_SHADOW_STREAM)",
+        "reasons": [],
+        "rules_not_evaluable": [],
+        "status": "NOT_EVALUABLE",
+        "stream_last_session": null,
+        "stream_source": "shadow_learning_blend_engine_flow",
+        "version": null
+      },
+      {
+        "applied_days": 0,
+        "applied_window": null,
+        "as_of": "2026-12-02",
+        "evaluated_at": "2026-12-02T06:52:36+00:00",
+        "reason": "shadow-account state C:\\shutu\\state\\shadow\\learning_blend\\daily_state.json holds fewer than two markable sessions — no return stream exists yet (EMPTY_SHADOW_STREAM)",
+        "reasons": [],
+        "rules_not_evaluable": [],
+        "status": "NOT_EVALUABLE",
+        "stream_last_session": null,
+        "stream_source": "shadow_learning_blend_engine_flow",
+        "version": null
+      }
+    ],
+    "evaluated_at": "2026-12-07T09:18:27+00:00",
+    "reason": "ALL_RULES_NOT_EVALUABLE: NEGATIVE_SHARPE_STREAK:insufficient applied data (1d; needs window+streak-1 = 39d for a full judgement); DRAWDOWN_EXCEEDS_PREVIOUS:no previous version application-period stream recorded (first version — the comparison baseline does not exist yet)",
+    "schema": "learning_degradation_daily_v1",
+    "status": "NOT_EVALUABLE",
+    "stream_source": "shadow_learning_blend_engine_flow",
+    "updated_at": "2026-12-07T09:18:27+00:00",
+    "version": "496489236af3a3eb"
+  },
+  "equity": "40080.10",
+  "gaps": {
+    "QQQ": "0.1746125",
+    "SPY": "0.566803364"
+  },
+  "idempotent_replay": false,
+  "ledger_ok": true,
+  "positions": {
+    "QQQ": "10",
+    "SPY": "30"
+  },
+  "reasons": [
+    "PENDING_NEXT_SESSION_OPEN"
+  ],
+  "session": "2026-12-02",
+  "source": "forward_daily",
+  "status": "APPLIED",
+  "target": {
+    "allocation": {
+      "QQQ": "0.17461250",
+      "SPY": "0.56680336"
+    },
+    "cash_weight": "0.25858414",
+    "decision_hash": "2d2566321f6aa71cd2ee9bef63ac3218de248d6c6ed4e4b2602a29f371d4eb63"
+  },
+  "train_end": "2026-11-30",
+  "version": "496489236af3a3eb",
+  "wrote": true
+}
+[learning-shadow] learning_blend: version=496489236af3a3eb action=EXECUTED equity=40080.10 ledger_ok=True

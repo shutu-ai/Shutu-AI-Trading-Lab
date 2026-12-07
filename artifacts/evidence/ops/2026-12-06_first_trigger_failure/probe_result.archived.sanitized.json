@@ -1,0 +1,11 @@
+> SANITIZED ARCHIVAL COPY (2026-12-06): machine identity (hostname) redacted as [REDACTED-IDENTITY-20261206]; untouched originals stay local (untracked) or in the ops state tree. No other bytes differ.
+
+{
+  "probe_schema": "pwsh_path_scheduler_probe_v1",
+  "time_utc": "2026-12-06T08:25:38.7094970Z",
+  "ps_version": "7.7.0",
+  "process_path": "C:\\Program Files\\WindowsApps\\Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe\\pwsh.exe",
+  "windows_identity": "[REDACTED-IDENTITY-20261206][REDACTED-IDENTITY-20261206]",
+  "utf8_json_write": true,
+  "utf8_json_note": "has_bom=False; roundtrip_ok=True"
+}

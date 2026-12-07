@@ -15,7 +15,7 @@ from pathlib import Path
 
 from discovery import (auth_a_day_usage, mtime_iso, read_daily_requests_ro,
                        read_json, read_jsonl)
-from metrics import parse_provider_activation
+from metrics import ops_quality_stats, parse_provider_activation
 from page import (block_html, chip, details_html, esc, kv_rows, state_trio,
                   table, ul)
 from support import (HEARTBEAT_STALE_HOURS, NOT_STARTED, REPORT_INDEX_CAP,
@@ -25,6 +25,7 @@ from support import (HEARTBEAT_STALE_HOURS, NOT_STARTED, REPORT_INDEX_CAP,
 __all__ = [
     "build_deepseek", "build_data_quality", "build_heartbeat",
     "build_report_index", "build_milestones", "build_alerts",
+    "build_ops_quality",
 ]
 
 def build_deepseek(src: dict) -> str:
@@ -60,6 +61,12 @@ def build_deepseek(src: dict) -> str:
         scope = yaml_auth.get("scope")
         if scope:
             body += f"<p class='note'>{esc(scope)}</p>"
+            body += ("<p class='note'><b>范围缺口（2026-12-07 审计）</b>：R7 两轮真实研究"
+                     "调用（共 12 次，金额见上方账本实况与分行明细，超出上述书面范围）已"
+                     "如实入账；新增 R7 研究调用<b>已暂停</b>，最小授权补充方案（rider）待"
+                     "账户所有者裁决签署（<span class='mono'>artifacts/evidence/ops/"
+                     "2026-12-07_defect_closure/AUTH_B_R7_scope_rider_DRAFT.md</span>）。"
+                     "Fed 新闻稿信息分析不受影响。</p>")
     else:
         body += (f"<p>{chip(UNKNOWN, 'unk')} provider_activation.yaml 不可用 —"
                  " 授权额度不显示（不使用旧数值替代）。</p>")
@@ -105,6 +112,7 @@ def build_deepseek(src: dict) -> str:
                         ("monthly_cap_usd", str(basis.get("monthly_cap_usd"))),
                         ("amendment", auth.get("amendment")),
                         ("scope", auth.get("scope")),
+                        ("correction_2026_12_07", basis.get("correction_2026_12_07")),
                     ]))
     if st_jsonl == "OK" and jsonl_rows:
         mir_rows = [[esc(str(r.get("ts_utc"))), esc(str(r.get("model"))),
@@ -163,6 +171,19 @@ def build_data_quality(src: dict) -> str:
                      f"{chip('LICENSE_NOT_VERIFIED', 'warn')} 阻断——"
                      "声明 ≠ 本系统的验证。运行状态/告警区的阻断项与本区标签"
                      "来自同一清单的同一准入阶段，并非矛盾。</p>")
+        # §6 (2026-12-07): the displayed snapshot must agree with the
+        # collection ledger — merged manifest window end vs the newest
+        # update manifest window end, verbatim, mismatch flagged.
+        upd, st_upd = read_json(src.get("update_manifest"))
+        if st_upd == "OK" and isinstance(upd, dict):
+            upd_end = (upd.get("window") or {}).get("end")
+            agree = str(upd_end) == str(win.get("end"))
+            body += kv_rows([
+                ("快照 ↔ 采集账本对账",
+                 f"merged 窗口末 {esc(str(win.get('end')))}；最新 updates 窗口末 "
+                 f"{esc(str(upd_end))}"
+                 + ("（一致）" if agree else "（<b>不一致</b>——查告警与 updates 目录）")),
+            ])
         details = ""
         sym_rows = [[esc(sym), str(info.get("row_count")),
                      f"<span class='mono'>{esc(str(info.get('bars_sha256')))[:16]}…</span>"]
@@ -191,6 +212,96 @@ def build_data_quality(src: dict) -> str:
         body += (f"<p>{chip(NOT_STARTED, 'ns')} daily_requests.sqlite3 不存在"
                  f"（{esc(st_req)}）。</p>")
     return block_html("data-quality", "行情与数据质量", "REAL" if st == "OK" else UNKNOWN, ev, body)
+
+
+# ---------------------------------------------------------------------------
+# Block: production operational quality (§6, 2026-12-07) — real on-time
+# rate / delayed catch-ups / anomalies from the per-run evidence tree
+# ---------------------------------------------------------------------------
+
+
+def build_ops_quality(src: dict) -> str:
+    """Every production run's own acceptance record, aggregated: on-time
+    rate (NORMAL / (NORMAL+CATCHUP); NO_OP excluded — it never processed
+    a session), delayed catch-up count, anomaly list. All counts derive
+    from real per-stamp evidence files; a zero denominator renders
+    INCONCLUSIVE, never 100%."""
+    files = [Path(p) for p in (src.get("production_evidence_files") or [])]
+    ev = [
+        f"runs/production/evidence/acceptance_evidence_*.json（每运行一份，"
+        f"发现 {len(files)} 份）",
+        "派生规则（声明式）：on-time = NORMAL / (NORMAL + CATCHUP)；NO_OP "
+        "不计入分母；异常 = 非 COMPLETED 状态 + 失败可选阶段逐条列出",
+    ]
+    records = []
+    unreadable: list[str] = []
+    for f in files:
+        data, st = read_json(f)
+        if st == "OK" and isinstance(data, dict):
+            records.append(data)
+        else:
+            # a run that died mid Write-Evidence leaves a truncated file —
+            # it is disclosed as its own anomaly, never dropped (a silent
+            # drop would shift every later row and could render a clean
+            # 100% for the very night that failed)
+            unreadable.append(f.name)
+    stats = ops_quality_stats(records)
+    body = ""
+    if not records and not unreadable:
+        body = (f"<p>{chip(NOT_STARTED, 'ns')} 未发现任何生产运行证据"
+                f"（runs/production/evidence/）。</p>")
+    else:
+        body += state_trio(
+            exists=True, latest=None, success=None,
+            extra=chip(f"运行样本 {stats['runs']}", "ok")
+            + chip(f"按时率 {stats['on_time_rate'] or 'INCONCLUSIVE'}",
+                   "ok" if stats["on_time_status"] == "OK" else "unk")
+            + chip(f"延迟补跑 {stats['catchup_runs']}",
+                   "warn" if stats["catchup_runs"] else "ok")
+            + chip(f"异常 {len(stats['anomalies'])}",
+                   "warn" if stats["anomalies"] else "ok")
+            + (chip(f"UNREADABLE 证据 {len(unreadable)}", "warn")
+               if unreadable else ""))
+        mode_rows = [[esc(k), str(v)] for k, v in sorted(stats["modes"].items())]
+        status_rows = [[esc(k), str(v)]
+                       for k, v in sorted(stats["statuses"].items())]
+        body += "<h3>运行模式分布（run_mode）</h3>" + table(["run_mode", "次数"], mode_rows)
+        body += "<h3>运行结果分布（status）</h3>" + table(["status", "次数"], status_rows)
+        anomalies_all = list(stats["anomalies"]) + [
+            f"{name} · UNREADABLE（证据文件截断/损坏——该运行的状态未知，如实计入本区而非样本）"
+            for name in unreadable]
+        if anomalies_all:
+            body += ("<h3>异常明细（非 COMPLETED 运行 + 不可读证据，逐条原文）</h3>"
+                     + ul(anomalies_all))
+        else:
+            body += ("<p class='note'>异常 0 条：全部已处理运行 COMPLETED"
+                     "（零异常是实测结果，非目标）。</p>")
+        body += ("<p class='note'>NO_OP 运行（目标会话在未来）不消耗 AUTH-A、"
+                 "不处理会话，不计入按时率分母——按时率只会因真实处理而变化。</p>")
+        rows = []
+        for f in files:
+            data, st = read_json(f)
+            if st == "OK" and isinstance(data, dict):
+                rows.append([
+                    esc(f.name.replace("acceptance_evidence_", "").replace(".json", "")),
+                    esc(str(data.get("run_mode") or "—")),
+                    esc(str(data.get("status") or "—")),
+                    esc(str(data.get("target_session") or "—")),
+                    esc(str(data.get("production_git_sha") or "—")),
+                    esc(", ".join(str(s) for s in (data.get("failed_optional_stages") or [])) or "—"),
+                ])
+            else:
+                rows.append([
+                    esc(f.name.replace("acceptance_evidence_", "").replace(".json", "")),
+                    chip("UNREADABLE", "warn"),
+                    esc("—"), esc("—"), esc("—"), esc("—"),
+                ])
+        details = ("<h3>逐运行证据（文件名时间戳 · 模式 · 结果 · 目标 · 代码 · 失败阶段）</h3>"
+                   + table(["stamp", "run_mode", "status", "target", "git_sha", "failed_stages"],
+                           rows))
+        body += details_html("技术细节：逐运行验收证据表", details)
+    return block_html("ops-quality", "生产运行质量（真实按时率 / 补跑 / 异常）",
+                      "REAL" if records else NOT_STARTED, ev, body)
 
 
 # ---------------------------------------------------------------------------
@@ -309,6 +420,9 @@ def build_milestones(src: dict) -> str:
         "数据准入未释放（ADMISSION_NOT_RELEASED / LICENSE_NOT_VERIFIED / PIT_ASSUMED_NOT_VERIFIED）",
         "Holdout=SEALED；PAPER_WRITE=NOT_AUTHORIZED；LIVE=PROHIBITED",
         "BROKER_BEHAVIOR=MOCK_ONLY；EXECUTION_BACKEND=FAKE_BROKER（诚实性标注原文见运行状态详情）",
+        "生产运行宿主 = 冻结工作树 C:\\shutu\\ops_repo（主仓库 gitdir 的 detached "
+        "worktree @ 已验收 sha）——不依赖任何临时 Claude worktree；但主仓库 .git "
+        "对象库是冻结树的依赖，删除/迁移主仓库将破坏冻结部署（2026-12-07 核查）",
     ]))
     ev = [
         "docs/plans/R5-R7_master_plan.md（静态表来源）",
@@ -322,6 +436,24 @@ def build_alerts(src: dict) -> str:
     summary, st_sum = read_json(src["daily_summary"])
     items: list[str] = []
     run_dir = src["daily_run_dir"]
+
+    # §6 (2026-12-07): the production wrapper's own acceptance record is
+    # the FIRST thing on the alert list — a PARTIAL / ABORTED / BLOCKED
+    # run (or any failed optional stage) must top the page, above every
+    # other disclosure.
+    acc_ev, st_ev = read_json(src.get("acceptance_evidence"))
+    if st_ev == "OK" and isinstance(acc_ev, dict):
+        ev_status = str(acc_ev.get("status") or "")
+        failed_opt = [str(s) for s in (acc_ev.get("failed_optional_stages") or [])]
+        if ev_status and ev_status != "COMPLETED":
+            sev = "HIGH" if ev_status in ("PARTIAL", "ABORTED", "BLOCKED") else "NOTE"
+            stage_txt = (f"；失败可选阶段: {esc(', '.join(failed_opt))}"
+                         if failed_opt else "")
+            items.append(
+                f"{chip(sev, 'warn')} 最近自动运行 <b>{esc(ev_status)}</b>"
+                f"{stage_txt} · run {esc(str(Path(acc_ev.get('run_dir')).name) if acc_ev.get('run_dir') else '—')}"
+                f" · 目标会话 {esc(str(acc_ev.get('target_session') or '—'))}")
+
     if st_sum == "OK" and isinstance(summary, dict):
         adm = summary.get("data_admission") or {}
         blockers = adm.get("admission_blockers") or []

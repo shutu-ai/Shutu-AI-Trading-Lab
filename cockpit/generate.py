@@ -110,6 +110,7 @@ try:
         build_deepseek,
         build_heartbeat,
         build_milestones,
+        build_ops_quality,
         build_report_index,
     )
 except ImportError:  # unusual invocation modes: make this script's dir importable
@@ -174,6 +175,7 @@ except ImportError:  # unusual invocation modes: make this script's dir importab
         build_deepseek,
         build_heartbeat,
         build_milestones,
+        build_ops_quality,
         build_report_index,
     )
 
@@ -194,15 +196,18 @@ __all__ = [
 
 _BUILDERS = (
     build_hero,
+    # §6 (2026-12-07): PARTIAL / sub-stage failures top the page — alerts
+    # render immediately after the hero, above every other block.
+    build_alerts,
     build_run_status,
     build_schedule,
+    build_ops_quality,
     build_accounts,
     build_competition,
     build_learning,
     build_ai_research,
     build_deepseek,
     build_data_quality,
-    build_alerts,
     build_heartbeat,
     build_report_index,
     build_milestones,

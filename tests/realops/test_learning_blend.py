@@ -279,6 +279,30 @@ class TestBlendExposuresAndDecision:
                 applied_weights={"SPY": Decimal("0.9"),
                                  "QQQ": Decimal("0.9")})
 
+    def test_target_sums_to_exactly_one_with_subquantum_legs(
+            self, snapshot: Path):
+        """2026-12-07 production failure replay: legs finer than the
+        engine's 1e-8 weight quantum must be quantized at construction
+        (the contract rebalance.py already declares), so freezing the
+        decision into a pending and rebuilding it at the next open
+        cannot round cash UP past an exact sum of 1 — the unquantized
+        chain produced sum 1.000000004 and TargetPortfolio refused it
+        (blend sessions 2026-12-02/12-03, INFRA_FAILURE exit 5)."""
+        messy = {"SPY": Decimal("0.5611983641234"),
+                 "QQQ": Decimal("0.17461250004")}
+        decision = build_blend_decision(
+            BLEND_WEIGHTS, version="v", marks=_marks(ASOF),
+            spy_closes=_spy_closes_upto(ASOF), asof=ASOF,
+            applied_weights=messy)
+        legs = {a.symbol: a.weight for a in decision.target.allocation}
+        invested = sum(legs.values(), Decimal(0))
+        assert invested + decision.target.cash_weight == Decimal(1)
+        assert decision.target.cash_weight >= 0
+        quantum = Decimal("0.00000001")
+        for w in legs.values():
+            scaled = w / quantum
+            assert scaled == scaled.to_integral_value()
+
 
 # ---------------------------------------------------------------------------
 # 3. causal application stream
@@ -478,6 +502,29 @@ class TestRunLearningShadow:
                 encoding="utf-8"))
         assert aggregate["degradation_daily"] == {"skipped": True}
         assert not degradation_state.exists()
+
+    def test_challenger_receives_repo_root_by_default(
+            self, snapshot: Path, tmp_path: Path,
+            monkeypatch: pytest.MonkeyPatch):
+        """2026-12-07 production failure: the wrapper never passes
+        --repo-root, so run_challenger_evaluation received
+        ``repo_root=None`` and died on ``os.fspath(NoneType)`` —
+        masked only by the fail-soft handler, so every blend session's
+        challenger update silently failed. The script must default to
+        its own REPO_ROOT."""
+        import run_learning_shadow as rls
+        versions_path = tmp_path / "learning" / "versions.json"
+        _write_register(versions_path)
+        captured: dict[str, object] = {}
+        monkeypatch.setattr(
+            rls, "run_challenger_evaluation",
+            lambda **kw: (captured.update(kw),
+                          {"status": "INSUFFICIENT_DATA"})[1])
+        argv = self._argv(snapshot, tmp_path, versions_path)
+        argv += ["--skip-degradation"]
+        rls.main(argv)
+        assert captured.get("repo_root") == rls.REPO_ROOT
+        assert captured.get("today") == SNAPSHOT_LAST_SESSION
 
     def test_corrupt_register_is_infra_failure(
             self, snapshot: Path, tmp_path: Path):

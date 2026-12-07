@@ -92,6 +92,7 @@ from trading_lab.contracts import (
 )
 from trading_lab.data.calendar import ET
 from trading_lab.security.canonical import canonical_digest
+from trading_lab.strategy_learning.rebalance import WEIGHT_QUANTUM
 
 __all__ = [
     "DAILY_WORKFLOW_VERSION", "STATE_FILE_NAME", "STATE_SCHEMA",
@@ -184,11 +185,14 @@ def _pending_to_decision(pending: Mapping[str, object], *,
     restricts it to legs that can actually fill this cycle (no fill
     price = never submitted), with dropped legs visible in the record."""
     allocation = dict(pending["allocation"])
-    kept = {s: Decimal(str(w)) for s, w in allocation.items()
-            if s in executable_symbols}
+    # legs quantized at the engine's weight quantum FIRST, then cash as
+    # the EXACT residual (no rounding): quantizing only the cash side
+    # can round it UP past an exact sum of 1 — the 2026-12-07 production
+    # failure where TargetPortfolio refused sum 1.000000004
+    kept = {s: Decimal(str(w)).quantize(WEIGHT_QUANTUM)
+            for s, w in allocation.items() if s in executable_symbols}
     asof = dt.datetime.fromisoformat(str(pending["asof_utc"]))
-    cash = (Decimal(1) - sum(kept.values(), Decimal(0))).quantize(
-        Decimal("0.00000001"))
+    cash = Decimal(1) - sum(kept.values(), Decimal(0))
     target = TargetPortfolio(
         account_id=account_id,
         allocation=tuple(AllocationItem(symbol=s, weight=w)
