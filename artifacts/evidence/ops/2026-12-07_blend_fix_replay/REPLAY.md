@@ -7,7 +7,12 @@
   git-ignored 工作区沙箱后重定向（`--state-root/--challenger-state/--degradation-state/
   --versions-file`）；**生产 state 零写入**（重放后生产文件 mtime 未变）
 - 命令：`run_learning_shadow.py --asof 2026-12-02T14:30:00+00:00` 与
-  `--asof 2026-12-03T14:30:00+00:00`（即 12-07 运行中失败的同一有界 asof），`--today 2026-12-03`
+  `--asof 2026-12-03T14:30:00+00:00`（即 12-07 运行中失败的同一有界 asof），`--today 2026-12-03`；
+  实际执行（含重定向，复现时必须逐字带上，否则默认输出会写入 `C:\shutu\runs\shadow` 生产树）：
+  `--versions-file <沙箱>/learning/versions.json --state-root <沙箱>/state/shadow
+  --output-root <沙箱>/runs --challenger-state <沙箱>/learning/challenger.json
+  --degradation-state <沙箱>/learning/degradation_daily.json`（本会话沙箱位于
+  git-ignored 的 `.superpowers/sdd/2026-12-07-ops-defect-closure/sandbox/`）
 
 ## 结果（生产卡账 [12-01] → 重放后 [12-01,12-02,12-03]）
 

@@ -1772,3 +1772,121 @@ def test_schedule_snapshot_with_utf8_bom_still_renders_installed(tmp_path):
     assert "Last Run（最近触发）" in sched and "06:30:01" in sched
     assert "Last Result（退出码，原值）" in sched and ">7<" in sched
     assert "PARTIAL" in sched   # declared exit-code mapping discloses 7=PARTIAL
+
+
+def test_ops_quality_unreadable_evidence_disclosed_not_dropped(tmp_path):
+    """Review I-2: a run that died mid Write-Evidence leaves a truncated
+    evidence file. It must surface as an explicit UNREADABLE anomaly —
+    never silently vanish from the sample, and never shift later rows'
+    stamps onto earlier records."""
+    make_full_fixture_tree(tmp_path)
+    prod_ev = tmp_path / "runs" / "production" / "evidence"
+    prod_ev.mkdir(parents=True)
+    (prod_ev / "acceptance_evidence_20261206_043002.json").write_text(
+        '{"status": "RUNN', encoding="utf-8")           # truncated
+    (prod_ev / "acceptance_evidence_20261207_043002.json").write_text(
+        json.dumps({
+            "status": "PARTIAL", "exit_code": 7, "run_mode": "CATCHUP",
+            "target_session": "2026-12-03",
+            "failed_optional_stages": ["learning_blend_shadow"],
+            "production_git_sha": "def5678",
+            "run_dir": r"C:\shutu\runs\production\daily_cycle_20261207_043002",
+        }, indent=2), encoding="utf-8")
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    oq = _section_html(html, "ops-quality")
+    assert "UNREADABLE" in oq, "truncated evidence must be disclosed"
+    assert "运行样本 1" in oq, "only the readable record counts as a sample"
+    rows = _section_html(html, "ops-quality")
+    # the 12-06 stamp must not carry the 12-07 record (no zip shift)
+    assert rows.find("20261206_043002") != -1
+    stamp_cell = rows[rows.find("20261206_043002"): rows.find("20261207_043002")]
+    assert "def5678" not in stamp_cell
+    assert "def5678" in rows[rows.find("20261207_043002"):]
+    # and the 12-07 PARTIAL still counts as the anomaly it is
+    assert "learning_blend_shadow" in oq
+
+
+def test_run_status_never_shows_completed_for_partial(tmp_path):
+    """Review I-3 (global constraint): a PARTIAL run must not carry the
+    green '流程完成（acceptance COMPLETED）' chip in the run-status block —
+    the page must not contradict its own top alert."""
+    make_full_fixture_tree(tmp_path)
+    prod_compat = tmp_path / "runs" / "production" / "acceptance_evidence.json"
+    prod_compat.parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runs" / "production" / "daily_cycle_20261207_043002").mkdir()
+    prod_compat.write_text(json.dumps({
+        "status": "PARTIAL", "exit_code": 7, "run_mode": "CATCHUP",
+        "target_session": "2026-12-03",
+        "failed_optional_stages": ["learning_blend_shadow"],
+        "run_dir": r"C:\shutu\runs\production\daily_cycle_20261207_043002",
+    }, indent=2), encoding="utf-8")
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    rs = _section_html(html, "run-status")
+    assert "流程完成（acceptance COMPLETED）" not in rs
+    assert "PARTIAL" in rs, "the real acceptance status must be shown"
+
+
+def test_production_merged_view_discovered_and_reconciliation_agrees(tmp_path):
+    """Review I-4: merged views use the production_<stamp> naming —
+    discovery must resolve them (today it falls back to a stale forward
+    view), and the snapshot-vs-ledger row must not print a FALSE
+    不一致 when the newest update and the newest merged view agree."""
+    make_full_fixture_tree(tmp_path)
+    make_merged(tmp_path, "production_20261207_043002", rows=1598,
+                window_end="2026-12-03")
+    assert discovery_mod.discover_latest_merged(
+        tmp_path / "data" / "merged").name == "production_20261207_043002"
+    # align the newest update manifest's window end with the merged view's
+    upd = tmp_path / "data" / "updates" / "20261207_043002" / \
+        "historical_research"
+    upd.mkdir(parents=True, exist_ok=True)
+    (upd / "update_manifest.json").write_text(json.dumps(
+        {"window": {"start": "2026-12-03", "end": "2026-12-03"}}),
+        encoding="utf-8")
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    dq = _section_html(html, "data-quality")
+    assert "不一致" not in dq, "consistent ends must not raise a mismatch"
+    assert "一致" in dq
+
+
+def test_schedule_provenance_truthful_and_zero_mapping_covers_noop(tmp_path):
+    """Review I-5: the nightly chain regenerates the page but does NOT
+    re-query the scheduler — the snapshot provenance note must say the
+    snapshot comes from refresh.ps1 (query_utc is its timestamp), and
+    exit code 0 must be mapped as COMPLETED 或 NO_OP (the wrapper exits
+    0 for future-target no-op nights too)."""
+    make_full_fixture_tree(tmp_path)
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    sched = _section_html(html, "schedule")
+    assert "本快照即该次生成的实时查询" not in sched
+    assert "refresh.ps1" in sched, "manual snapshot provenance disclosed"
+    assert "不重查调度" in sched
+    assert "NO_OP" in sched, "exit 0 mapping must name the NO_OP case"
+
+
+def test_shadow_rows_self_consistent_state_preferred(tmp_path):
+    """Review I-6: a shadow row must not mix the snapshot's equity/session
+    with the persistent state's later-derived return. When the persistent
+    book is at a later session than the snapshot, the row shows the
+    state's session/equity (one time cross-section per row) and the note
+    stops blaming catch-up lag for a merely stale snapshot."""
+    make_full_fixture_tree(tmp_path)
+    make_shadow_state(tmp_path, "B1_buy_hold_50_50",
+                      sessions=[("2026-12-01", "PENDING", "40000.00"),
+                                ("2026-12-02", "EXECUTED", "40168.07"),
+                                ("2026-12-03", "PENDING", "40041.06")],
+                      fills=2)
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    acc = _section_html(html, "accounts")
+    b1_row = acc[acc.find("B1_buy_hold_50_50"):]
+    assert "2026-12-03" in b1_row[:400], \
+        "row must show the persistent book's latest session"
+    assert "40041.06" in b1_row[:400], \
+        "row equity must come from the same source as its return"
+    assert "补跑期允许滞后" not in acc, \
+        "the stale-snapshot cause must not be misattributed to catch-up"

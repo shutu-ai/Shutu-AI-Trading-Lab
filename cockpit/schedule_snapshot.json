@@ -15,6 +15,6 @@
     "multiple_instances":  "IgnoreNew",
     "trigger_type":  "MSFT_TaskDailyTrigger",
     "trigger_start":  "2026-12-04T06:30:00+02:00",
-    "query_utc":  "2026-12-07T09:29:06Z",
+    "query_utc":  "2026-12-07T10:16:15Z",
     "query_source":  "Get-ScheduledTask (cockpit/refresh.ps1)"
 }

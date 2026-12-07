@@ -108,7 +108,7 @@ _RE_STAMP_TIME = re.compile(r"^(\d{8})_(\d{6})$")
 _RE_STAMP_DAY = re.compile(r"^(\d{8})(?:_.+)?$")
 _RE_TRAILING_DAY = re.compile(r"^.+[-_](\d{8})$")
 # AUTH-C nightly production cycle dirs (runs/production/daily_cycle_<stamp>)
-_RE_PROD_CYCLE = re.compile(r"^daily_cycle_(\d{8})_(\d{6})$")
+_RE_PROD_CYCLE = re.compile(r"^(?:daily_cycle|production)_(\d{8})_(\d{6})$")
 
 
 def _date_int(y: str, m: str, d: str) -> int:
@@ -126,6 +126,8 @@ def dir_stamp(name: str) -> tuple[int, ...] | None:
     - daily_cycle_YYYYMMDD_HHMMSS     -> (date, hhmmss) — the AUTH-C
                                        production nightly cycle dir
                                        (runs/production/daily_cycle_*)
+    - production_YYYYMMDD_HHMMSS      -> (date, hhmmss) — the production
+                                       merged view (data/merged/production_*)
     - forward_YYYYMMDD[_suffix]       -> (date,)
     - research_window_START_END       -> (end date,)
     - YYYYMMDD_HHMMSS                 -> (date, hhmmss)

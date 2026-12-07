@@ -20,8 +20,8 @@
 
 | 项 | 实测(2026-12-07 查询) |
 |---|---|
-| 调度任务 | `\ShutuDailyRun` **State=Ready(未停用)**;LastRunTime=2026-12-07 06:30:01;LastTaskResult=**7 (PARTIAL)**;NextRunTime=2026-12-08 06:30;MissedRuns=0 |
-| 触发史 | 12-05:任务 10:26 才部署(Enablement 在 AUTH-C 签署后),06:30 触发时点已过 → 无运行(合规);12-06:真实触发,exit 0x80070002(pwsh 裸名解析失败,已按批转 WinPS 5.1 完整路径修复,零写入);12-07:真实触发成功,PARTIAL exit 7 |
+| 调度任务 | `\ShutuDailyRun` **State=Ready(未停用)**;运行宿主=**PS 7.7.0 绝对路径** `C:\Users\jabin\AppData\Local\Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe\pwsh.exe`(12-06 rider 批准,WinPS 晨间修复同日被取代——重部署**不得**改回 WinPS);LastRunTime=2026-12-07 06:30:01;LastTaskResult=**7 (PARTIAL)**;NextRunTime=2026-12-08 06:30;MissedRuns=0 |
+| 触发史 | 12-05:任务 10:26 才部署(Enablement 在 AUTH-C 签署后),06:30 触发时点已过 → 无运行(合规);12-06:真实触发,exit 0x80070002(pwsh 裸名解析失败)→ 当日两次批准修复:晨间 WinPS 5.1 完整路径,**同日被操作者裁决取代为 PS7 7.7.0 绝对路径**(AUTH-C rider 在案,现行有效);12-07:经 PS7 绝对路径真实触发成功,PARTIAL exit 7 |
 | PARTIAL 根因 | blend 12-01 会话成功;12-02/12-03 会话 `TargetPortfolio` 校验拒绝:权重和 `1.000000004`(4e-9 残差);次因 challenger `repo_root=None` → `os.fspath(NoneType)`(fail-soft) |
 | 残差来源 | `blend.py:build_blend_decision` 腿未按 `WEIGHT_QUANTUM`(1e-8)量化 → 冻结为 pending 后 `_pending_to_decision` 现金按 8 位量化,**向上舍入** +4e-9(rebalance.py 已声明"权重必须是 1e-8 倍数"契约,blend 违反之) |
 | V75 参数 | `versions.json` 75 个版本,最新 `496489236af3a3eb`(12-01 blend 正常消费了它,证明参数消费路径本身健康) |
@@ -166,7 +166,7 @@
 - Append: `artifacts/evidence/r7/registry/experiments.jsonl`(append-only,记录评估行)
 
 **Interfaces:**
-- Consumes: `artifacts/evidence/r7/registry/hypotheses.jsonl`(24 行;round1 3 PASS + round2 4 PASS = **7 个 PASS 候选**)
+- Consumes: `artifacts/evidence/r7/registry/hypotheses.jsonl`(哈希链注册表,只读;round1 3 PASS + round2 4 PASS = **7 个 PASS 候选**)
 - Produces: 每候选独立准入结论(ADMISSION_NOT_RELEASED / PIT_ASSUMED_NOT_VERIFIED 等既有阻断因子逐个核对);无晋升
 
 - [ ] Step 1: 从 registry 提取 7 个 PASS 候选(hypothesis_id、因子、OOS 证据路径)
@@ -203,7 +203,7 @@
 - [ ] Step 2: 批准后:merge PR(true merge)→ main CI 确认绿
 - [ ] Step 3: **先禁用任务**(`Disable-ScheduledTask`)并记录
 - [ ] Step 4: `git -C C:\shutu\ops_repo` 切换 detached 到新 main sha(从主仓库对象库;操作前后 `git status --porcelain` 必须为空);冻结 venv 复用(依赖未变,VerifyOnly 会验证 python 存在)
-- [ ] Step 5: `Set-ScheduledTask -TaskName ShutuDailyRun -Action (New-ScheduledTaskAction -Execute "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-File C:\shutu\ops_repo\scripts\run_production.ps1 -ExpectedRepoSha <新short sha>")`
+- [ ] Step 5: `Set-ScheduledTask -TaskName ShutuDailyRun -Action (New-ScheduledTaskAction -Execute "C:\Users\jabin\AppData\Local\Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe\pwsh.exe" -Argument "-File C:\shutu\ops_repo\scripts\run_production.ps1 -ExpectedRepoSha <新short sha>")`(宿主保持 12-06 rider 批准的 PS7 绝对路径,仅换 `-ExpectedRepoSha` 令牌——改回 WinPS 属未授权的宿主变更)
 - [ ] Step 6: `VerifyOnly -ExpectedRepoSha <新short sha>` 必须 exit 0、12 项预检全 True、零写入;记录派生目标会话(应为 2026-12-04)
 - [ ] Step 7: 重新启用任务(`Enable-ScheduledTask`);确认 State=Ready、NextRunTime 不变
 - [ ] Step 8: 写部署回执(sanitized)+ AUTH-C rider 记录(新 sha 绑定);Commit `docs(ops): redeployment gate executed per operator approval`

@@ -234,13 +234,20 @@ def build_ops_quality(src: dict) -> str:
         "不计入分母；异常 = 非 COMPLETED 状态 + 失败可选阶段逐条列出",
     ]
     records = []
+    unreadable: list[str] = []
     for f in files:
         data, st = read_json(f)
         if st == "OK" and isinstance(data, dict):
             records.append(data)
+        else:
+            # a run that died mid Write-Evidence leaves a truncated file —
+            # it is disclosed as its own anomaly, never dropped (a silent
+            # drop would shift every later row and could render a clean
+            # 100% for the very night that failed)
+            unreadable.append(f.name)
     stats = ops_quality_stats(records)
     body = ""
-    if not records:
+    if not records and not unreadable:
         body = (f"<p>{chip(NOT_STARTED, 'ns')} 未发现任何生产运行证据"
                 f"（runs/production/evidence/）。</p>")
     else:
@@ -252,30 +259,43 @@ def build_ops_quality(src: dict) -> str:
             + chip(f"延迟补跑 {stats['catchup_runs']}",
                    "warn" if stats["catchup_runs"] else "ok")
             + chip(f"异常 {len(stats['anomalies'])}",
-                   "warn" if stats["anomalies"] else "ok"))
+                   "warn" if stats["anomalies"] else "ok")
+            + (chip(f"UNREADABLE 证据 {len(unreadable)}", "warn")
+               if unreadable else ""))
         mode_rows = [[esc(k), str(v)] for k, v in sorted(stats["modes"].items())]
         status_rows = [[esc(k), str(v)]
                        for k, v in sorted(stats["statuses"].items())]
         body += "<h3>运行模式分布（run_mode）</h3>" + table(["run_mode", "次数"], mode_rows)
         body += "<h3>运行结果分布（status）</h3>" + table(["status", "次数"], status_rows)
-        if stats["anomalies"]:
-            body += ("<h3>异常明细（非 COMPLETED 运行，逐条原文）</h3>"
-                     + ul(stats["anomalies"]))
+        anomalies_all = list(stats["anomalies"]) + [
+            f"{name} · UNREADABLE（证据文件截断/损坏——该运行的状态未知，如实计入本区而非样本）"
+            for name in unreadable]
+        if anomalies_all:
+            body += ("<h3>异常明细（非 COMPLETED 运行 + 不可读证据，逐条原文）</h3>"
+                     + ul(anomalies_all))
         else:
             body += ("<p class='note'>异常 0 条：全部已处理运行 COMPLETED"
                      "（零异常是实测结果，非目标）。</p>")
         body += ("<p class='note'>NO_OP 运行（目标会话在未来）不消耗 AUTH-A、"
                  "不处理会话，不计入按时率分母——按时率只会因真实处理而变化。</p>")
         rows = []
-        for f, r in zip([p for p in files], records):
-            rows.append([
-                esc(f.name.replace("acceptance_evidence_", "").replace(".json", "")),
-                esc(str(r.get("run_mode") or "—")),
-                esc(str(r.get("status") or "—")),
-                esc(str(r.get("target_session") or "—")),
-                esc(str(r.get("production_git_sha") or "—")),
-                esc(", ".join(str(s) for s in (r.get("failed_optional_stages") or [])) or "—"),
-            ])
+        for f in files:
+            data, st = read_json(f)
+            if st == "OK" and isinstance(data, dict):
+                rows.append([
+                    esc(f.name.replace("acceptance_evidence_", "").replace(".json", "")),
+                    esc(str(data.get("run_mode") or "—")),
+                    esc(str(data.get("status") or "—")),
+                    esc(str(data.get("target_session") or "—")),
+                    esc(str(data.get("production_git_sha") or "—")),
+                    esc(", ".join(str(s) for s in (data.get("failed_optional_stages") or [])) or "—"),
+                ])
+            else:
+                rows.append([
+                    esc(f.name.replace("acceptance_evidence_", "").replace(".json", "")),
+                    chip("UNREADABLE", "warn"),
+                    esc("—"), esc("—"), esc("—"), esc("—"),
+                ])
         details = ("<h3>逐运行证据（文件名时间戳 · 模式 · 结果 · 目标 · 代码 · 失败阶段）</h3>"
                    + table(["stamp", "run_mode", "status", "target", "git_sha", "failed_stages"],
                            rows))

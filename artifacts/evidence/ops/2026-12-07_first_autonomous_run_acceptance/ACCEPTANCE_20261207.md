@@ -45,3 +45,12 @@
 
 HOLDOUT=SEALED / PAPER_WRITE=NOT_AUTHORIZED / LIVE=PROHIBITED 不变；DeepSeek 0 新调用；
 冻结树干净；未手动触发任何任务；本报告为本地证据（未提交/未推送，待授权）。
+
+---
+
+> **更正注记（2026-12-07 收口轮，最终评审 M-6 发现）**：上文第 8 项"三会话全部
+> INFRA_FAILURE (exit 5, wrote=false)：…（12-01 重放亦写失败）"与生产日志不符——
+> `learning_blend_shadow.log` 显示 12-01 会话 APPLIED、wrote=true（现金权重精确等值
+> 恰好成立），实际写失败的是 12-02/12-03 **两个**会话；blend 账本停在 [12-01] 的
+> 结论不变。原文保留不改写，以此注记为准。更正依据：
+> `C:\shutu\runs\production\daily_cycle_20261207_043002\logs\learning_blend_shadow.log`。
