@@ -93,3 +93,27 @@ class TestIllegalRevisionRefusal:
         assert store.path.read_text(encoding="utf-8") == before
         ok, _msg = store.verify()
         assert ok is True
+
+
+class TestRevisionAvailabilityOrder:
+    """Round-3 P0-3: a revision cannot claim availability EARLIER than
+    its target's legal availability — the correction cannot predate the
+    thing it corrects."""
+
+    def test_revision_available_before_target_refused(self, tmp_path, event_factory):
+        store = _seeded_store_with_original(tmp_path, event_factory)
+        result = store.append(_revision(
+            "evt-0001-rev1", "evt-0001", avail_s=1, fingerprint="b" * 64))
+        assert result.status is IngestStatus.REFUSED_INVALID_REVISION_RELATION
+        # reasons are audited on the refusal record (the established
+        # IngestResult carries no reasons — see _refuse)
+        assert len(store.refusals()) == 1
+        assert "REVISION_BEFORE_TARGET_AVAILABILITY" in store.refusals()[0]["reasons"]
+        assert len(store.load_all()) == 1
+
+    def test_revision_at_target_availability_allowed(self, tmp_path, event_factory):
+        store = _seeded_store_with_original(tmp_path, event_factory)
+        result = store.append(_revision(
+            "evt-0001-rev1", "evt-0001", avail_s=2, fingerprint="b" * 64))
+        assert result.status is IngestStatus.INGESTED
+        assert store.superseded_by("evt-0001") == "evt-0001-rev1"

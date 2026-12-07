@@ -127,6 +127,9 @@ class EventStore:
                 reasons.append("GROUP_MISMATCH")
             if event.revision_of in self._superseded_by:
                 reasons.append("TARGET_ALREADY_SUPERSEDED")
+            if (event.actual_available_at.value
+                    < target.actual_available_at.value):
+                reasons.append("REVISION_BEFORE_TARGET_AVAILABILITY")
             if reasons:
                 return self._refuse(
                     event, IngestStatus.REFUSED_INVALID_REVISION_RELATION,
