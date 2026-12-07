@@ -6,12 +6,16 @@ redirection can never land a write on a production path. The existing
 sink-level pytest interlock (strategy_learning.runtime_isolation) remains
 the backstop; this gate is the front door.
 
-``bind(root=None, *, env_var=..., dev_tree=None)``: ``dev_tree`` overrides
-repo discovery FOR ISOLATION TESTS ONLY — production entries never pass it.
+``bind(root=None, *, env_var=...)``: the OFFICIAL entry signature — the
+dev tree is discovered from the repo and nothing else. ``_bind_isolation_fixture``
+overrides discovery FOR ISOLATION TESTS ONLY (round-3 P0-4: the override
+is not part of the public signature, so no entry/config/env pathway can
+carry it); production containment applies to it unchanged.
 """
 
 from __future__ import annotations
 
+import inspect
 import os
 import sys
 from pathlib import Path
@@ -34,46 +38,72 @@ def _scaffold(tmp_path: Path) -> Path:
 class TestBind:
     def test_explicit_root_inside_dev_tree_accepted(self, tmp_path):
         tree = _scaffold(tmp_path)
-        bound = DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+        bound = DevStateRoot._bind_isolation_fixture(tree / "state" / "r10", dev_tree=tree)
         assert bound.root == (tree / "state" / "r10").resolve()
 
     def test_env_var_root_inside_dev_tree_accepted(self, tmp_path, monkeypatch):
         tree = _scaffold(tmp_path)
         monkeypatch.setenv("SHUTU_R10_STATE_ROOT", str(tree / "state" / "r10"))
-        bound = DevStateRoot.bind(dev_tree=tree)
+        bound = DevStateRoot._bind_isolation_fixture(dev_tree=tree)
         assert bound.root == (tree / "state" / "r10").resolve()
 
     def test_explicit_production_root_refused(self, tmp_path):
         tree = _scaffold(tmp_path)
         production_sub = Path(PRODUCTION_STATE_ROOTS[0]) / "state_r10_dev"
         with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
-            DevStateRoot.bind(production_sub, dev_tree=tree)
+            DevStateRoot._bind_isolation_fixture(production_sub, dev_tree=tree)
 
     def test_root_outside_dev_tree_refused(self, tmp_path):
         tree = _scaffold(tmp_path)
         outside = tmp_path / "elsewhere"
         outside.mkdir()
         with pytest.raises(DevRootError, match="OUTSIDE_DEV_TREE"):
-            DevStateRoot.bind(outside, dev_tree=tree)
+            DevStateRoot._bind_isolation_fixture(outside, dev_tree=tree)
 
     def test_missing_env_var_and_no_explicit_uses_default_inside_tree(self, tmp_path, monkeypatch):
         tree = _scaffold(tmp_path)
         monkeypatch.delenv("SHUTU_R10_STATE_ROOT", raising=False)
-        bound = DevStateRoot.bind(dev_tree=tree)
+        bound = DevStateRoot._bind_isolation_fixture(dev_tree=tree)
         assert bound.root == (tree / "artifacts" / "r10_state").resolve()
+
+
+class TestOfficialEntryBypass:
+    """Round-3 P0-4: the test-only dev-tree override cannot reach the
+    gate through the official entry, config, or an environment variable."""
+
+    def test_bind_signature_has_no_dev_tree(self):
+        """The official ``bind`` cannot carry the override in code: it is
+        not in the signature at all."""
+        assert "dev_tree" not in inspect.signature(DevStateRoot.bind).parameters
+
+    def test_env_var_production_root_refused_official_path(self, monkeypatch):
+        """Real repo, no dev_tree: an env var pointing under a production
+        root is refused (read-only validation, nothing written)."""
+        monkeypatch.setenv(
+            "SHUTU_R10_STATE_ROOT",
+            str(Path(PRODUCTION_STATE_ROOTS[0]) / "state_r10_dev_entry"))
+        with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+            DevStateRoot.bind()
+
+    def test_fixture_constructor_still_refuses_production(self, tmp_path):
+        """The override path keeps the full production containment."""
+        tree = _scaffold(tmp_path)
+        production_sub = Path(PRODUCTION_STATE_ROOTS[0]) / "state_r10_fixture"
+        with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+            DevStateRoot._bind_isolation_fixture(production_sub, dev_tree=tree)
 
 
 class TestResolveRefusals:
     def test_valid_relative_paths_return_absolute_inside_root(self, tmp_path):
         tree = _scaffold(tmp_path)
-        bound = DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+        bound = DevStateRoot._bind_isolation_fixture(tree / "state" / "r10", dev_tree=tree)
         resolved = bound.resolve(os.path.join("events", "ev.jsonl"))
         assert resolved.is_absolute()
         assert bound.root in resolved.parents
 
     def test_traversal_escape_refused(self, tmp_path):
         tree = _scaffold(tmp_path)
-        bound = DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+        bound = DevStateRoot._bind_isolation_fixture(tree / "state" / "r10", dev_tree=tree)
         with pytest.raises(DevRootError, match="OUTSIDE_DEV_TREE"):
             bound.resolve(os.path.join("..", "..", "escape.jsonl"))
 
@@ -81,7 +111,7 @@ class TestResolveRefusals:
         tree = _scaffold(tmp_path)
         root = tree / "state" / "r10"
         root.mkdir(parents=True)
-        bound = DevStateRoot.bind(root, dev_tree=tree)
+        bound = DevStateRoot._bind_isolation_fixture(root, dev_tree=tree)
         link = root / "redirect"
         target = tmp_path / "production-like"
         target.mkdir()
@@ -95,7 +125,7 @@ class TestResolveRefusals:
 
     def test_resolution_failure_fails_closed(self, tmp_path, monkeypatch):
         tree = _scaffold(tmp_path)
-        bound = DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+        bound = DevStateRoot._bind_isolation_fixture(tree / "state" / "r10", dev_tree=tree)
 
         def _boom(self, strict=False):
             raise OSError("resolve failed")
@@ -122,6 +152,6 @@ class TestProductionRootResolution:
             "trading_lab.data.dev_root.PRODUCTION_STATE_ROOTS",
             (_Unresolvable(),))
         with pytest.raises(DevRootError, match="PRODUCTION_ROOT_RESOLUTION_FAILED"):
-            DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+            DevStateRoot._bind_isolation_fixture(tree / "state" / "r10", dev_tree=tree)
         assert not (tree / "artifacts").exists(), (
             "a refused bind must not leave any state behind")

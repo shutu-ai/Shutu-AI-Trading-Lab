@@ -17,11 +17,14 @@ INSIDE the dev tree. The gate refuses, fail-closed:
 - resolution errors (``RESOLUTION_FAILED``) and an undiscoverable repo
   root (``REPO_ROOT_NOT_FOUND``) — technicalities never open the gate.
 
-``bind(root=None, *, env_var, dev_tree=None)``: candidate is the explicit
-``root`` argument, else the ``env_var`` environment variable, else
-``<dev_tree>/artifacts/r10_state``. ``dev_tree`` overrides repo discovery
-FOR ISOLATION TESTS ONLY — production entries never pass it, and the
-production-root refusal applies to the override just the same.
+``bind(root=None, *, env_var)``: candidate is the explicit ``root``
+argument, else the ``env_var`` environment variable, else
+``<dev_tree>/artifacts/r10_state``. The dev tree comes from repo
+discovery ONLY — the test-only override lives on
+``_bind_isolation_fixture(dev_tree=...)``, which is NOT part of the
+public signature: no official entry, config or environment pathway can
+carry it (round-3 P0-4), and the production-root refusal applies to the
+override just the same.
 """
 
 from __future__ import annotations
@@ -102,8 +105,26 @@ class DevStateRoot:
 
     @classmethod
     def bind(cls, root: str | Path | None = None, *,
-             env_var: str = "SHUTU_R10_STATE_ROOT",
-             dev_tree: str | Path | None = None) -> "DevStateRoot":
+             env_var: str = "SHUTU_R10_STATE_ROOT") -> "DevStateRoot":
+        """Official entry binding (round-3 P0-4): the dev tree comes from
+        repo discovery ONLY. The test-only override is not part of this
+        public signature, so no official entry, config or environment
+        pathway can carry it."""
+        return cls._bind(root, env_var=env_var, dev_tree=None)
+
+    @classmethod
+    def _bind_isolation_fixture(cls, root: str | Path | None = None, *,
+                                env_var: str = "SHUTU_R10_STATE_ROOT",
+                                dev_tree: str | Path) -> "DevStateRoot":
+        """ISOLATION TESTS ONLY: overrides repo discovery so tests can
+        scaffold a fake dev tree. Production containment applies to the
+        override exactly as to a discovered tree."""
+        return cls._bind(root, env_var=env_var, dev_tree=dev_tree)
+
+    @classmethod
+    def _bind(cls, root: str | Path | None = None, *,
+              env_var: str = "SHUTU_R10_STATE_ROOT",
+              dev_tree: str | Path | None) -> "DevStateRoot":
         if dev_tree is not None:
             tree = _resolve_fail_closed(Path(dev_tree), what="dev tree")
         else:

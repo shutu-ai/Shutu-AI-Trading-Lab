@@ -29,7 +29,7 @@ def _tmp_root(tmp_path):
     tree = tmp_path / "devtree"
     (tree / "state").mkdir(parents=True)
     (tree / "pyproject.toml").write_text("[project]\nname='s'\n", encoding="utf-8")
-    return DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+    return DevStateRoot._bind_isolation_fixture(tree / "state" / "r10", dev_tree=tree)
 
 
 def _run_slice(tmp_path):

@@ -27,7 +27,7 @@ def _tmp_root(tmp_path: Path) -> DevStateRoot:
     tree = tmp_path / "devtree"
     (tree / "state").mkdir(parents=True)
     (tree / "pyproject.toml").write_text("[project]\nname='scaffold'\n", encoding="utf-8")
-    return DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+    return DevStateRoot._bind_isolation_fixture(tree / "state" / "r10", dev_tree=tree)
 
 
 class TestEvidenceRegistration:
@@ -91,7 +91,7 @@ class TestSliceEndToEnd:
         (tree / "pyproject.toml").write_text("[project]\nname='scaffold'\n",
                                              encoding="utf-8")
         before = {str(p) for p in tree.rglob("*") if p.is_file()}
-        root = DevStateRoot.bind(tree / "state" / "r10", dev_tree=tree)
+        root = DevStateRoot._bind_isolation_fixture(tree / "state" / "r10", dev_tree=tree)
         result = run_vertical_slice(root=root)
         after = {str(p) for p in tree.rglob("*") if p.is_file()}
         new_files = after - before
