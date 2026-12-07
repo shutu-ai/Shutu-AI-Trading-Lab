@@ -79,9 +79,11 @@ _SPEC_FRESH = importlib.util.spec_from_file_location(
 freshness_mod = importlib.util.module_from_spec(_SPEC_FRESH)
 _SPEC_FRESH.loader.exec_module(freshness_mod)  # noqa: E402
 
+# §6 (2026-12-07): the page contract — alerts moved to position 2 (top of
+# page, right after hero) and the ops-quality block added after schedule.
 EXPECTED_BLOCK_IDS = [
-    "hero", "run-status", "schedule", "accounts", "competition",
-    "learning", "ai-research", "deepseek", "data-quality", "alerts",
+    "hero", "alerts", "run-status", "schedule", "ops-quality", "accounts",
+    "competition", "learning", "ai-research", "deepseek", "data-quality",
     "heartbeat", "report-index", "milestones",
 ]
 
@@ -812,6 +814,7 @@ def test_missing_sources_render_not_started_blocks():
     assert set(statuses) == set(EXPECTED_BLOCK_IDS), "all blocks must still render"
     assert statuses["run-status"] == "NOT_STARTED"
     assert statuses["accounts"] == "NOT_STARTED"
+    assert statuses["ops-quality"] == "NOT_STARTED"
     for bid in ("competition", "deepseek", "data-quality"):
         assert statuses[bid] == "UNKNOWN", (bid, statuses[bid])
     for bid in ("heartbeat", "ai-research", "report-index"):
@@ -1640,3 +1643,132 @@ def test_discover_sources_missing_roots(tmp_path):
     assert src["shadow_state_dirs"] == {}
     assert src["r7_ai_reports"] == []
     assert set(mod.SOURCE_KEYS) == set(src)
+
+
+# ---------------------------------------------------------------------------
+# §6 (2026-12-07): operational quality + top-of-page PARTIAL alert
+# ---------------------------------------------------------------------------
+
+def test_ops_quality_stats_zero_denominator_is_inconclusive():
+    """The zero-denominator honesty rule: no processed run is not 100%
+    on-time — it is INCONCLUSIVE with no rate at all (NO_OP excluded)."""
+    from metrics import ops_quality_stats
+    stats = ops_quality_stats([])
+    assert stats["runs"] == 0
+    assert stats["on_time_rate"] is None
+    assert stats["on_time_status"] == "INCONCLUSIVE"
+    stats2 = ops_quality_stats(
+        [{"run_mode": "NO_OP", "status": "NO_OP"}])
+    assert stats2["on_time_rate"] is None
+    assert stats2["on_time_status"] == "INCONCLUSIVE"
+
+
+def test_ops_quality_stats_counts_modes_anomalies_on_time():
+    """Declared derivation, pinned to the 12-07 real shape: CATCHUP+PARTIAL
+    with a failed optional stage, a NORMAL COMPLETED run, a NO_OP night."""
+    from metrics import ops_quality_stats
+    records = [
+        {"run_mode": "CATCHUP", "status": "PARTIAL",
+         "failed_optional_stages": ["learning_blend_shadow"],
+         "execution_started_at": "2026-12-07T04:30:02Z",
+         "target_session": "2026-12-03"},
+        {"run_mode": "NORMAL", "status": "COMPLETED",
+         "failed_optional_stages": [],
+         "execution_started_at": "2026-12-08T04:30:01Z",
+         "target_session": "2026-12-08"},
+        {"run_mode": "NO_OP", "status": "NO_OP",
+         "failed_optional_stages": [],
+         "execution_started_at": "2026-12-06T04:30:01Z",
+         "target_session": "2026-12-07"},
+    ]
+    stats = ops_quality_stats(records)
+    assert stats["runs"] == 3
+    assert stats["modes"] == {"CATCHUP": 1, "NORMAL": 1, "NO_OP": 1}
+    assert stats["catchup_runs"] == 1
+    assert stats["no_op_runs"] == 1
+    assert stats["on_time_rate"] == "50.0%"
+    assert stats["on_time_status"] == "OK"
+    assert len(stats["anomalies"]) == 1
+    assert "PARTIAL" in stats["anomalies"][0]
+    assert "learning_blend_shadow" in stats["anomalies"][0]
+
+
+def test_ops_quality_block_renders_from_evidence_files(tmp_path):
+    make_full_fixture_tree(tmp_path)
+    prod_ev = tmp_path / "runs" / "production" / "evidence"
+    prod_ev.mkdir(parents=True)
+    (prod_ev / "acceptance_evidence_20261207_043002.json").write_text(
+        json.dumps({
+            "status": "PARTIAL", "exit_code": 7, "run_mode": "CATCHUP",
+            "target_session": "2026-12-03",
+            "failed_optional_stages": ["learning_blend_shadow"],
+            "production_git_sha": "e7e8171",
+            "run_dir": r"C:\shutu\runs\production\daily_cycle_20261207_043002",
+            "execution_started_at": "2026-12-07T04:30:02Z",
+        }, indent=2), encoding="utf-8")
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    oq = _section_html(html, "ops-quality")
+    assert "PARTIAL" in oq
+    assert "INCONCLUSIVE" not in oq      # one processed sample exists
+    assert "learning_blend_shadow" in oq
+    assert "按时率" in oq
+
+
+def test_alerts_put_run_failure_first_and_block_order_top(tmp_path):
+    """§6: a PARTIAL run (or failed optional stage) must be the FIRST
+    alert item, and the alerts block must render right after the hero."""
+    make_full_fixture_tree(tmp_path)
+    prod_compat = tmp_path / "runs" / "production" / "acceptance_evidence.json"
+    prod_compat.parent.mkdir(parents=True, exist_ok=True)
+    # a production cycle dir gives the compat copy its discovery stamp
+    # (newest prod cycle wins over the forward_run evidence)
+    (tmp_path / "runs" / "production" / "daily_cycle_20261207_043002").mkdir()
+    prod_compat.write_text(json.dumps({
+        "status": "PARTIAL", "exit_code": 7, "run_mode": "CATCHUP",
+        "target_session": "2026-12-03",
+        "failed_optional_stages": ["learning_blend_shadow"],
+        "run_dir": r"C:\shutu\runs\production\daily_cycle_20261207_043002",
+    }, indent=2), encoding="utf-8")
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    alerts = _section_html(html, "alerts")
+    assert "最近自动运行" in alerts and "PARTIAL" in alerts
+    assert "learning_blend_shadow" in alerts
+    assert alerts.index("最近自动运行") < alerts.index("数据准入未释放"), \
+        "run-failure alert must precede the standing admission disclosure"
+    assert html.index('id="hero"') < html.index('id="alerts"') < html.index('id="run-status"'), \
+        "alerts must sit between hero and run-status (top of page)"
+
+
+def test_schedule_snapshot_with_utf8_bom_still_renders_installed(tmp_path):
+    """2026-12-07 live finding: WinPS 5.1's ``Set-Content -Encoding UTF8``
+    writes a BOM, and the strict utf-8 reader turned the fresh schedule
+    snapshot into an ERROR — the whole scheduling block degraded to
+    快照缺失 while the task was in fact Ready. The reader must tolerate a
+    BOM (utf-8-sig), and the block must render the live query rows
+    including the wrapper's Last Run / Last Result."""
+    make_full_fixture_tree(tmp_path)
+    cockpit_dir = tmp_path / "cockpit"
+    cockpit_dir.mkdir(exist_ok=True)
+    snap = {
+        "task_name": "ShutuDailyRun", "status": "Ready",
+        "next_run_time": "12/08/2026 06:30:00",
+        "next_run_iso": "2026-12-08T06:30:00",
+        "last_run_time": "12/07/2026 06:30:01",
+        "last_result": "7",
+        "task_to_run": "pwsh.exe -File C:\\shutu\\ops_repo\\scripts\\run_production.ps1",
+        "query_utc": "2026-12-07T09:27:37Z",
+        "query_source": "Get-ScheduledTask (cockpit/refresh.ps1)",
+    }
+    raw = json.dumps(snap, indent=2)
+    (cockpit_dir / "schedule_snapshot.json").write_bytes(
+        b"\xef\xbb\xbf" + raw.encode("utf-8"))          # WinPS 5.1 UTF8 = BOM
+    src = base_sources(tmp_path)
+    html = mod.generate_html(sources=src, generated_at="FIXED")
+    sched = _section_html(html, "schedule")
+    assert "调度快照缺失" not in sched
+    assert "INSTALLED ShutuDailyRun" in sched
+    assert "Last Run（最近触发）" in sched and "06:30:01" in sched
+    assert "Last Result（退出码，原值）" in sched and ">7<" in sched
+    assert "PARTIAL" in sched   # declared exit-code mapping discloses 7=PARTIAL

@@ -94,7 +94,12 @@ try {
         query_utc     = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         query_source  = "Get-ScheduledTask (cockpit/refresh.ps1)"
     }
-    $snap | ConvertTo-Json | Set-Content -Path $SnapPath -Encoding UTF8
+    # BOM discipline (2026-12-07 live finding): WinPS 5.1's
+    # Set-Content -Encoding UTF8 writes a BOM — write BOM-less UTF-8
+    # explicitly so every reader (strict or sig) sees the same bytes.
+    $snapJson = $snap | ConvertTo-Json
+    [System.IO.File]::WriteAllText($SnapPath, $snapJson + "`n",
+        (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "[cockpit] schedule snapshot written: $SnapPath"
 } catch {
     Write-Host "[cockpit] schedule snapshot unavailable ($($_.Exception.Message)) — page will show UNKNOWN"

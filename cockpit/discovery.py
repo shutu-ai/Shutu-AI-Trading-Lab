@@ -429,6 +429,20 @@ def discover_latest_acceptance_evidence(runs_root: Path) -> Path | None:
     return _latest(candidates)
 
 
+def discover_production_evidence_files(runs_root: Path) -> list[Path]:
+    """Every per-stamp production evidence file
+    (``runs/production/evidence/acceptance_evidence_<stamp>.json``), oldest
+    first — one record per real scheduler-triggered run (§6 真实按时运行率
+    的原始样本；compat copy ``runs/production/acceptance_evidence.json`` is
+    the same newest record overwritten, so it is excluded here)."""
+    ev_dir = Path(runs_root) / "production" / "evidence"
+    if not ev_dir.is_dir():
+        return []
+    files = sorted(ev_dir.glob("acceptance_evidence_*.json"),
+                   key=lambda p: _file_stamp_int(p.name) or (0,))
+    return files
+
+
 def _newest_prod_cycle_stamp(prod_root: Path) -> tuple[int, ...] | None:
     stamps: list[tuple[int, int]] = []
     for d in _iter_dirs(prod_root):
@@ -576,6 +590,9 @@ SOURCE_KEYS: tuple[str, ...] = (
     # freshness contract (2026-12-04 repair): newest run-shaped dir name
     # (complete or not) + the operator calendar (missing-session basis)
     "latest_discovered_run", "calendar_config",
+    # §6 (2026-12-07): every per-stamp production evidence record (one
+    # per real scheduler run) feeding the operational-quality block
+    "production_evidence_files",
 )
 
 
@@ -653,6 +670,7 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT,
             runs, run_dir.name if run_dir else None),
         "latest_discovered_run": discover_latest_run_name(runs),
         "calendar_config": repo / "configs" / "current_calendar.yaml",
+        "production_evidence_files": discover_production_evidence_files(runs),
     }
 
 
@@ -675,7 +693,7 @@ def read_json(path) -> tuple[object, str]:
     if not path.exists():
         return None, "MISSING"
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8-sig") as fh:
             return json.load(fh), "OK"
     except (OSError, ValueError) as exc:
         return {"_error": str(exc)}, "ERROR"
@@ -689,7 +707,7 @@ def read_jsonl(path) -> tuple[list[dict], str]:
         return [], "MISSING"
     try:
         rows: list[dict] = []
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8-sig") as fh:
             for line in fh:
                 line = line.strip()
                 if line:
@@ -708,7 +726,7 @@ def read_text(path) -> tuple[str, str]:
     if not path.exists():
         return "", "MISSING"
     try:
-        return path.read_text(encoding="utf-8"), "OK"
+        return path.read_text(encoding="utf-8-sig"), "OK"
     except (OSError, ValueError) as exc:
         return str(exc), "ERROR"
 
