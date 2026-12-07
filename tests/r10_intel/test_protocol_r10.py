@@ -12,9 +12,10 @@ import dataclasses
 
 import pytest
 
-from trading_lab.validation.protocol_r10 import (
+from trading_lab.intel.protocol_r10 import (
     GROUP_SPECS,
     INCREMENT_DEFINITION,
+    IncrementDefinition,
     ResearchGroup,
     GroupSpec,
 )
@@ -60,6 +61,3 @@ class TestIncrementDefinition:
         fields = {f.name for f in dataclasses.fields(IncrementDefinition)}
         assert "claim" not in fields
         assert "effectiveness" not in fields
-
-
-from trading_lab.validation.protocol_r10 import IncrementDefinition  # noqa: E402

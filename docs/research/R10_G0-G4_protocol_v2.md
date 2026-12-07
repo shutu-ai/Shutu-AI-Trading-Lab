@@ -1,6 +1,6 @@
 # R10 G0–G4 统一实验协议 v2(研究线)
 
-> Status: DRAFT v2 — 2026-12-07。数据接口见 `src/trading_lab/validation/protocol_r10.py`(frozen dataclasses)。前置版本纪律沿用 `validation/protocol.py`(协议哈希冻结、阈值先声明后执行、NOT_SETTABLE 驱动 INCONCLUSIVE)。
+> Status: DRAFT v2 — 2026-12-07。数据接口见 `src/trading_lab/intel/protocol_r10.py`(frozen dataclasses)。前置版本纪律沿用 `validation/protocol.py`(协议哈希冻结、阈值先声明后执行、NOT_SETTABLE 驱动 INCONCLUSIVE)。
 
 ## 1. 五组公平对照(T0-R1 P0-A 统一定义)
 

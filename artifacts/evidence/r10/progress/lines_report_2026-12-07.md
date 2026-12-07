@@ -36,7 +36,7 @@ P0-A/P0-B/P0-C/P1-D 全部修复 + 反例测试(详见 gate 文档表格)。
 
 ## 研究线(G0–G4)
 
-- **已交付**: 协议 v2 文档 + 冻结数据接口(`validation/protocol_r10.py`,9... 8 tests green);五组共享日线基准、G4−G3=LLM 独立增量、NO_INCREMENT/INCONCLUSIVE 一等公民、holdout 不可表达。
+- **已交付**: 协议 v2 文档 + 冻结数据接口(`intel/protocol_r10.py`(R10 接口置于 intel 平面,M3 身份范围冻结),9... 8 tests green);五组共享日线基准、G4−G3=LLM 独立增量、NO_INCREMENT/INCONCLUSIVE 一等公民、holdout 不可表达。
 - 后续: 实验注册时并入 YAML 协议注册表(协议哈希重算)。
 
 ## 生产轨
