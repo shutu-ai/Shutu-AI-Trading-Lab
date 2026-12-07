@@ -12,6 +12,6 @@
     {"step": "enable_task", "state_after": "Ready", "next_run_time": "2026-12-08 06:30:00 (+02:00, unchanged)", "last_task_result_note": "7 (stale 12-07 PARTIAL record; replaced by the 12-08 run)"}
   ],
   "auth_c_binding": {"stop_condition_5_status": "12-07 = 1st PARTIAL trading day; 12-08 runs the FIXED code at e3cb183 — chain broken before the 12-09 deadline", "vhost_disclosure": "host is the rider-approved PS7 absolute path; Store package-family path drift remains a disclosed residual risk (RECONCILIATION.md item 4)"},
-  "pending_operator_items": {"operational_log_enable": "requires elevated prompt: wevtutil set-log \"Microsoft-Windows-TaskScheduler/Operational\" /enabled:true (pure diagnostics; non-blocking)"},
+  "pending_operator_items": {"operational_log_enable": "DONE (2026-12-07, operator executed elevated `wevtutil set-log \"Microsoft-Windows-TaskScheduler/Operational\" /enabled:true`; session-side read-only verify enabled=true) — from the 2026-12-08 06:30 firing onward, per-event trigger evidence (TaskScheduler Operational events) is available alongside Task Info + run directories"},
   "sanitization_note": "SANITIZED ARCHIVAL COPY (2026-12-07): username elided in the execute path; untouched originals stay local (untracked)."
 }
