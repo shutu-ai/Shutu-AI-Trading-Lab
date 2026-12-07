@@ -120,13 +120,16 @@ def _analyses_block(result) -> str:
             "<li class='muted'>无登记</li>"
         unknowns = "".join(f"<li>{esc(u)}</li>" for u in a.unknowns) or \
             "<li class='muted'>无</li>"
+        discipline = (f"{a.dataset_class.value} · {a.run_mode.value} · "
+                      f"{a.evidence_grade.value}")
         cards.append(
             f"<div class='card'><h3>{esc(a.analysis_id)} · {esc(a.category.value)}"
             f"</h3>"
             f"<div class='chips'>{chip(a.impact_direction.value, 'ok')}"
             f"{chip(f'horizon {a.impact_horizon.value}', 'unk')}"
             f"{chip(f'confidence {a.confidence}', 'unk')}"
-            f"{chip(SIM_LABEL_CHIP, 'unk')}</div>"
+            f"{chip(SIM_LABEL_CHIP, 'unk')}"
+            f"{chip(discipline, 'unk')}</div>"
             f"<h4>事实 Facts</h4><ul>{facts}</ul>"
             f"<h4>推断 Inferences</h4><ul>{inferences}</ul>"
             f"<h4>依据 Rationale</h4><p>{esc(a.rationale)}</p>"

@@ -76,6 +76,9 @@ class TestAntiForgery:
         for section in ("事实 Facts", "推断 Inferences", "依据 Rationale",
                         "未知项 Unknowns"):
             assert section in page, section
+        # round-3 P0-2: source / mode / grade chip — never LIVE_FORWARD
+        assert "SIM_SYNTHETIC · OFFLINE_SIMULATION · SIM_DOCUMENTED" in page
+        assert "LIVE_FORWARD" not in page
 
     def test_empty_result_renders_honest_empty_states(self):
         page = render_market_intel_page(_empty_result(),

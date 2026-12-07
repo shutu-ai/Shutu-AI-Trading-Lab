@@ -7,7 +7,7 @@ import datetime as dt
 
 from apps.market_gateway.sim_stream import ScriptedEventStream
 from trading_lab.contracts.events import MarketBar
-from trading_lab.data.events_r10 import EventCategory
+from trading_lab.data.events_r10 import DatasetClass, EventCategory
 
 
 class TestDefaultScript:
@@ -26,6 +26,14 @@ class TestDefaultScript:
         stream = ScriptedEventStream.default_spy_qqq()
         for bar in stream.bars:
             assert bar.ts_available_utc >= bar.ts_event_utc
+
+    def test_fixture_events_are_sim_synthetic(self):
+        """Round-3 P0-2: a scripted fixture is SIM_SYNTHETIC — it never
+        labels itself LIVE_FORWARD."""
+        stream = ScriptedEventStream.default_spy_qqq()
+        assert stream.events
+        assert all(e.dataset_class is DatasetClass.SIM_SYNTHETIC
+                   for e in stream.events)
 
     def test_fixture_is_pure_in_memory(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)

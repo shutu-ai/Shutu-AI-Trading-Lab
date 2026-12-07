@@ -61,6 +61,8 @@ class TimeEvidence(StrEnum):
 class DatasetClass(StrEnum):
     HISTORICAL_REPLAY = "HISTORICAL_REPLAY"
     LIVE_FORWARD = "LIVE_FORWARD"
+    SIM_SYNTHETIC = "SIM_SYNTHETIC"   # synthetic fixture data: neither a
+    # replay of real history nor a live feed (round-3 P0-2)
 
 
 class EventCategory(StrEnum):

@@ -17,9 +17,11 @@ from trading_lab.data.events_r10 import DatasetClass, EventCategory
 from trading_lab.intel.schema import (
     AnalysisFact,
     AnalysisOutcome,
+    EvidenceGrade,
     EvidenceKind,
     ImpactDirection,
     ImpactHorizon,
+    RunMode,
 )
 
 NOW = dt.datetime(2026, 12, 4, 14, 33, 0, tzinfo=dt.timezone.utc)
@@ -45,7 +47,9 @@ def _record(**overrides) -> AnalysisOutcome:
         unknowns=("Term premium response",),
         aftermath_horizon_minutes=30,
         analysis_generated_at=NOW,
-        dataset_class=DatasetClass.LIVE_FORWARD,
+        dataset_class=DatasetClass.SIM_SYNTHETIC,
+        run_mode=RunMode.OFFLINE_SIMULATION,
+        evidence_grade=EvidenceGrade.SIM_DOCUMENTED,
         simulation_label="OFFLINE_SIMULATION",
         verdict_reasons=(),
         budget_row_id=1,
@@ -81,3 +85,23 @@ class TestSchemaDiscipline:
         for category in EventCategory:
             record = _record(category=category)
             assert record.category is category
+
+
+class TestSimulationRecordDiscipline:
+    """Round-3 P0-2: data source, run mode and evidence grade are
+    independent fields, and an offline-simulation record can never
+    label itself LIVE_FORWARD."""
+
+    def test_schema_carries_run_mode_and_evidence_grade(self):
+        assert "run_mode" in AnalysisOutcome.model_fields
+        assert "evidence_grade" in AnalysisOutcome.model_fields
+
+    def test_live_forward_record_refused(self):
+        with pytest.raises(ValidationError, match="SIM_RECORD_DISCIPLINE"):
+            _record(dataset_class=DatasetClass.LIVE_FORWARD)
+
+    def test_record_carries_distinct_source_mode_and_grade(self):
+        record = _record()
+        assert record.dataset_class is DatasetClass.SIM_SYNTHETIC
+        assert record.run_mode is RunMode.OFFLINE_SIMULATION
+        assert record.evidence_grade is EvidenceGrade.SIM_DOCUMENTED

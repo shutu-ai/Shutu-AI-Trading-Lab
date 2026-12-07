@@ -25,10 +25,11 @@ from trading_lab.data.bars_r10 import bar_key_of
 from trading_lab.intel.schema import (
     AnalysisFact,
     AnalysisOutcome,
-    DatasetClass,
+    EvidenceGrade,
     EvidenceKind,
     ImpactDirection,
     ImpactHorizon,
+    RunMode,
     SIMULATION_LABEL,
 )
 
@@ -104,7 +105,11 @@ class SimLLM:
             unknowns=unknowns,
             aftermath_horizon_minutes=30,
             analysis_generated_at=event.actual_available_at.value,
-            dataset_class=DatasetClass.LIVE_FORWARD,
+            # truthful source class derived from the event (the fixture
+            # is SIM_SYNTHETIC — never LIVE_FORWARD; round-3 P0-2)
+            dataset_class=event.dataset_class,
+            run_mode=RunMode.OFFLINE_SIMULATION,
+            evidence_grade=EvidenceGrade.SIM_DOCUMENTED,
             simulation_label=SIMULATION_LABEL,
             verdict_reasons=(),
             budget_row_id=0,   # stamped by the pipeline after reservation

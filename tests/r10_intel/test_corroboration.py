@@ -24,10 +24,12 @@ from trading_lab.intel.schema import (
     AnalysisFact,
     AnalysisOutcome,
     DatasetClass,
+    EvidenceGrade,
     EvidenceKind,
     EventCategory,
     ImpactDirection,
     ImpactHorizon,
+    RunMode,
     SIMULATION_LABEL,
 )
 
@@ -47,7 +49,9 @@ def _analysis(direction: ImpactDirection) -> AnalysisOutcome:
         impact_direction=direction, impact_targets=("SPY",),
         impact_horizon=ImpactHorizon.INTRADAY, confidence=0.4,
         contradicting_evidence=(), unknowns=(), aftermath_horizon_minutes=30,
-        analysis_generated_at=BASE, dataset_class=DatasetClass.LIVE_FORWARD,
+        analysis_generated_at=BASE, dataset_class=DatasetClass.SIM_SYNTHETIC,
+        run_mode=RunMode.OFFLINE_SIMULATION,
+        evidence_grade=EvidenceGrade.SIM_DOCUMENTED,
         simulation_label=SIMULATION_LABEL, verdict_reasons=(), budget_row_id=1,
     )
 
