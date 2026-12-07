@@ -12,9 +12,10 @@
 |---|---|---|---|
 | 1 | exit 1,1 失败 | `tests/realops/test_cockpit.py::test_readonly_and_independence_guarantees`:新 blocks 模块用 `from cockpit.page import` 违反 cockpit 扁平导入纪律(allowlist 禁 self-package import) | 改为兄弟模块导入 `from page import ...`;测试与入口脚本经 sys.path 注入 cockpit 目录;commit `fix(r10): cockpit flat-import convention` |
 | 2 | exit 1,2 失败 | `test_m3_r2_identity_*` ×2:M3-R2 code_hash 不再重算匹配——Task 17 的 `protocol_r10.py` 落在 `validation/**`(IDENTITY_PACKAGES 成员),污染身份范围 | **裁决**:迁至 `intel/protocol_r10.py`(0847761 先例:events_r10 置 data/ 而非 contracts/);身份测试恢复绿;commit `fix(r10): relocate protocol_r10 to intel plane` |
-| 3(最终) | **exit 0,0 失败** | — | — |
+| 3 | exit 0,0 失败 | — | 作为独立评审基线 |
+| 4(评审修复轮,最终) | **exit 0,0 失败** | 独立全分支评审 16 项发现:1 Critical(聚合 premature guard 写反)+ 5 Important(bar 可见性门/对照窗口边界/model_copy 绕过验证器/Fed "-0000" naive pubDate/空态 LATEST chip)全部 RED→GREEN 修复(commit `fix(r10): review pass`);10 项 Minor 如实暂缓 | 最终日志:`regression_final_run_2026-12-07.log`(本目录) |
 
-最终运行日志: `.superpowers/sdd/2026-12-07-r10-contract-closing/full_regression3.txt`(工作区暂存,评审后随工作区清理;结论已转录于此)。
+独立评审(raw findings)由 fresh-reviewer 子代理完成,结论已转录:硬约束全部核对干净(contracts 字节冻结、生产零写入、无第二真实账本、门状态诚实);缺陷集中于新 A/C线便利模块,契约核心(visibility-first effective_view、修订关系 fail-closed、传输门、DevStateRoot)被判定为 genuinely correct and well-tested。
 
 ## 冻结与历史证据核对(任务书 §3)
 
