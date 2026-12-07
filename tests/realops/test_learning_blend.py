@@ -503,6 +503,29 @@ class TestRunLearningShadow:
         assert aggregate["degradation_daily"] == {"skipped": True}
         assert not degradation_state.exists()
 
+    def test_challenger_receives_repo_root_by_default(
+            self, snapshot: Path, tmp_path: Path,
+            monkeypatch: pytest.MonkeyPatch):
+        """2026-12-07 production failure: the wrapper never passes
+        --repo-root, so run_challenger_evaluation received
+        ``repo_root=None`` and died on ``os.fspath(NoneType)`` —
+        masked only by the fail-soft handler, so every blend session's
+        challenger update silently failed. The script must default to
+        its own REPO_ROOT."""
+        import run_learning_shadow as rls
+        versions_path = tmp_path / "learning" / "versions.json"
+        _write_register(versions_path)
+        captured: dict[str, object] = {}
+        monkeypatch.setattr(
+            rls, "run_challenger_evaluation",
+            lambda **kw: (captured.update(kw),
+                          {"status": "INSUFFICIENT_DATA"})[1])
+        argv = self._argv(snapshot, tmp_path, versions_path)
+        argv += ["--skip-degradation"]
+        rls.main(argv)
+        assert captured.get("repo_root") == rls.REPO_ROOT
+        assert captured.get("today") == SNAPSHOT_LAST_SESSION
+
     def test_corrupt_register_is_infra_failure(
             self, snapshot: Path, tmp_path: Path):
         from run_learning_shadow import main
