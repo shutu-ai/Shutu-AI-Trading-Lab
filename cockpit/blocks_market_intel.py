@@ -14,7 +14,12 @@ Anti-forgery discipline (反伪造):
 - an empty run renders NOT_STARTED/EMPTY chips — never fabricated rows;
 - transmission refusals render with their full reason list;
 - analysis fields (facts / inferences / rationale / unknowns / …) render
-  as distinct labeled sections, mirroring the schema separation.
+  as distinct labeled sections, mirroring the schema separation;
+- aftermath rows label their BASELINE convention (final = first
+  post-event bar's open) and the price-path cards label theirs (last
+  pre-event close) — two different baselines, both named (review
+  finding 9);
+- price-path charts are LOCAL inline SVG (no external chart assets).
 """
 
 from __future__ import annotations
@@ -191,7 +196,9 @@ def _aftermath_block(result) -> str:
         rows = [["EMPTY", "", "", "NOT_STARTED", "—"]]
     body = table(["event", "asset", "horizon", "window",
                   "aftermath move (final only when COMPLETE)"], rows)
-    return f'<section><h2>事件后效跟踪 Aftermath</h2>{body}</section>'
+    note = ('<div class="muted">基线口径: final/move-so-far 以<b>首根事后 bar 开盘</b>'
+            "为基线;价格路径卡的 baseline 是<b>事前收盘</b>——两个口径,均已标注。</div>")
+    return (f'<section><h2>事件后效跟踪 Aftermath</h2>{body}{note}</section>')
 
 
 def _price_chart_svg(series) -> str:
@@ -232,7 +239,7 @@ def _price_paths_block(result) -> str:
         svg = _price_chart_svg(s)
         cards.append(
             f"<div class='card'><h3>{esc(s['event_id'])} · {esc(s['asset'])}"
-            f"</h3><p class='muted'>baseline {esc(s['baseline_close'])} · "
+            f"</h3><p class='muted'>事前收盘基线 baseline {esc(s['baseline_close'])} · "
             f"窗口 {esc(s['status'])}</p>{svg}</div>")
     return ('<section><h2>价格路径 Price paths (OFFLINE_SIMULATION)</h2>'
             + "".join(cards) + "</section>")

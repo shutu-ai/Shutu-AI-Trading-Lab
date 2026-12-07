@@ -187,9 +187,13 @@ class ScriptedEventStream:
         - the last pre-event minute (14:31) closes at SPY 600.25 /
           QQQ 520.10 — the unambiguous pre-event baseline;
         - SPY then declines 0.10/min (BEARISH sim prediction AGREEs on
-          SPY; final move -50.0 bps at the 15:01 bar that closes inside
-          the horizon end 15:02:02) while QQQ rises 0.05/min (+27.9 bps
+          SPY; the aftermath convention measures from the first
+          post-event bar's OPEN: final -45.8 bps at the 15:01 bar that
+          closes inside the horizon) while QQQ rises 0.05/min (+30.8 bps
           BULLISH — CONTRADICT): per-asset separation by construction;
+        - fed-0001 is available exactly at 14:32:00 (slot-aligned); the
+          aftermath completeness rule quantizes to minute slots, so
+          second-precision events complete identically (review finding 1);
         - fed-0002 (MACRO, 15:05:06) never completes its 30m window
           inside the data: PENDING with move-so-far only;
         - geo-0001 stays transmission-refused.

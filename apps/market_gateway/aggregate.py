@@ -85,8 +85,10 @@ def aggregate(bars: tuple[MarketBar, ...], *,
     expected_count = step // dt.timedelta(minutes=1)
     for floor in sorted(buckets):
         members = sorted(buckets[floor], key=lambda b: b.ts_event_utc)
-        if len(members) != expected_count:
+        if len({b.ts_event_utc for b in members}) != expected_count:
             continue   # incomplete bucket: emit nothing, never fabricate
+            # (review finding 13: a DUPLICATED slot is still a gap —
+            # member COUNT alone would emit a bucket missing a minute)
         first, last = members[0], members[-1]
         agg = MarketBar(
             asset_id=first.asset_id,

@@ -291,6 +291,21 @@ class EventStore:
                 self._index(event)
                 if event.revision_of is not None:
                     self._superseded_by[event.revision_of] = event.event_id
+        # P0-3 holds on OPEN too (review finding 4): a stored revision
+        # available before its target is chain-valid but PIT-invalid —
+        # pre-fix append could write one, so loading re-validates the
+        # invariant instead of rebuilding the corruption silently.
+        for line in self._lines:
+            e = line.event
+            if e.revision_of is None:
+                continue
+            target = self._by_id.get(e.revision_of)
+            if target is not None and (e.actual_available_at.value
+                                       < target.actual_available_at.value):
+                raise EventStoreError(
+                    f"revision {e.event_id} available before its target "
+                    f"{e.revision_of} — store file violates the revision "
+                    "availability invariant; refusing to load")
         if self._refusal_path.exists():
             with self._refusal_path.open("r", encoding="utf-8") as fh:
                 for line_text in fh:

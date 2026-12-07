@@ -73,19 +73,22 @@ def cross_validate(analysis: AnalysisOutcome, post_bars: tuple[MarketBar, ...], 
                    baseline_close: Decimal,
                    window_end: dt.datetime | None = None) -> CorroborationRecord:
     """Compare the analysis's predicted direction with the realized
-    direction over the admitted post-event bars. ``window_end`` bounds
-    the window: bars closing after it are EXCLUDED, so ``window_minutes``
-    always describes the data actually used."""
+    direction over the ADMITTED post-event bars. ``window_end`` bounds
+    the window: bars closing after it are EXCLUDED, and ``window_minutes``
+    reports the minutes actually COVERED by admitted bars (review
+    finding 5) — a verdict on partial data names its own span and never
+    dresses up as the full horizon."""
     if window_end is not None:
         post_bars = tuple(
             b for b in post_bars if bar_close_utc(b) <= window_end)
-    window_minutes = analysis.aftermath_horizon_minutes
+    horizon_minutes = analysis.aftermath_horizon_minutes
+    covered_minutes = len({b.ts_event_utc for b in post_bars})
     if not post_bars:
         return CorroborationRecord(
             event_id=analysis.event_id, analysis_id=analysis.analysis_id,
             predicted=analysis.impact_direction,
             realized_direction=ImpactDirection.UNCERTAIN,
-            agreement=Agreement.INCONCLUSIVE, window_minutes=window_minutes,
+            agreement=Agreement.INCONCLUSIVE, window_minutes=0,
             note="No admitted post-event bars: zero-denominator, INCONCLUSIVE.")
     realized = realized_direction_of(post_bars, baseline_close=baseline_close)
     if analysis.impact_direction in (ImpactDirection.UNCERTAIN,):
@@ -93,16 +96,18 @@ def cross_validate(analysis: AnalysisOutcome, post_bars: tuple[MarketBar, ...], 
         note = "Prediction was UNCERTAIN: no agreement judgment is possible."
     elif analysis.impact_direction == realized:
         agreement = Agreement.AGREE
-        note = (f"Direction correlation AGREE over {window_minutes}min window "
-                f"(correlation is not causation).")
+        note = (f"Direction correlation AGREE over {covered_minutes}min of "
+                f"covered data (horizon {horizon_minutes}min; correlation "
+                f"is not causation).")
     else:
         agreement = Agreement.CONTRADICT
-        note = (f"Direction correlation CONTRADICT over {window_minutes}min "
-                f"window (correlation is not causation).")
+        note = (f"Direction correlation CONTRADICT over {covered_minutes}min "
+                f"of covered data (horizon {horizon_minutes}min; "
+                "correlation is not causation).")
     return CorroborationRecord(
         event_id=analysis.event_id, analysis_id=analysis.analysis_id,
         predicted=analysis.impact_direction, realized_direction=realized,
-        agreement=agreement, window_minutes=window_minutes, note=note)
+        agreement=agreement, window_minutes=covered_minutes, note=note)
 
 
 class AftermathStatus(StrEnum):
@@ -127,20 +132,45 @@ class AftermathRecord:
     asset: str = ""
 
 
+def _slot_coverage(post_bars: tuple[MarketBar, ...], *,
+                   window_start: dt.datetime,
+                   horizon_end: dt.datetime) -> tuple[bool, int]:
+    """Strict slot-level coverage of the aftermath window (review
+    findings 1+2): every 1m slot in
+    ``[floor(window_start), floor(horizon_end))`` must be covered by an
+    admitted bar whose interval spans it (``ts_event_utc <= slot <
+    close``) — leading gaps, middle gaps and trailing shortfalls all
+    keep the window incomplete. Second-precision availability quantizes
+    down to minute slots (a bar closing at/after ``floor(horizon_end)``
+    suffices), so COMPLETE is reachable for any event, not only :00
+    stamps. Returns ``(complete, n_slots)``."""
+    slot0 = window_start.replace(second=0, microsecond=0)
+    end_floor = horizon_end.replace(second=0, microsecond=0)
+    if end_floor <= slot0:
+        return False, 0
+    n_slots = int((end_floor - slot0).total_seconds() // 60)
+    for k in range(n_slots):
+        slot = slot0 + dt.timedelta(minutes=k)
+        if not any(b.ts_event_utc <= slot < bar_close_utc(b)
+                   for b in post_bars):
+            return False, n_slots
+    return True, n_slots
+
+
 def track_aftermath(event: MarketEvent, post_bars: tuple[MarketBar, ...], *,
                     horizon_minutes: int,
                     window_end: dt.datetime | None = None) -> AftermathRecord:
     """Honest aftermath state for the event's window: move-so-far from the
     first post-event bar's open to the last bar's close, and whether the
-    admitted bars actually COVER the requested horizon. ``window_end``
-    bounds both the move computation and the completeness check (bars
-    closing after it are excluded — they are not evidence for this
-    window).
+    admitted bars actually COVER the window (slot-level, ``_slot_coverage``
+    — with or without an explicit ``window_end`` the same rule applies).
 
     Round-3 P1-3: PENDING and complete-window results are strictly
     separated — ``final_move_bps`` is populated ONLY when the admitted
-    bars cover the horizon; a partial window keeps ``move_so_far_bps``
-    for observability but its final result stays None."""
+    bars cover every slot of the window; a partial window keeps
+    ``move_so_far_bps`` for observability but its final result stays
+    None (review findings 1+2: second-precision events still complete;
+    leading gaps never do)."""
     if window_end is not None:
         post_bars = tuple(
             b for b in post_bars if bar_close_utc(b) <= window_end)
@@ -149,13 +179,13 @@ def track_aftermath(event: MarketEvent, post_bars: tuple[MarketBar, ...], *,
                                horizon_minutes=horizon_minutes,
                                status=AftermathStatus.PENDING,
                                move_so_far_bps=None, final_move_bps=None)
-    baseline = post_bars[0].open
-    move = _bps(baseline, post_bars[-1].close)
     window_start = event.actual_available_at.value
     horizon_end = (window_end if window_end is not None
                    else window_start + dt.timedelta(minutes=horizon_minutes))
-    last_covered = post_bars[-1].ts_event_utc + dt.timedelta(minutes=1)
-    complete = last_covered >= horizon_end
+    complete, _n_slots = _slot_coverage(post_bars, window_start=window_start,
+                                        horizon_end=horizon_end)
+    baseline = post_bars[0].open
+    move = _bps(baseline, post_bars[-1].close)
     return AftermathRecord(
         event_id=event.event_id, horizon_minutes=horizon_minutes,
         status=(AftermathStatus.COMPLETE if complete

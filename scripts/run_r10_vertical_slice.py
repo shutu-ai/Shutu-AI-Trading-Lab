@@ -62,6 +62,12 @@ def main() -> int:
     print(BANNER)
     slice_stream = (ScriptedEventStream.full_aftermath_window()
                     if args.scenario == "full-window" else None)
+    if slice_stream is not None:
+        # per-scenario state root (review finding 3): the two fixtures
+        # reuse event ids with DIFFERENT content — sharing the default
+        # run's store would silently swallow them as DUPLICATEs of stale
+        # lines (wrong availability times). Same containment rules apply.
+        root = DevStateRoot.bind(root.root / "full_window")
     result = run_vertical_slice(root=root, stream=slice_stream,
                                 dashboard_renderer=render_market_intel_page)
     print(f"state root        : {root.root}")

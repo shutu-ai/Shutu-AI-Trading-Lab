@@ -128,6 +128,39 @@ class TestSliceEndToEnd:
         else:
             assert "OUTSIDE_DEV_TREE" in out
 
+    def test_full_window_scenario_isolated_from_default_state(self, tmp_path):
+        """Review finding 3: the two fixtures reuse event ids with
+        different content — the full-window run must use its own state
+        root; sharing the default run's store would silently DUPLICATE
+        stale lines and degrade every aftermath to PENDING."""
+        import shutil
+        state = (Path(__file__).resolve().parents[2] / "artifacts"
+                 / "r10_state" / "scenario_isolation_test")
+        env = dict(os.environ)
+        env["SHUTU_R10_STATE_ROOT"] = str(state)
+        env.pop("PYTEST_CURRENT_TEST", None)
+        try:
+            first = subprocess.run(
+                [sys.executable, str(REPO_ENTRY)], env=env,
+                capture_output=True, encoding="utf-8", errors="replace",
+                timeout=180, cwd=str(tmp_path))
+            assert first.returncode == 0, first.stdout + first.stderr
+            second = subprocess.run(
+                [sys.executable, str(REPO_ENTRY), "--scenario", "full-window"],
+                env=env, capture_output=True, encoding="utf-8",
+                errors="replace", timeout=180, cwd=str(tmp_path))
+            assert second.returncode == 0, second.stdout + second.stderr
+            # the discriminating invariant: the full-window run ingests
+            # its OWN three events fresh — a shared store would swallow
+            # fed-0001/geo-0001 as DUPLICATEs of the default run's
+            # different-content lines (stale availability times)
+            assert "events ingested   : 3" in second.stdout, (
+                "full-window run degraded by shared state: "
+                + second.stdout[-2000:])
+            assert "COMPLETE" in second.stdout
+        finally:
+            shutil.rmtree(state, ignore_errors=True)
+
 
 def _bar(minute: int, *, close: Decimal = Decimal("600.25"),
          premature: bool = False, interval: str = "1m",
@@ -235,6 +268,8 @@ class TestFullWindowFixture:
             assert payload["evidence_grade"] == "SIM_DOCUMENTED"
 
     def test_dashboard_matches_raw_evidence(self, tmp_path):
+        cockpit_dir = Path(__file__).resolve().parents[2] / "cockpit"
+        sys.path.insert(0, str(cockpit_dir))   # flat module dir (order-safe)
         from cockpit.blocks_market_intel import render_market_intel_page
         root, result = self._run(tmp_path,
                                  renderer=render_market_intel_page)

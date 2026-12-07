@@ -10,6 +10,7 @@ import pytest
 
 from trading_lab.data.event_store import EventStore, EventStoreError, IngestStatus
 from trading_lab.data.events_r10 import ConflictState
+from trading_lab.security.canonical import canonical_json_bytes, sha256_hex
 
 from .conftest import BASE, build_activation, build_event, vts
 
@@ -157,3 +158,34 @@ class TestIntegrityAndQueries:
 
 def build_event_shifted(seconds: int) -> dt.datetime:
     return BASE + dt.timedelta(seconds=seconds)
+
+
+class TestLoadTimeRevisionValidation:
+    """Review finding 4: the P0-3 availability invariant holds on OPEN —
+    a chain-valid store line written by pre-fix code must fail closed
+    instead of rebuilding the PIT corruption."""
+
+    def test_store_with_revision_before_target_refuses_to_load(
+            self, tmp_path, event_factory):
+        path = tmp_path / "events.jsonl"
+        store = EventStore(path)
+        store.register_activation(build_activation())
+        store.append(event_factory())   # evt-0001 available BASE+2s
+        rev = build_event(
+            event_id="evt-0001-rev1", revision_of="evt-0001",
+            content_fingerprint="b" * 64,
+            first_observed_at=vts(BASE),
+            ingested_at=vts(BASE + dt.timedelta(seconds=1)),
+            actual_available_at=vts(BASE + dt.timedelta(seconds=1)))
+        lines = store.path.read_text(encoding="utf-8").splitlines()
+        prev = json.loads(lines[-1])["digest"]
+        event_dict = json.loads(rev.model_dump_json())
+        body = {"prev": prev, "event": event_dict}
+        line = {"prev": prev,
+                "digest": sha256_hex(canonical_json_bytes(body)),
+                "event": event_dict}
+        with store.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line, sort_keys=True,
+                                separators=(",", ":")) + "\n")
+        with pytest.raises(EventStoreError, match="available before its target"):
+            EventStore(path)

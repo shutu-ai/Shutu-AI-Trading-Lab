@@ -110,6 +110,17 @@ class TestAggregation:
         with pytest.raises(BarSemanticsError, match="MIXED_ASSETS"):
             aggregate(tuple(bars), to_interval="5m")
 
+    def test_duplicate_slot_bucket_not_fabricated(self):
+        """Review finding 13: five bars with a DUPLICATED slot are not a
+        complete bucket — 14:32 is missing and a duplicate never fills
+        it (completeness over fabrication, as the module docstring
+        promises)."""
+        bars = _full_five_minutes()
+        dup = _minute_bar(1, Decimal("600.20"))   # same slot as bars[1]
+        out = aggregate(tuple(bars[:2] + [dup, bars[3], bars[4]]),
+                        to_interval="5m")
+        assert out == ()
+
     def test_source_digest_is_content_stable(self):
         bars = _full_five_minutes()
         a = aggregate(tuple(bars), to_interval="5m")[0]
