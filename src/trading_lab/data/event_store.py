@@ -144,14 +144,26 @@ class EventStore:
     def effective_view(self, asof_utc: dt.datetime) -> tuple[MarketEvent, ...]:
         """Latest non-superseded events actually available at ``asof_utc``
         (strict <=), ordered by actual availability then id. This is the
-        PIT research boundary: nothing available later is ever visible."""
+        PIT research boundary: nothing available later is ever visible.
+
+        Visibility-first revision resolution (T0-R2 P0-A): the visible
+        set is selected FIRST (``actual_available_at <= asof``), and an
+        event is superseded at ``asof`` only when the revision replacing
+        it is ITSELF visible. A revision that has not yet become
+        available never hides its original — historical views keep
+        showing the version that was actually available then."""
         visible = [
             line.event for line in self._lines
-            if line.event.event_id not in self._superseded_by
-            and line.event.actual_available_at.value <= asof_utc
+            if line.event.actual_available_at.value <= asof_utc
         ]
-        visible.sort(key=lambda e: (e.actual_available_at.value, e.event_id))
-        return tuple(visible)
+        superseded_at_asof = {
+            e.revision_of for e in visible if e.revision_of is not None
+        }
+        effective = [
+            e for e in visible if e.event_id not in superseded_at_asof
+        ]
+        effective.sort(key=lambda e: (e.actual_available_at.value, e.event_id))
+        return tuple(effective)
 
     def conflicts_for_group(self, dedup_group_id: str) -> tuple[MarketEvent, ...]:
         return tuple(
