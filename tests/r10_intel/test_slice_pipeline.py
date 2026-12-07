@@ -76,12 +76,12 @@ class TestSliceEndToEnd:
         # corroboration + aftermath ran for the analyzed event, per asset
         assert len(result.corroborations) >= 1
         assert len(result.aftermaths) >= 1
-        assert result.aftermaths[0].window_complete in (True, False)   # honest either way
+        assert result.aftermaths[0].status.value in ("PENDING", "COMPLETE")
         # per-asset sanity: cross-asset mixing produced nonsense like
         # 1543 bps (QQQ baseline vs SPY close); synthetic moves are small
         for aftermath in result.aftermaths:
-            if aftermath.realized_move_bps is not None:
-                assert abs(aftermath.realized_move_bps) < 200, (
+            if aftermath.move_so_far_bps is not None:
+                assert abs(aftermath.move_so_far_bps) < 200, (
                     f"cross-asset contamination: {aftermath}")
         # evidence registered per stage with verifiable digests
         assert len(result.evidence) >= 5

@@ -2,8 +2,9 @@
 
 Correlation language only (never causation, per non-goals §11); zero-
 denominator windows are INCONCLUSIVE with real_move=None, and a window
-that the sim bars don't yet cover reports window_complete=False — the
-aftermath stays PENDING instead of being fabricated.
+that the sim bars don't yet cover reports status=PENDING with
+final_move_bps=None — the aftermath stays PENDING instead of being
+fabricated.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from apps.market_gateway.sim_stream import ScriptedEventStream
 from trading_lab.contracts.enums import AdjustmentKind
 from trading_lab.contracts.events import MarketBar
 from trading_lab.intel.corroboration import (
+    AftermathStatus,
     Agreement,
     cross_validate,
     realized_direction_of,
@@ -138,34 +140,39 @@ class TestCrossValidation:
         far = _bar(60, Decimal("599.00"))    # would drag it negative
         record = track_aftermath(fed, (near, far), horizon_minutes=30,
                                  window_end=window_end)
-        assert record.realized_move_bps == Decimal("8.3")
+        assert record.move_so_far_bps == Decimal("8.3")
 
 
 class TestAftermath:
-    def test_bps_math_pinned(self):
-        # 600 -> 601.5 is +25 bps; the fed event's window starts at its
-        # actual_available (14:32:02), horizon 1min: the bar closing 14:34
-        # covers it
+    """Round-3 P1-3: PENDING and complete windows are strictly separated.
+    move-so-far is kept for observability, but ONLY ``final_move_bps``
+    may enter research evaluation as the aftermath outcome — it is
+    non-None if and only if the status is COMPLETE."""
+
+    def test_complete_window_yields_final(self):
         fed = next(e for e in ScriptedEventStream.default_spy_qqq().events
                    if e.event_id == "fed-0001")
         record = track_aftermath(fed, (_bar(0, Decimal("601.50")),),
                                  horizon_minutes=1)
-        assert record.realized_move_bps == Decimal("25.0")
-        assert record.window_complete is True
+        assert record.status is AftermathStatus.COMPLETE
+        assert record.final_move_bps == Decimal("25.0")
+        assert record.move_so_far_bps == Decimal("25.0")
 
-    def test_incomplete_window_reports_pending(self):
-        fed = next(e for e in ScriptedEventStream.default_spy_qqq().events
-                   if e.event_id == "fed-0001")
-        record = track_aftermath(fed, (), horizon_minutes=30)
-        assert record.realized_move_bps is None
-        assert record.window_complete is False
-
-    def test_short_window_reports_pending_with_move(self):
-        """Bars exist but don't cover the horizon: move so far is honest,
-        completeness is False (PENDING, not fabricated)."""
+    def test_pending_window_final_is_none(self):
+        """Bars exist but don't cover the horizon: move-so-far is honest,
+        yet the FINAL result is None — PENDING is never a result."""
         fed = next(e for e in ScriptedEventStream.default_spy_qqq().events
                    if e.event_id == "fed-0001")
         record = track_aftermath(fed, (_bar(0, Decimal("600.50")),),
                                  horizon_minutes=30)
-        assert record.window_complete is False
-        assert record.realized_move_bps is not None
+        assert record.status is AftermathStatus.PENDING
+        assert record.move_so_far_bps is not None
+        assert record.final_move_bps is None
+
+    def test_empty_window_pending(self):
+        fed = next(e for e in ScriptedEventStream.default_spy_qqq().events
+                   if e.event_id == "fed-0001")
+        record = track_aftermath(fed, (), horizon_minutes=30)
+        assert record.status is AftermathStatus.PENDING
+        assert record.move_so_far_bps is None
+        assert record.final_move_bps is None

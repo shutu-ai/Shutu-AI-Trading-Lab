@@ -71,8 +71,10 @@ def main() -> int:
               f"({corroboration.note})")
     print(f"aftermaths        : {len(result.aftermaths)}")
     for aftermath in result.aftermaths:
-        print(f"  - {aftermath.event_id}: complete={aftermath.window_complete} "
-              f"move_bps={aftermath.realized_move_bps}")
+        print(f"  - {aftermath.event_id} [{aftermath.asset}]: "
+              f"{aftermath.status.value} "
+              f"move_so_far={aftermath.move_so_far_bps} "
+              f"final={aftermath.final_move_bps}")
     print(f"sim budget occupied: ${result.budget_occupied_usd}")
     print(f"evidence records  : {len(result.evidence)}")
     for receipt in result.evidence:

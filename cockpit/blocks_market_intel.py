@@ -171,14 +171,22 @@ def _corroboration_block(result) -> str:
 
 
 def _aftermath_block(result) -> str:
-    rows = [[
-        a.event_id, a.asset, f"{a.horizon_minutes} min",
-        "PENDING (窗口未覆盖)" if not a.window_complete else "complete",
-        "—" if a.realized_move_bps is None else f"{a.realized_move_bps} bps",
-    ] for a in result.aftermaths]
+    """Round-3 P1-3: PENDING windows show move-so-far explicitly labeled
+    non-final; only COMPLETE windows render a final aftermath move."""
+    rows = []
+    for a in result.aftermaths:
+        if a.status.value == "COMPLETE":
+            move = "—" if a.final_move_bps is None else \
+                f"{a.final_move_bps} bps (final)"
+        else:
+            move = "—" if a.move_so_far_bps is None else \
+                f"{a.move_so_far_bps} bps (move so far — 非最终)"
+        rows.append([a.event_id, a.asset, f"{a.horizon_minutes} min",
+                     a.status.value, move])
     if not rows:
         rows = [["EMPTY", "", "", "NOT_STARTED", "—"]]
-    body = table(["event", "asset", "horizon", "window", "realized move"], rows)
+    body = table(["event", "asset", "horizon", "window",
+                  "aftermath move (final only when COMPLETE)"], rows)
     return f'<section><h2>事件后效跟踪 Aftermath</h2>{body}</section>'
 
 

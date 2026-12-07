@@ -4,7 +4,8 @@ Correlation language ONLY — agreement between a simulated prediction and
 realized (simulated) price action is evidence of consistency, never a
 causal claim (non-goals §11). Zero-denominator windows are INCONCLUSIVE,
 not 0%; a horizon the sim bars don't yet cover stays PENDING
-(window_complete=False) instead of being extrapolated.
+(status=PENDING, final_move_bps=None) instead of being extrapolated —
+only a COMPLETE window yields a final aftermath result (round-3 P1-3).
 """
 
 from __future__ import annotations
@@ -20,8 +21,9 @@ from trading_lab.data.events_r10 import MarketEvent
 from trading_lab.intel.schema import AnalysisOutcome, ImpactDirection
 
 __all__ = [
-    "Agreement",
     "AftermathRecord",
+    "AftermathStatus",
+    "Agreement",
     "CorroborationRecord",
     "cross_validate",
     "realized_direction_of",
@@ -103,12 +105,25 @@ def cross_validate(analysis: AnalysisOutcome, post_bars: tuple[MarketBar, ...], 
         agreement=agreement, window_minutes=window_minutes, note=note)
 
 
+class AftermathStatus(StrEnum):
+    """Round-3 P1-3: the aftermath outcome is either a COMPLETE-window
+    result or PENDING — never a partial window passing as a result."""
+
+    PENDING = "PENDING"
+    COMPLETE = "COMPLETE"
+
+
 @dataclass(frozen=True)
 class AftermathRecord:
     event_id: str
     horizon_minutes: int
-    realized_move_bps: Decimal | None   # None while the window is empty
-    window_complete: bool
+    status: AftermathStatus
+    #: honest partial observation while the window is open — observable,
+    #: but NEVER the final aftermath metric (None with no bars at all)
+    move_so_far_bps: Decimal | None
+    #: the aftermath outcome for research evaluation; non-None if and
+    #: only if status is COMPLETE (round-3 P1-3)
+    final_move_bps: Decimal | None
     asset: str = ""
 
 
@@ -120,20 +135,30 @@ def track_aftermath(event: MarketEvent, post_bars: tuple[MarketBar, ...], *,
     admitted bars actually COVER the requested horizon. ``window_end``
     bounds both the move computation and the completeness check (bars
     closing after it are excluded — they are not evidence for this
-    window)."""
+    window).
+
+    Round-3 P1-3: PENDING and complete-window results are strictly
+    separated — ``final_move_bps`` is populated ONLY when the admitted
+    bars cover the horizon; a partial window keeps ``move_so_far_bps``
+    for observability but its final result stays None."""
     if window_end is not None:
         post_bars = tuple(
             b for b in post_bars if bar_close_utc(b) <= window_end)
     if not post_bars:
         return AftermathRecord(event_id=event.event_id,
                                horizon_minutes=horizon_minutes,
-                               realized_move_bps=None, window_complete=False)
+                               status=AftermathStatus.PENDING,
+                               move_so_far_bps=None, final_move_bps=None)
     baseline = post_bars[0].open
     move = _bps(baseline, post_bars[-1].close)
     window_start = event.actual_available_at.value
     horizon_end = (window_end if window_end is not None
                    else window_start + dt.timedelta(minutes=horizon_minutes))
     last_covered = post_bars[-1].ts_event_utc + dt.timedelta(minutes=1)
+    complete = last_covered >= horizon_end
     return AftermathRecord(
         event_id=event.event_id, horizon_minutes=horizon_minutes,
-        realized_move_bps=move, window_complete=last_covered >= horizon_end)
+        status=(AftermathStatus.COMPLETE if complete
+                else AftermathStatus.PENDING),
+        move_so_far_bps=move,
+        final_move_bps=move if complete else None)
