@@ -137,13 +137,31 @@ GATEWAY_FORBIDDEN_ROOTS = (
     "smtplib",
     "telnetlib",
     "xmlrpc",
-    # third-party network / broker SDKs: stdlib-only collector
+    # third-party network / broker SDKs: stdlib-only collector — EXCEPT
+    # the registered real data-stream SDK root below (R10 round-3,
+    # directive 2026-12-08 §2: 完成真实SDK工厂，必须使用实际锁定的
+    # alpaca-py 0.45.0 验证SDK接口，而不是仅依据自定义mock接口).
     "requests",
     "websockets",
     "aiohttp",
     "httpx",
     "alpaca",
 )
+
+# REGISTERED gateway-plane SDK exception (architecture rule 5: 用途/许可证/
+# 替代方案 recorded here):
+#   用途: the REAL alpaca-py DATA-STREAM SDK for the AUTH-A-RT Batch-1 IEX
+#        minute-bar WebSocket (real factory + async bridge) — the directive
+#        explicitly mandates verifying against the actual locked 0.45.0
+#        SDK, not custom mocks.
+#   许可证: Apache-2.0 (alpaca-py 0.45.0, verified from installed metadata).
+#   替代方案: a raw ``websockets`` client was rejected — it would
+#        reimplement vendor auth/reconnect/heartbeat on exactly the
+#        component the directive names as the real-run blocker, with a
+#        larger defect surface and no vendor support.
+# Scope: DATA plane only (alpaca.data.*) — alpaca.broker / alpaca.trade
+# stay FORBIDDEN (the trading prohibition is structural, not config).
+GATEWAY_SDK_ALLOWED_ROOTS = ("alpaca.data",)
 
 # M2 plane rules (task §8): each package additionally forbids importing its
 # sibling planes directly — decisions/broker access flow one way only.
@@ -325,13 +343,35 @@ def check_daemon_file(path: Path) -> list[str]:
                       extra_roots=DAEMON_FORBIDDEN_ROOTS)
 
 
+def _violation_module(violation: str) -> str | None:
+    """Extract the imported module from a violation line: ImportFrom
+    violations end with ``(module)``; Import violations end with
+    ``import module``."""
+    if violation.endswith(")"):
+        return violation[violation.rfind("(") + 1:-1]
+    marker = ": import "
+    idx = violation.rfind(marker)
+    return violation[idx + len(marker):] if idx >= 0 else None
+
+
 def check_gateway_file(path: Path) -> list[str]:
     """The S8 gateway plane rule set (see GATEWAY_FORBIDDEN_ROOTS). Same
     package-boundary semantics as the other planes; urllib is the ONLY
     permitted network root (the guarded client), socket/ssl/http.* and
-    every third-party SDK stay banned."""
-    return check_file(path, package=GATEWAY_PACKAGE_NAME,
-                      extra_roots=GATEWAY_FORBIDDEN_ROOTS)
+    every third-party SDK stay banned — EXCEPT the registered data-plane
+    SDK roots (GATEWAY_SDK_ALLOWED_ROOTS): the real alpaca.data.* stream
+    SDK. Broker/trade SDK subtrees stay forbidden (trading prohibition)."""
+    violations = check_file(path, package=GATEWAY_PACKAGE_NAME,
+                            extra_roots=GATEWAY_FORBIDDEN_ROOTS)
+    allowed = GATEWAY_SDK_ALLOWED_ROOTS
+
+    def _allowed_module(module: str | None) -> bool:
+        return module is not None and any(
+            module == root or module.startswith(root + ".")
+            for root in allowed)
+
+    return [v for v in violations
+            if not _allowed_module(_violation_module(v))]
 
 
 def main() -> int:
