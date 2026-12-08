@@ -129,19 +129,20 @@ class ReconnectingStream:
         clock: Callable[[], dt.datetime],
         sleep: Callable[[float], None],
         rng_backoff: Callable[[], float] | None = None,
+        pump: Callable[[StreamMessage], None] | None = None,
     ) -> None:
         self._config = config
         self._factory = factory
         self._clock = clock
         self._sleep = sleep
         self._rng_backoff = rng_backoff or (lambda: 0.0)
+        self._pump: Callable[[StreamMessage], None] | None = pump
         self._stats = _MutableStats()
         self._state = StreamState.DISCONNECTED
         self._transport: StreamTransport | None = None
         self._connect_started: dt.datetime | None = None
         self._reconnects_used = 0
         self._backoff_step = 0
-        self._pump: Callable[[StreamMessage], None] | None = None
 
     # -- public surface --------------------------------------------------------
 

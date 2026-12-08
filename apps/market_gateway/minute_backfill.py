@@ -283,7 +283,7 @@ def backfill_session(store: MinuteBarStore, client: MinuteBackfillClient,
         spent_before = client.requests_spent
         fetch = _fetch_with_one_retry(client, symbol=symbol, session=session,
                                       received_at_utc=received_at_utc)
-        total_requests = client.requests_spent - spent_before
+        total_requests += client.requests_spent - spent_before
         for row in fetch.rows:
             slot = dt.datetime.fromisoformat(
                 str(row["t"]).replace("Z", "+00:00"))
