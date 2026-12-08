@@ -6,17 +6,24 @@ Availability honesty: every bar carries ``ts_available_utc = received_at``
 admission layer (``bars_r10``) then decides visibility, so premature or
 future-stamped frames are audited but never enter a history view, and
 watermarks advance only on bars complete at receipt (the checkpoint
-never records a minute we could not actually use).
+never records a minute we could not actually use) and never move
+backwards (a delayed older bar cannot rewind recovery).
 
-Decimal canonicalization: vendor precision churn ("12500" vs
-"12500.0") must fingerprint identically — economics, not spelling,
-decide duplicate vs revision.
+Duplicate vs revision is decided on ECONOMIC identity — asset, minute,
+OHLCV — never on the availability fact: a reconnect re-delivering the
+same bar minutes later is a DUPLICATE (the original delivery already
+carries the honest availability), while changed economics is a REVISED
+slot. Vendor precision churn ("12500" vs "12500.0", "-0.0" vs "0")
+fingerprints identically. Malformed frames (naive timestamps, non-finite
+decimals) refuse cleanly into a monitor counter — one bad frame never
+crashes the pump, and nothing is silently dropped.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 from decimal import Decimal
 from typing import Any, Mapping
 
@@ -25,8 +32,10 @@ from trading_lab.contracts.enums import AdjustmentKind
 from trading_lab.contracts.events import MarketBar
 from trading_lab.data.bars_r10 import BarIngestStatus, MinuteBarStore, bar_close_utc
 from trading_lab.data.dev_root import DevStateRoot
+from trading_lab.security.canonical import canonical_digest
 
-__all__ = ["CheckpointError", "StreamCollector", "StreamMonitor"]
+__all__ = ["CheckpointError", "StreamCollector", "StreamMonitor",
+           "canonical_decimal", "economic_fingerprint"]
 
 _CHECKPOINT_SCHEMA = "r10_stream_checkpoint_v1"
 
@@ -40,14 +49,37 @@ class CheckpointError(RuntimeError):
 
 
 def canonical_decimal(raw: str | Decimal) -> Decimal:
-    """Vendor-precision-invariant Decimal: trailing zeros are spelling,
-    not economics ("12500.0" == "12500"; integral values never fall into
-    scientific notation)."""
+    """Vendor-precision-invariant Decimal: trailing zeros and signed
+    zero are spelling, not economics ("12500.0" == "12500", "-0.0" ==
+    "0"; integral values never fall into scientific notation). Non-finite
+    values are refused — an infinite price is not a price."""
     value = raw if isinstance(raw, Decimal) else Decimal(str(raw))
+    if not value.is_finite():
+        raise ValueError(
+            f"NON_FINITE_DECIMAL: {raw!r} is not a finite quantity — refusing")
     value = value.normalize()
+    if value == 0:
+        return Decimal(0)
     if value == value.to_integral_value():
-        value = value.quantize(Decimal(1))
+        try:
+            value = value.quantize(Decimal(1))
+        except ArithmeticError:
+            pass   # enormous magnitude: keep the normalized form, still stable
     return value
+
+
+def economic_fingerprint(bar: MarketBar) -> str:
+    """Content identity of a bar's ECONOMICS (asset, minute, OHLCV) —
+    deliberately excluding ``ts_available_utc``/source/quality, which are
+    delivery facts, not economics."""
+    return canonical_digest({
+        "asset_id": bar.asset_id,
+        "ts_event_utc": bar.ts_event_utc.isoformat(),
+        "interval": bar.interval,
+        "open": str(bar.open), "high": str(bar.high),
+        "low": str(bar.low), "close": str(bar.close),
+        "volume": str(bar.volume),
+    })
 
 
 class StreamMonitor:
@@ -60,7 +92,9 @@ class StreamMonitor:
         self.revisions = 0
         self.refusals_premature = 0
         self.symbols_refused = 0
-        self.last_bar_close: dict[str, dt.datetime] = {s: None for s in symbols}  # type: ignore[dict-item]
+        self.malformed_refused = 0
+        self.last_bar_close: dict[str, dt.datetime | None] = {
+            s: None for s in symbols}
         self._latencies: list[float] = []
 
     def record(self, message: StreamMessage) -> None:
@@ -72,7 +106,9 @@ class StreamMonitor:
     def record_ingest(self, bar: MarketBar) -> None:
         self.bars_ingested += 1
         close = bar_close_utc(bar)
-        self.last_bar_close[bar.asset_id] = close
+        prev = self.last_bar_close.get(bar.asset_id)
+        # monotonic: a delayed older bar must never rewind the watermark
+        self.last_bar_close[bar.asset_id] = close if prev is None else max(prev, close)
         self._latencies.append((bar.ts_available_utc - close).total_seconds())
 
     def snapshot(self) -> dict[str, Any]:
@@ -86,6 +122,7 @@ class StreamMonitor:
             "revisions": self.revisions,
             "refusals_premature": self.refusals_premature,
             "symbols_refused": self.symbols_refused,
+            "malformed_refused": self.malformed_refused,
             "last_bar_close": dict(self.last_bar_close),
             "max_close_latency_s": max_latency,
             "avg_close_latency_s": avg_latency,
@@ -106,6 +143,7 @@ class StreamCollector:
         self._source = source
         self.monitor = StreamMonitor(self._symbols)
         self.checkpoint_loaded = False
+        self._economic_digests: dict[tuple[str, dt.datetime], str] = {}
 
     @property
     def store(self) -> MinuteBarStore:
@@ -122,8 +160,15 @@ class StreamCollector:
         if symbol not in self._symbols:
             self.monitor.symbols_refused += 1
             return
-        event_ts = dt.datetime.fromisoformat(
-            str(message.payload["timestamp"]).replace("Z", "+00:00"))
+        try:
+            raw_ts = str(message.payload["timestamp"]).replace("Z", "+00:00")
+            event_ts = dt.datetime.fromisoformat(raw_ts)
+        except (KeyError, ValueError, TypeError):
+            self.monitor.malformed_refused += 1
+            return
+        if event_ts.tzinfo is None:
+            self.monitor.malformed_refused += 1
+            return
         if event_ts > message.received_at:
             # future-stamped frame (vendor clock skew): the frozen
             # MarketBar contract cannot represent it (ts_available must
@@ -131,19 +176,41 @@ class StreamCollector:
             # construction, never backdated into representability
             self.monitor.record_premature()
             return
-        bar = self._to_market_bar(message.payload, message.received_at)
-        result = self._store.append(bar)
+        try:
+            bar = self._to_market_bar(message.payload, message.received_at)
+        except (ValueError, ArithmeticError, KeyError, TypeError):
+            # NON_FINITE decimals, contract-validation failures — one
+            # malformed frame is counted and refused, never a crash
+            self.monitor.malformed_refused += 1
+            return
+        self._admit(bar)
+
+    def _admit(self, bar: MarketBar) -> None:
         if bar.ts_available_utc < bar_close_utc(bar):
-            # audited (append kept it) but not usable: premature —
-            # visibility is the admission layer's call
+            # premature: audited (append keeps it) but not usable —
+            # visibility is the admission layer's call; no watermark
+            self._store.append(bar)
             self.monitor.record_premature()
             return
-        if result.status is BarIngestStatus.DUPLICATE:
+        key = (bar.asset_id, bar.ts_event_utc)
+        digest = economic_fingerprint(bar)
+        prev_digest = self._economic_digests.get(key)
+        if prev_digest is not None and prev_digest == digest:
+            # identical economics re-delivered at a later receipt: the
+            # original delivery already carries the honest availability —
+            # never re-append, never masquerade as a revision
             self.monitor.duplicates += 1
-        elif result.status is BarIngestStatus.REVISED:
-            self.monitor.revisions += 1
-        else:
+            return
+        result = self._store.append(bar)
+        self._economic_digests[key] = digest
+        if prev_digest is None and result.status is not BarIngestStatus.DUPLICATE:
+            # first COMPLETE bar for this slot (even when a premature
+            # frame was audited earlier in the slot) — this is an ingest
             self.monitor.record_ingest(bar)
+        elif result.status is BarIngestStatus.DUPLICATE:
+            self.monitor.duplicates += 1
+        else:
+            self.monitor.revisions += 1
 
     def _to_market_bar(self, payload: Mapping[str, Any],
                        received_at: dt.datetime) -> MarketBar:
@@ -182,8 +249,11 @@ class StreamCollector:
             "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
             "watermarks": watermarks,
         }
-        path.write_text(json.dumps(doc, sort_keys=True, indent=2),
-                        encoding="utf-8")
+        # atomic replace: a torn checkpoint must never exist on disk
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(doc, sort_keys=True, indent=2),
+                       encoding="utf-8")
+        os.replace(tmp, path)
 
     def restore_checkpoint(self) -> dict[str, dt.datetime]:
         path = self._checkpoint_path()
@@ -192,7 +262,8 @@ class StreamCollector:
             return {}
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError,
+                ValueError, TypeError) as exc:
             raise CheckpointError(
                 "CHECKPOINT_CORRUPT",
                 f"checkpoint at {path} is not valid JSON: {exc}") from exc
@@ -207,11 +278,25 @@ class StreamCollector:
                 "CHECKPOINT_CORRUPT", "watermarks block missing or malformed")
         watermarks: dict[str, dt.datetime] = {}
         for symbol, raw in raw_marks.items():
-            stamp = dt.datetime.fromisoformat(str(raw))
+            if symbol not in self._symbols or not isinstance(raw, str):
+                raise CheckpointError(
+                    "CHECKPOINT_CORRUPT",
+                    f"watermark for {symbol!r} is not a known symbol's string "
+                    "timestamp")
+            try:
+                stamp = dt.datetime.fromisoformat(raw)
+            except (ValueError, TypeError) as exc:
+                raise CheckpointError(
+                    "CHECKPOINT_CORRUPT",
+                    f"watermark for {symbol!r} is not a valid timestamp") from exc
             if stamp.tzinfo is None:
                 raise CheckpointError(
                     "CHECKPOINT_CORRUPT",
                     f"watermark for {symbol!r} is timezone-naive")
             watermarks[symbol] = stamp
+        # a restored collector must carry its watermarks: the next
+        # save_checkpoint() otherwise wipes them before any bar arrives
+        for symbol, stamp in watermarks.items():
+            self.monitor.last_bar_close[symbol] = stamp
         self.checkpoint_loaded = True
         return watermarks

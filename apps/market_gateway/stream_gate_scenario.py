@@ -149,7 +149,9 @@ def _rest_rows(symbol: str, slots: list[dt.datetime]) -> list[dict[str, str]]:
 
 
 class _Handle:
-    """Runner lifecycle seam around a ReconnectingStream."""
+    """Runner lifecycle seam around a ReconnectingStream: stop() closes
+    the real transport — a left-open WS would exhaust the vendor's
+    1-connection-per-key limit on the next session."""
 
     def __init__(self, stream: ReconnectingStream) -> None:
         self._stream = stream
@@ -160,6 +162,7 @@ class _Handle:
 
     def stop(self) -> None:
         self.active = False
+        self._stream.stop("SESSION_END")
 
     def pump_until_exhausted(self, transport: ScriptedTransport) -> int:
         steps = 0
@@ -217,6 +220,14 @@ def run_two_session_gate(state_root: DevStateRoot) -> dict[str, Any]:
         _bar_msg("QQQ", _minute(day1_open, 51),
                  _minute(day1_open, 53) + dt.timedelta(minutes=1, seconds=2),
                  close=Decimal("521.11")),
+        # premature frame: minute 200 (gap territory) delivered BEFORE its
+        # own close — audited in the store, never visible, never watermarks
+        _bar_msg("SPY", _minute(day1_open, 200),
+                 _minute(day1_open, 199) + dt.timedelta(seconds=30)),
+        # future-stamped frame (vendor clock skew): event 110 minutes ahead
+        # of receipt — refused before contract construction, monitor-audited
+        _bar_msg("SPY", _minute(day1_open, 250),
+                 _minute(day1_open, 140)),
     ])
     scripts = [first, second]
     stream = ReconnectingStream(

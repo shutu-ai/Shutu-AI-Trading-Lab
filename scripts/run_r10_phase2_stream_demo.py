@@ -33,13 +33,20 @@ def main() -> int:
     state_root = DevStateRoot.bind()
     summary = run_two_session_gate(state_root)
     summary["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
-    summary["state_root"] = str(state_root.root)
+    # repo-relative root in committed evidence — never a machine-local path
+    summary["state_root"] = state_root.root.relative_to(
+        state_root.dev_tree).as_posix()
 
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     md_path = EVIDENCE_DIR / f"REALTIME_STREAM_OFFLINE_GATE_evidence_{RUN_DATE}.md"
     html_path = EVIDENCE_DIR / f"realtime_stream_demo_{RUN_DATE}.html"
-    md_path.write_text(render_markdown(summary), encoding="utf-8")
-    html_path.write_text(render_html(summary), encoding="utf-8")
+    json_path = EVIDENCE_DIR / f"gate_summary_{RUN_DATE}.json"
+    md = render_markdown(summary)
+    html = render_html(summary)
+    md_path.write_text(md, encoding="utf-8")
+    html_path.write_text(html, encoding="utf-8")
+    json_path.write_text(json.dumps(summary, indent=2, sort_keys=True,
+                                    default=str), encoding="utf-8")
     print(f"evidence: {md_path}")
     print(f"demo html: {html_path}")
     return 0
@@ -47,6 +54,7 @@ def main() -> int:
 
 def render_markdown(s: dict) -> str:
     day1, day2 = s["day1"], s["day2"]
+    d1, d2 = day1["date"], day2["date"]
     lines = [
         f"# REALTIME_STREAM_OFFLINE_GATE evidence — {RUN_DATE}",
         "",
@@ -54,10 +62,10 @@ def render_markdown(s: dict) -> str:
         "- **OFFLINE SIMULATION** — scripted transports; no network, no vendor",
         "  contact, no authorization consumed. Never cite this as a live run.",
         f"- SDK lock: alpaca-py=={s['sdk_lock']} (verify_sdk_lock passed).",
-        f"- Dev state root (DevStateRoot-enforced): `{s['state_root']}`.",
+        f"- Dev state root (DevStateRoot-enforced, repo-relative): `{s['state_root']}`.",
         f"- Calendar supply: {s['supply']['version']} ({s['supply']['window']}).",
         "",
-        "## Day 1 (2026-12-07) — reconnect + duplicate + late revision + sweep repair",
+        f"## Day 1 ({d1}) — reconnect + duplicate + late revision + premature + future frame + sweep repair",
         "",
         f"- Session: {day1['session']}",
         f"- Stream stats: connects={day1['stats']['connects']}, "
@@ -67,7 +75,8 @@ def render_markdown(s: dict) -> str:
         f"- Monitor: bars_ingested={day1['monitor']['bars_ingested']}, "
         f"duplicates={day1['monitor']['duplicates']}, "
         f"revisions={day1['monitor']['revisions']}, "
-        f"premature_refused={day1['monitor']['refusals_premature']}",
+        f"premature/future refused={day1['monitor']['refusals_premature']}, "
+        f"malformed refused={day1['monitor']['malformed_refused']}",
         f"- Coverage after close sweep: expected={day1['coverage']['expected_total']}, "
         f"covered={day1['coverage']['covered_minutes']}, "
         f"backfilled={day1['coverage']['backfilled']} "
@@ -75,7 +84,7 @@ def render_markdown(s: dict) -> str:
         f"still_missing={day1['coverage']['still_missing']}",
         f"- Checkpoint watermarks: {day1['checkpoint_watermarks']}",
         "",
-        "## Day 2 (2026-12-08) — cross-day recovery from checkpoint",
+        f"## Day 2 ({d2}) — cross-day recovery from checkpoint",
         "",
         f"- Restored from checkpoint: {day2['restored_from_checkpoint']}",
         f"- Coverage after close sweep: expected={day2['coverage']['expected_total']}, "
@@ -86,7 +95,8 @@ def render_markdown(s: dict) -> str:
         "## A3 integration — aggregation and completeness over both days",
         "",
         f"- SPY aggregated bucket counts: {s['aggregation']} "
-        "(60m drops the incomplete day-tail half bucket — never fabricated).",
+        "(60m buckets align to clock hours; each day's incomplete open-hour "
+        "bucket is dropped — incompleteness is reported, never fabricated).",
         "- Completeness (per symbol per day):",
         "",
         "| symbol | day | expected | present | missing |",
@@ -98,14 +108,15 @@ def render_markdown(s: dict) -> str:
                          f"{r['present_slots']} | {r['missing_keys']} |")
     lines += ["", f"JSON run record: `gate_summary_{RUN_DATE}.json` "
               "(same directory).", ""]
-    json_path = EVIDENCE_DIR / f"gate_summary_{RUN_DATE}.json"
-    json_path.write_text(json.dumps(s, indent=2, sort_keys=True, default=str),
-                         encoding="utf-8")
     return "\n".join(lines)
 
 
 def render_html(s: dict) -> str:
     day1, day2 = s["day1"], s["day2"]
+    d1, d2 = day1["date"], day2["date"]
+    day2_covered = day2["coverage"]["covered_minutes"]
+    day2_tile = (f"{min(day2_covered.values())}/{day2['coverage']['expected_total']}"
+                 if day2_covered else f"0/{day2['coverage']['expected_total']}")
     comp_rows = "".join(
         f"<tr><td>{symbol}</td><td>{label}</td><td>{r['expected_slots']}</td>"
         f"<td>{r['present_slots']}</td><td>{r['missing_keys']}</td></tr>"
@@ -152,12 +163,13 @@ def render_html(s: dict) -> str:
   <p>Generated {s['generated_at']} · SDK lock <code>alpaca-py=={s['sdk_lock']}</code> ·
   state root <code>{s['state_root']}</code></p>
 
-  <h2>Day 1 — 2026-12-07 (reconnect · duplicate · late revision · sweep repair)</h2>
+  <h2>Day 1 — {d1} (reconnect · duplicate · late revision · premature · future frame · sweep repair)</h2>
   <div class="grid">
     <div class="tile"><div class="k">bars ingested</div><div class="v">{day1['monitor']['bars_ingested']}</div></div>
     <div class="tile"><div class="k">reconnects</div><div class="v">{day1['stats']['reconnects']}</div></div>
     <div class="tile"><div class="k">duplicates</div><div class="v">{day1['monitor']['duplicates']}</div></div>
     <div class="tile"><div class="k">late revisions</div><div class="v">{day1['monitor']['revisions']}</div></div>
+    <div class="tile"><div class="k">premature/future refused</div><div class="v">{day1['monitor']['refusals_premature']}</div></div>
     <div class="tile"><div class="k">backfilled (sweep)</div><div class="v">{day1['coverage']['backfilled']}</div></div>
     <div class="tile"><div class="k">REST intents</div><div class="v">{day1['coverage']['requests_spent']}</div></div>
   </div>
@@ -165,11 +177,11 @@ def render_html(s: dict) -> str:
   covered {day1['coverage']['covered_minutes']} — still missing {day1['coverage']['still_missing']}.
   Checkpoint watermarks: {day1['checkpoint_watermarks']}.</p>
 
-  <h2>Day 2 — 2026-12-08 (cross-day recovery from checkpoint)</h2>
+  <h2>Day 2 — {d2} (cross-day recovery from checkpoint)</h2>
   <div class="grid">
     <div class="tile"><div class="k">checkpoint restored</div><div class="v">{'yes' if day2['restored_from_checkpoint'] else 'NO'}</div></div>
     <div class="tile"><div class="k">bars backfilled</div><div class="v">{day2['coverage']['backfilled']}</div></div>
-    <div class="tile"><div class="k">coverage</div><div class="v">390/390</div></div>
+    <div class="tile"><div class="k">coverage</div><div class="v">{day2_tile}</div></div>
   </div>
 
   <h2>A3 integration — SPY aggregation buckets over both days</h2>
@@ -179,8 +191,8 @@ def render_html(s: dict) -> str:
     <div class="tile"><div class="k">30m bars</div><div class="v">{s['aggregation']['30m']}</div></div>
     <div class="tile"><div class="k">60m bars</div><div class="v">{s['aggregation']['60m']}</div></div>
   </div>
-  <p>The 60m count excludes each day's incomplete tail half-bucket — incompleteness is
-  reported, never fabricated.</p>
+  <p>60m buckets align to clock hours; each day's incomplete open-hour bucket is dropped —
+  incompleteness is reported, never fabricated.</p>
 
   <h2>Completeness — per symbol per day (1m slots)</h2>
   <table>

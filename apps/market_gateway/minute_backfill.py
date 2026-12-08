@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 from collections import deque
 from dataclasses import dataclass
 from decimal import Decimal
@@ -74,6 +75,15 @@ class BackfillBudget:
     max_per_minute: int = 120          # AUTH-A-RT self-limit (≤ declared ceiling)
     daily_cap: int = AUTH_A_RT_DAILY_REST_CAP
 
+    def __post_init__(self) -> None:
+        if not 1 <= self.max_per_minute <= 120:
+            raise ValueError(
+                f"max_per_minute {self.max_per_minute} outside 1..120 "
+                "(AUTH-A-RT declared self-limit)")
+        if not 0 <= self.daily_cap <= AUTH_A_RT_DAILY_REST_CAP:
+            raise ValueError(
+                f"daily_cap {self.daily_cap} outside 0..{AUTH_A_RT_DAILY_REST_CAP}")
+
 
 def expected_minute_slots(session: SessionInfo) -> tuple[dt.datetime, ...]:
     """Minute-open stamps ``[open_utc, close_utc)`` — derived in ET and
@@ -121,30 +131,57 @@ class _FetchResult:
 
 
 class _DailyLedger:
-    """Persisted per-UTC-day wire-intent counts (write-through)."""
+    """Persisted per-UTC-day wire-intent counts (write-through, reloaded
+    from disk on EVERY read: overlapping client instances must share one
+    envelope, never each their own stale copy)."""
 
     def __init__(self, state_root: DevStateRoot) -> None:
         self._path = state_root.resolve("stream/backfill_ledger.json")
         self._days: dict[str, int] = {}
-        if self._path.exists():
+        self._reload()
+
+    def _reload(self) -> None:
+        self._days = {}
+        if not self._path.exists():
+            return
+        try:
             doc = json.loads(self._path.read_text(encoding="utf-8"))
-            if doc.get("schema") != _LEDGER_SCHEMA:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError,
+                ValueError, TypeError) as exc:
+            raise BackfillRefused(
+                "LEDGER_CORRUPT",
+                f"backfill ledger at {self._path} is not valid JSON: {exc}") from exc
+        if not isinstance(doc, dict) or doc.get("schema") != _LEDGER_SCHEMA:
+            raise BackfillRefused(
+                "LEDGER_CORRUPT",
+                f"backfill ledger at {self._path} has an unrecognized schema "
+                "— refusing to count against an unknown envelope")
+        days = doc.get("days", {})
+        if not isinstance(days, dict):
+            raise BackfillRefused(
+                "LEDGER_CORRUPT", "days block missing or malformed")
+        for key, value in days.items():
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise BackfillRefused(
                     "LEDGER_CORRUPT",
-                    f"backfill ledger at {self._path} has an unrecognized "
-                    "schema — refusing to count against an unknown envelope")
-            self._days = {str(k): int(v) for k, v in doc.get("days", {}).items()}
+                    f"day {key!r} count {value!r} is not a non-negative int")
+        self._days = {str(k): int(v) for k, v in days.items()}
 
     def count(self, day: dt.date) -> int:
+        self._reload()
         return self._days.get(day.isoformat(), 0)
 
     def bump(self, day: dt.date, n: int = 1) -> None:
+        self._reload()
         key = day.isoformat()
         self._days[key] = self._days.get(key, 0) + n
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps(
+        # atomic replace: a torn ledger must never exist on disk
+        tmp = self._path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(
             {"schema": _LEDGER_SCHEMA, "days": self._days},
             sort_keys=True, indent=2), encoding="utf-8")
+        os.replace(tmp, self._path)
 
 
 class MinuteBackfillClient:
@@ -189,13 +226,21 @@ class MinuteBackfillClient:
         seen_tokens: set[str] = set()
         requests = 0
         while True:
-            self._enforce_rate_limit()
-            day = self._clock().date()
+            # the daily envelope is checked FIRST: a refused request must
+            # never sit through a rate-limit defer (or pollute the window)
+            now = self._clock()
+            if now.tzinfo is None:
+                raise BackfillRefused(
+                    "NAIVE_CLOCK",
+                    "backfill clock must be timezone-aware — the daily "
+                    "envelope is keyed by UTC day")
+            day = now.astimezone(dt.timezone.utc).date()
             if self._ledger.count(day) >= self._budget.daily_cap:
                 raise BackfillRefused(
                     "DAILY_BUDGET_EXHAUSTED",
                     f"{self._ledger.count(day)} wire intents already spent on "
                     f"{day.isoformat()}; cap is {self._budget.daily_cap}")
+            self._enforce_rate_limit()
             params: dict[str, Any] = {
                 "adjustment": "raw",
                 "end": end.isoformat().replace("+00:00", "Z"),
@@ -222,7 +267,7 @@ class MinuteBackfillClient:
             if not isinstance(bars, list) or not bars:
                 raise BackfillRefused(
                     "EMPTY_PAGE",
-                    f"page {requests + 1} carried no bars — refusing, not padding")
+                    f"page {requests} carried no bars — refusing, not padding")
             rows.extend(bars)
             token = payload.get("next_page_token")
             if token is None:
@@ -238,16 +283,27 @@ class MinuteBackfillClient:
         return _FetchResult(rows=tuple(rows), requests_spent=requests)
 
     def _enforce_rate_limit(self) -> None:
+        """True sliding window: expire only entries older than 60 s and
+        defer until the OLDEST in-window send leaves — never bulk-clear,
+        which would let a late-window burst double the effective rate."""
         now = self._clock()
-        window_start = now - dt.timedelta(seconds=60)
-        while self._wire_times and self._wire_times[0] <= window_start:
-            self._wire_times.popleft()
-        if len(self._wire_times) >= self._budget.max_per_minute:
+        while True:
+            window_start = now - dt.timedelta(seconds=60)
+            while self._wire_times and self._wire_times[0] <= window_start:
+                self._wire_times.popleft()
+            if len(self._wire_times) < self._budget.max_per_minute:
+                self._wire_times.append(now)
+                return
             wait_until = self._wire_times[0] + dt.timedelta(seconds=60)
-            delay = max((wait_until - now).total_seconds(), 0.0)
-            self._sleep(delay)
-            self._wire_times.clear()
-        self._wire_times.append(self._clock())
+            delay = (wait_until - now).total_seconds()
+            if delay > 0:
+                self._sleep(delay)
+            now = self._clock()
+            if now < wait_until:
+                raise BackfillRefused(
+                    "CLOCK_NOT_ADVANCING",
+                    f"clock did not advance past {wait_until.isoformat()} "
+                    "after a rate-limit defer — refusing to spin the wire")
 
 
 @dataclass(frozen=True)

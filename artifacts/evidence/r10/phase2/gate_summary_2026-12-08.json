@@ -37,9 +37,9 @@
       "SPY": "2026-12-07T17:50:00+00:00"
     },
     "coverage": {
-      "backfill_refused": null,
+      "backfill_error": null,
       "backfilled": 380,
-      "closed_at": "2026-12-07T21:00:00+00:00",
+      "closed_at": "2026-12-07T16:00:00-05:00",
       "covered_minutes": {
         "QQQ": 390,
         "SPY": 390
@@ -67,26 +67,27 @@
         "QQQ": "2026-12-07 17:50:00+00:00",
         "SPY": "2026-12-07 17:50:00+00:00"
       },
+      "malformed_refused": 0,
       "max_close_latency_s": 2.0,
-      "messages": 404,
-      "refusals_premature": 0,
+      "messages": 406,
+      "refusals_premature": 2,
       "revisions": 2,
       "symbols_refused": 0
     },
-    "pumped_steps": 410,
+    "pumped_steps": 412,
     "session": "2026-12-07T14:30:00+00:00..2026-12-07T21:00:00+00:00",
     "stats": {
       "auth_timeouts": 0,
       "connects": 2,
-      "messages": 408,
+      "messages": 410,
       "reconnects": 1
     }
   },
   "day2": {
     "coverage": {
-      "backfill_refused": null,
+      "backfill_error": null,
       "backfilled": 200,
-      "closed_at": "2026-12-08T21:00:00+00:00",
+      "closed_at": "2026-12-08T16:00:00-05:00",
       "covered_minutes": {
         "QQQ": 390,
         "SPY": 390
@@ -104,11 +105,11 @@
     "date": "2026-12-08",
     "restored_from_checkpoint": true
   },
-  "generated_at": "2026-12-08T10:30:32.084317+00:00",
+  "generated_at": "2026-12-08T10:55:53.293695+00:00",
   "label": "REALTIME_STREAM_OFFLINE_GATE",
   "offline": true,
   "sdk_lock": "0.45.0",
-  "state_root": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\artifacts\\r10_state",
+  "state_root": "artifacts/r10_state",
   "supply": {
     "version": "gate-scenario-v1",
     "window": "2026-12-01..2026-12-31"

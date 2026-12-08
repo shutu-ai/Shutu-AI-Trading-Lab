@@ -26,6 +26,7 @@ from apps.market_gateway.stream_session_runner import SessionRunner
 from trading_lab.contracts.enums import AdjustmentKind
 from trading_lab.contracts.events import MarketBar
 from trading_lab.data.bars_r10 import MinuteBarStore
+from trading_lab.data.calendar import CalendarError
 from trading_lab.data.dev_root import DevStateRoot
 from trading_lab.data.historical_calendar import CalendarSupply, VersionedMarketCalendar
 
@@ -264,3 +265,93 @@ def test_outside_calendar_supply_refuses(tmp_path,
                                    _backfill_client(state_root, clock, []))
     event = runner.tick()
     assert event.kind == "OUTSIDE_COVERAGE"   # supply ends 2026-12-31
+
+
+# ---- review-fix regressions (2026-12-08 findings #4 #7) ----
+
+def test_mid_sweep_failure_records_truthful_spend(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SPY repairs fine; QQQ's transport fails twice (both failed wire
+    intents debit the ledger). The coverage summary must record the REAL
+    spend and the REAL partial backfill — never a false-zero report."""
+    state_root = _state_root(tmp_path, monkeypatch)
+    clock = FakeClock(dt.datetime(2026, 10, 30, 20, 0, tzinfo=UTC))
+    stream = FakeStream()
+    runner, store, calendar = _runner(state_root, clock, stream,
+                                      _backfill_client(state_root, clock, []))
+    session = calendar.session(OCT30)
+    for i, slot in enumerate(expected_minute_slots(session)):
+        if i in (7, 8):
+            continue
+        store.append(_live_bar("SPY", slot))
+    missing = [session.open_utc() + dt.timedelta(minutes=m) for m in (7, 8)]
+    good_pages = [{"symbol": "SPY", "bars": [_bar_row("SPY", s) for s in missing],
+                   "next_page_token": None}]
+
+    class _HalfBroken(FakeTransport):
+        """SPY page succeeds; every later call raises (both QQQ intents)."""
+        def get_json(self, *, host, path, params):
+            if self._pages:
+                return super().get_json(host=host, path=path, params=params)
+            raise OSError("scripted outage mid-sweep")
+
+    backfill = MinuteBackfillClient(
+        _HalfBroken(good_pages),
+        BackfillBudget(max_per_minute=120, daily_cap=AUTH_A_RT_DAILY_REST_CAP),
+        state_root, clock=clock.now, sleep=clock.advance_rel,
+        max_bars_per_page=10000)
+    runner2 = SessionRunner(calendar, lambda: stream,
+                            _collector_of(store, state_root), backfill,
+                            state_root, clock=clock.now, symbols=("SPY", "QQQ"))
+    event = runner2.tick()
+    assert event.kind == "SESSION_END"
+    coverage = event.coverage
+    assert coverage["requests_spent"] == 3        # 1 SPY + 2 failed QQQ intents
+    assert coverage["backfilled"] == 2            # SPY's real repair
+    assert coverage["covered_minutes"]["SPY"] == 390
+    assert coverage["covered_minutes"]["QQQ"] == 0
+    assert coverage["backfill_error"] is not None
+    doc = json.loads(
+        state_root.resolve(f"stream/coverage/{OCT30.isoformat()}.json")
+        .read_text(encoding="utf-8"))
+    assert doc["requests_spent"] == 3
+
+
+def test_missed_close_day_rollover_stops_stream_and_sweeps(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runner down across a close (crash/restart): the next tick AFTER the
+    missed close must stop the stale stream, sweep the MISSED day honestly,
+    and only then start the new day."""
+    state_root = _state_root(tmp_path, monkeypatch)
+    clock = FakeClock(dt.datetime(2026, 10, 30, 13, 30, tzinfo=UTC))
+    stream = FakeStream()
+    _cal_probe = VersionedMarketCalendar.from_supply(_supply())
+    store = MinuteBarStore()
+    _fill_session(store, _cal_probe, OCT30)
+    _fill_session(store, _cal_probe, NOV2)
+    runner, _s, calendar = _runner(state_root, clock, stream,
+                                   _backfill_client(state_root, clock, []),
+                                   store=store)
+    assert runner.tick().kind == "SESSION_START"   # day 1 open
+    # the runner goes away until day 2's open — close was MISSED
+    clock.advance_to(dt.datetime(2026, 11, 2, 14, 30, tzinfo=UTC))
+    event = runner.tick()
+    assert event.kind == "SESSION_END"
+    assert event.session_date == OCT30            # the MISSED day is swept
+    assert stream.stops == 1
+    assert (state_root.resolve(f"stream/coverage/{OCT30.isoformat()}.json")
+            .exists())
+    # only now does day 2 start
+    assert runner.tick().kind == "SESSION_START"
+    assert stream.starts == 2
+
+
+def test_naive_clock_refused_fail_closed(tmp_path,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    state_root = _state_root(tmp_path, monkeypatch)
+    clock = FakeClock(dt.datetime(2026, 10, 30, 14, 30, 0))   # NAIVE
+    stream = FakeStream()
+    runner, _s, _c = _runner(state_root, clock, stream,
+                             _backfill_client(state_root, clock, []))
+    with pytest.raises(CalendarError):
+        runner.tick()

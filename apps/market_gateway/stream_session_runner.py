@@ -25,7 +25,7 @@ from apps.market_gateway.minute_backfill import (
     detect_gaps,
 )
 from apps.market_gateway.stream_collector import StreamCollector
-from trading_lab.data.calendar import CalendarError, ET
+from trading_lab.data.calendar import CalendarError, ET, MarketCalendar
 from trading_lab.data.dev_root import DevStateRoot
 
 __all__ = ["RunnerEvent", "SessionRunner", "StreamLifecycle"]
@@ -72,12 +72,16 @@ class SessionRunner:
         self._started = False
         self._stream: StreamLifecycle | None = None
         self._closed_day: dt.date | None = None
+        self._active_day: dt.date | None = None
 
     # -- one lifecycle decision ------------------------------------------------
 
     def tick(self) -> RunnerEvent:
-        now = self._clock()
-        day = now.astimezone(ET).date()
+        # to_et refuses naive datetimes fail-closed: a naive clock would
+        # otherwise be silently read in the OS-local timezone, shifting
+        # every session window by hours
+        now = MarketCalendar.to_et(self._clock()).astimezone(ET)
+        day = now.date()
         try:
             session = self._calendar.session(day)
         except CalendarError as exc:
@@ -86,6 +90,20 @@ class SessionRunner:
             return RunnerEvent("NO_SESSION", day)
         if self._closed_day == day:
             return RunnerEvent("CLOSED", day)
+        # a stream started on a PREVIOUS day and never stopped (runner was
+        # down across a close) must be stopped and that day swept BEFORE
+        # the new day is evaluated — a left-open WS would exhaust the
+        # vendor's 1-connection-per-key limit on the next session
+        if self._started and self._active_day is not None \
+                and day != self._active_day:
+            missed_day = self._active_day
+            try:
+                missed_session = self._calendar.session(missed_day)
+            except CalendarError as exc:
+                self._stop_stream()
+                return RunnerEvent("SESSION_END", missed_day,
+                                   detail=f"missed close, sweep refused: {exc}")
+            return self._close_sweep(missed_session, missed_day, now)
         open_utc = session.open_utc()
         close_utc = session.close_utc()
         if open_utc is None or close_utc is None:
@@ -97,54 +115,71 @@ class SessionRunner:
                 self._stream = self._stream_factory()
                 self._stream.start()
                 self._started = True
+                self._active_day = day
                 return RunnerEvent("SESSION_START", day)
             return RunnerEvent("IN_SESSION", day)
         return self._close_sweep(session, day, now)
+
+    def _stop_stream(self) -> None:
+        if self._started and self._stream is not None:
+            self._stream.stop()
+        self._started = False
+        self._stream = None
+        self._active_day = None
 
     # -- the close sweep ---------------------------------------------------------
 
     def _close_sweep(self, session, day: dt.date,
                      now: dt.datetime) -> RunnerEvent:
-        if self._started and self._stream is not None:
-            self._stream.stop()
-            self._started = False
+        self._stop_stream()
         self._closed_day = day
-        expected_total: int | None
+        try:
+            gaps_before = detect_gaps(self._collector.store, session,
+                                      self._symbols, asof_utc=now)
+        except CalendarError:
+            gaps_before = None
+        spent_before = self._backfill.requests_spent
         try:
             report = backfill_session(self._collector.store, self._backfill,
                                       session, self._symbols,
                                       received_at_utc=now)
             after = detect_gaps(self._collector.store, session, self._symbols,
                                 asof_utc=now)
-            expected_total = after.expected_total
             summary: dict[str, Any] = {
                 "schema": _COVERAGE_SCHEMA,
                 "session_date": day.isoformat(),
                 "closed_at": now.isoformat(),
-                "expected_total": expected_total,
+                "expected_total": after.expected_total,
                 "covered_minutes": dict(after.covered_minutes),
                 "backfilled": report.bars_backfilled,
                 "overdelivered_skipped": report.overdelivered_skipped,
-                "requests_spent": report.requests_spent,
+                "requests_spent": self._backfill.requests_spent - spent_before,
                 "still_missing": dict(report.still_missing),
-                "backfill_refused": None,
+                "backfill_error": None,
             }
         except (BackfillRefused, OSError) as exc:
             # guard refusal or transport outage mid-sweep: coverage stays
-            # honest — the refusal is recorded, gaps remain visibly missing
+            # honest — the refusal is recorded with the REAL partial spend
+            # (failed wire intents already debited the ledger) and the REAL
+            # repair count; a false zero would corrupt the operator's view
             gaps = detect_gaps(self._collector.store, session, self._symbols,
                                asof_utc=now)
+            backfilled_actual: int = 0
+            if gaps_before is not None:
+                backfilled_actual = sum(
+                    max(len(gaps_before.missing[s]) - len(gaps.missing[s]), 0)
+                    for s in self._symbols)
             summary = {
                 "schema": _COVERAGE_SCHEMA,
                 "session_date": day.isoformat(),
                 "closed_at": now.isoformat(),
                 "expected_total": gaps.expected_total,
                 "covered_minutes": dict(gaps.covered_minutes),
-                "backfilled": 0,
+                "backfilled": backfilled_actual,
                 "overdelivered_skipped": 0,
-                "requests_spent": 0,
+                "requests_spent": self._backfill.requests_spent - spent_before,
                 "still_missing": {s: len(v) for s, v in gaps.missing.items()},
-                "backfill_refused": str(exc),
+                "backfill_error": str(exc),
             }
         path = self._state_root.resolve(f"stream/coverage/{day.isoformat()}.json")
         path.parent.mkdir(parents=True, exist_ok=True)

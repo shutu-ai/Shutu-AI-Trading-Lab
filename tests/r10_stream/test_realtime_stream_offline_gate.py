@@ -36,12 +36,12 @@ def test_two_session_gate(state_root: DevStateRoot) -> None:
     assert day1["stats"]["connects"] == 2
     assert day1["stats"]["reconnects"] == 1
     assert day1["stats"]["auth_timeouts"] == 0
-    assert day1["stats"]["messages"] == 408   # 2+200 | drop | 2+200+4(dup/rev)
+    assert day1["stats"]["messages"] == 410   # 2+200 | drop | 2+200+4(dup/rev)+2(premature+future)
     monitor = day1["monitor"]
     assert monitor["bars_ingested"] == 400
     assert monitor["duplicates"] == 2
     assert monitor["revisions"] == 2
-    assert monitor["refusals_premature"] == 0
+    assert monitor["refusals_premature"] == 2  # 1 premature + 1 future-stamped
     assert monitor["symbols_refused"] == 0
     coverage = day1["coverage"]
     assert coverage["expected_total"] == 390
@@ -49,7 +49,7 @@ def test_two_session_gate(state_root: DevStateRoot) -> None:
     assert coverage["requests_spent"] == 2
     assert coverage["covered_minutes"] == {"SPY": 390, "QQQ": 390}
     assert coverage["still_missing"] == {"SPY": 0, "QQQ": 0}
-    assert coverage["backfill_refused"] is None
+    assert coverage["backfill_error"] is None
     assert day1["gaps_after_sweep"] == {"SPY": 0, "QQQ": 0}
     # collector only knows what flowed through it: minute 199's close
     assert day1["checkpoint_watermarks"] == {

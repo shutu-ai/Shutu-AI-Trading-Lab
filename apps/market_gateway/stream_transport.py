@@ -22,7 +22,7 @@ untested live code is never shipped as if it worked.
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Callable, Mapping, Protocol
 
@@ -171,28 +171,41 @@ class ReconnectingStream:
             if not self.step():
                 break
 
+    def stop(self, reason: str = "STOPPED_BY_CALLER") -> None:
+        """Public lifecycle stop: closes the active transport (a left-open
+        WS would exhaust the vendor's 1-connection-per-key limit on the
+        next session)."""
+        self._stop(reason)
+
     def step(self) -> bool:
         """One transition; False once the stream has STOPPED."""
         if self._state is StreamState.STOPPED:
             return False
         if self._transport is None:
             self._connect()
-            return True
+            return self._state is not StreamState.STOPPED
         try:
             message = self._transport.poll()
         except Exception:
             self._handle_transport_failure()
-            return True
+            return self._state is not StreamState.STOPPED
         if message is None:
             self._handle_idle()
-            return True
+            return self._state is not StreamState.STOPPED
         self._handle_message(message)
-        return True
+        return self._state is not StreamState.STOPPED
 
     # -- transitions -----------------------------------------------------------
 
     def _connect(self) -> None:
-        self._transport = self._factory()
+        try:
+            self._transport = self._factory()
+        except Exception:
+            # a connect that cannot even be established is a transport
+            # failure like any other: backoff/reconnect budget applies
+            self._transport = None
+            self._handle_transport_failure()
+            return
         self._stats.connects += 1
         self._connect_started = self._clock()
         self._state = StreamState.AUTHENTICATING
@@ -206,19 +219,39 @@ class ReconnectingStream:
                     self._state is StreamState.AUTHENTICATING:
                 self._state = StreamState.AUTHENTICATED
                 assert self._transport is not None
-                self._transport.subscribe(self._config.symbols, self._config.feed)
-            elif state == "subscribed":
+                try:
+                    self._transport.subscribe(self._config.symbols,
+                                              self._config.feed)
+                except Exception:
+                    self._handle_transport_failure()
+                    return
+            elif state == "subscribed" and \
+                    self._state is StreamState.AUTHENTICATED:
                 self._state = StreamState.SUBSCRIBED
+                # healthy subscription reached: backoff starts from base again
+                self._backoff_step = 0
             return
         if message.kind == "error":
             self._stats.errors += 1
             self._handle_error(message)
             return
-        # bar / correction — a healthy delivery resets the auth-like streak
-        self._stats.consecutive_auth_like_failures = 0
-        if self._state in (StreamState.AUTHENTICATED, StreamState.SUBSCRIBED) \
-                and self._pump is not None:
-            self._pump(message)
+        if message.kind in ("bar", "correction") and \
+                self._state in (StreamState.AUTHENTICATED, StreamState.SUBSCRIBED):
+            # only a REAL market-data delivery in a live session resets
+            # the auth-like streak — a pre-auth or unknown frame must not
+            self._stats.consecutive_auth_like_failures = 0
+            if self._pump is not None:
+                self._pump(message)
+
+    def _close_transport(self) -> None:
+        if self._transport is not None:
+            transport = self._transport
+            self._transport = None
+            try:
+                transport.close()
+            except Exception:
+                # cleanup must never abort the state machine mid-stop
+                pass
 
     def _handle_error(self, message: StreamMessage) -> None:
         code = message.code
@@ -242,9 +275,7 @@ class ReconnectingStream:
         self._sleep(self._config.poll_interval_s)
 
     def _handle_transport_failure(self) -> None:
-        if self._transport is not None:
-            self._transport.close()
-            self._transport = None
+        self._close_transport()
         if self._reconnects_used >= self._config.max_reconnects:
             self._stop("RECONNECT_BUDGET_EXHAUSTED")
             return
@@ -261,9 +292,7 @@ class ReconnectingStream:
         self._connect()
 
     def _stop(self, reason: str) -> None:
-        if self._transport is not None:
-            self._transport.close()
-            self._transport = None
+        self._close_transport()
         self._stats.stop_reason = reason
         self._state = StreamState.STOPPED
 

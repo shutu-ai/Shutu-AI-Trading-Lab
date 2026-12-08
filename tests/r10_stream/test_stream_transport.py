@@ -254,3 +254,122 @@ def test_alpaca_bridge_checks_sdk_lock_before_anything(
                         lambda _name: "0.46.0")
     with pytest.raises(Exception, match="SDK_LOCK_VIOLATION"):
         AlpacaStreamTransport(authorization_record=None)
+
+
+# ---- review-fix regressions (2026-12-08 findings #6) ----
+
+def test_public_stop_closes_transport_and_reports_reason() -> None:
+    clock = FakeClock()
+    transport = FakeTransport([_status("authenticated", clock),
+                               _status("subscribed", clock)])
+    factory = FactoryRecorder([transport])
+    stream = ReconnectingStream(StreamConfig(symbols=("SPY", "QQQ")),
+                                factory, clock=clock.now, sleep=clock.advance)
+    while stream.step() and stream.state != "SUBSCRIBED":
+        pass
+    stream.stop()
+    assert stream.state == "STOPPED"
+    assert stream.stats.stop_reason == "STOPPED_BY_CALLER"
+    assert transport.closed is True
+
+
+def test_factory_failure_is_transport_failure_not_crash() -> None:
+    clock = FakeClock()
+    good = FakeTransport([_status("authenticated", clock),
+                          _status("subscribed", clock),
+                          _bar(clock)])
+    transports = [good]
+    calls = {"n": 0}
+
+    def flaky_factory() -> FakeTransport:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("TCP connect refused")
+        return transports.pop(0)
+
+    stream = ReconnectingStream(
+        StreamConfig(symbols=("SPY", "QQQ"), backoff_base_s=1.0),
+        flaky_factory, clock=clock.now, sleep=clock.advance,
+        rng_backoff=lambda: 0.0)
+    pumped: list[Any] = []
+    _run_until_pumped(stream, pumped, 1)
+    assert stream.stats.reconnects == 1
+    assert len(pumped) == 1
+
+
+def test_subscribe_failure_triggers_reconnect() -> None:
+    clock = FakeClock()
+
+    class _RaisingSubscribe(FakeTransport):
+        def subscribe(self, symbols, feed):
+            super().subscribe(symbols, feed)
+            raise OSError("broken pipe during subscribe")
+
+    first = _RaisingSubscribe([_status("authenticated", clock)])
+    second = FakeTransport([_status("authenticated", clock),
+                            _status("subscribed", clock),
+                            _bar(clock)])
+    factory = FactoryRecorder([first, second])
+    stream = ReconnectingStream(
+        StreamConfig(symbols=("SPY", "QQQ"), backoff_base_s=1.0),
+        factory, clock=clock.now, sleep=clock.advance, rng_backoff=lambda: 0.0)
+    pumped: list[Any] = []
+    _run_until_pumped(stream, pumped, 1)
+    assert stream.stats.reconnects == 1
+    assert first.closed is True
+
+
+def test_non_bar_frame_does_not_reset_auth_like_streak() -> None:
+    clock = FakeClock()
+    transport = FakeTransport([_status("authenticated", clock),
+                               _status("subscribed", clock),
+                               _error(clock, 407), _error(clock, 407),
+                               StreamMessage(kind="heartbeat",
+                                             payload={},
+                                             received_at=clock.now()),
+                               _error(clock, 407), _bar(clock)])
+    factory = FactoryRecorder([transport])
+    stream = ReconnectingStream(StreamConfig(symbols=("SPY", "QQQ")),
+                                factory, clock=clock.now, sleep=clock.advance)
+    pumped: list[Any] = []
+    stream.run(pumped.append, until=lambda: len(pumped) >= 1)
+    assert stream.state == "STOPPED"
+    assert stream.stats.stop_reason == "AUTO_DISCONNECT_AUTH"
+
+
+def test_subscribed_status_ignored_before_authentication() -> None:
+    clock = FakeClock()
+    transport = FakeTransport([_status("subscribed", clock),   # pre-auth noise
+                               _status("authenticated", clock),
+                               _status("subscribed", clock)])
+    factory = FactoryRecorder([transport])
+    stream = ReconnectingStream(StreamConfig(symbols=("SPY", "QQQ")),
+                                factory, clock=clock.now, sleep=clock.advance)
+    while stream.step() and stream.state != "SUBSCRIBED":
+        pass
+    assert stream.state == "SUBSCRIBED"
+    # subscribe must have been sent exactly once, AFTER authentication
+    assert len(transport.subscribes) == 1
+
+
+def test_backoff_resets_after_healthy_session() -> None:
+    clock = FakeClock()
+    first = FakeTransport([_status("authenticated", clock),
+                           _status("subscribed", clock),
+                           OSError("drop after healthy run")])
+    second = FakeTransport([_status("authenticated", clock),
+                            _status("subscribed", clock),
+                            _bar(clock)])
+    factory = FactoryRecorder([first, second])
+    sleeps: list[float] = []
+    stream = ReconnectingStream(
+        StreamConfig(symbols=("SPY", "QQQ"), backoff_base_s=2.0),
+        factory, clock=clock.now,
+        sleep=lambda s: (sleeps.append(s), clock.advance(s)),
+        rng_backoff=lambda: 0.0)
+    pumped: list[Any] = []
+    _run_until_pumped(stream, pumped, 1)
+    # the drop happened AFTER a healthy subscribed session: the next
+    # backoff starts from base again, not from an accumulated exponent
+    assert sleeps == [2.0]
+    assert len(pumped) == 1

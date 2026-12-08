@@ -49,6 +49,12 @@ class FakeClock:
     def advance(self, seconds: float) -> None:
         self._now += dt.timedelta(seconds=seconds)
 
+    def advance_to(self, moment: dt.datetime) -> None:
+        self._now = moment
+
+    def advance_rel(self, seconds: float) -> None:
+        self._now += dt.timedelta(seconds=seconds)
+
 
 class FakeTransport:
     def __init__(self, pages: list[Mapping[str, Any]] | None = None,
@@ -280,3 +286,164 @@ def _root(tmp_path, monkeypatch: pytest.MonkeyPatch):
     (dev_tree / "artifacts").mkdir(parents=True, exist_ok=True)
     (dev_tree / "pyproject.toml").write_text("", encoding="utf-8")
     return DevStateRoot._bind_isolation_fixture(dev_tree=dev_tree)
+
+
+# ---- review-fix regressions (2026-12-08 findings #1 #5) ----
+
+def test_budget_validates_bounds() -> None:
+    with pytest.raises(ValueError, match="max_per_minute"):
+        BackfillBudget(max_per_minute=0, daily_cap=10)
+    with pytest.raises(ValueError, match="max_per_minute"):
+        BackfillBudget(max_per_minute=121, daily_cap=10)
+    with pytest.raises(ValueError, match="daily_cap"):
+        BackfillBudget(max_per_minute=10, daily_cap=-1)
+    with pytest.raises(ValueError, match="daily_cap"):
+        BackfillBudget(max_per_minute=10,
+                       daily_cap=AUTH_A_RT_DAILY_REST_CAP + 1)
+
+
+def test_sliding_window_never_exceeds_budget_per_60s(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reviewer's burst scenario: scattered sends near a window edge
+    must not allow a clear()-style reset that doubles the effective rate."""
+    state_root = _root(tmp_path, monkeypatch)
+    store = _full_session_store(("SPY",), SESSION_OCT30,
+                                skip={"SPY": set(range(6))})
+    missing = [SESSION_OCT30.open_utc() + dt.timedelta(minutes=m)
+               for m in range(6)]
+    pages = []
+    for i, slot in enumerate(missing):
+        pages.append({"symbol": "SPY", "bars": [_bar_row("SPY", slot)],
+                      "next_page_token": None if i == len(missing) - 1
+                      else f"t{i}"})
+    clock = FakeClock()
+    send_times: list[dt.datetime] = []
+
+    class _StampingTransport(FakeTransport):
+        def get_json(self, **kwargs):
+            send_times.append(clock.now())
+            return super().get_json(**kwargs)
+
+    # budget 3/min: one send at t0, two at t59, the rest must be deferred
+    client = MinuteBackfillClient(
+        _StampingTransport(pages), BackfillBudget(max_per_minute=3,
+                                                  daily_cap=100),
+        state_root, clock=clock.now, sleep=clock.advance_rel,
+        max_bars_per_page=1)
+    report = backfill_session(store, client, SESSION_OCT30, ("SPY",),
+                              received_at_utc=RECEIPT + dt.timedelta(minutes=5))
+    assert report.bars_backfilled == 6
+    # invariant: no trailing-60s window ever contains more than 3 sends
+    for i in range(len(send_times)):
+        window = [t for t in send_times
+                  if 0 <= (send_times[i] - t).total_seconds() < 60]
+        assert len(window) <= 3
+
+
+def test_non_advancing_clock_refused(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state_root = _root(tmp_path, monkeypatch)
+    store = _full_session_store(("SPY",), SESSION_OCT30, skip={"SPY": {2, 3}})
+    missing = [SESSION_OCT30.open_utc() + dt.timedelta(minutes=m) for m in (2, 3)]
+    pages = [{"symbol": "SPY", "bars": [_bar_row("SPY", s)],
+              "next_page_token": None if i == len(missing) - 1 else f"t{i}"}
+             for i, s in enumerate(missing)]
+    clock = FakeClock()
+    client = MinuteBackfillClient(
+        FakeTransport(pages), BackfillBudget(max_per_minute=1, daily_cap=100),
+        state_root, clock=clock.now,
+        sleep=lambda s: None,   # clock NEVER advances
+        max_bars_per_page=1)
+    with pytest.raises(BackfillRefused, match="CLOCK_NOT_ADVANCING"):
+        backfill_session(store, client, SESSION_OCT30, ("SPY",),
+                         received_at_utc=RECEIPT)
+
+
+def test_daily_cap_checked_before_rate_limit(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state_root = _root(tmp_path, monkeypatch)
+    ledger_path = state_root.resolve("stream/backfill_ledger.json")
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path.write_text(json.dumps({
+        "schema": "r10_backfill_ledger_v1",
+        "days": {RECEIPT.date().isoformat(): 100},
+    }), encoding="utf-8")
+    store = _full_session_store(("SPY",), SESSION_OCT30, skip={"SPY": {5}})
+    clock = FakeClock()
+    sleeps: list[float] = []
+    client = MinuteBackfillClient(
+        FakeTransport([]), BackfillBudget(max_per_minute=1, daily_cap=100),
+        state_root, clock=clock.now,
+        sleep=lambda s: sleeps.append(s), max_bars_per_page=10000)
+    client._enforce_rate_limit()   # the rate window is already FULL...
+    from apps.market_gateway.minute_backfill import BackfillRefused
+    with pytest.raises(BackfillRefused, match="DAILY_BUDGET_EXHAUSTED"):
+        # ...yet the daily-cap refusal fires FIRST, with no rate-limit sleep
+        backfill_session(store, client, SESSION_OCT30, ("SPY",),
+                         received_at_utc=RECEIPT)
+    assert sleeps == []
+
+
+def test_ledger_shared_across_client_instances(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state_root = _root(tmp_path, monkeypatch)
+    store = _full_session_store(("SPY",), SESSION_OCT30, skip={"SPY": {1, 2}})
+    missing = [SESSION_OCT30.open_utc() + dt.timedelta(minutes=m) for m in (1, 2)]
+    pages = [{"symbol": "SPY", "bars": [_bar_row("SPY", s)],
+              "next_page_token": None if i == len(missing) - 1 else f"t{i}"}
+             for i, s in enumerate(missing)]
+    clock = FakeClock()
+    client_a = MinuteBackfillClient(
+        FakeTransport(pages), BackfillBudget(max_per_minute=120, daily_cap=2),
+        state_root, clock=clock.now, sleep=clock.advance_rel)
+    report_a = backfill_session(store, client_a, SESSION_OCT30, ("SPY",),
+                                received_at_utc=RECEIPT)
+    assert report_a.requests_spent == 2
+    # a SECOND client instance constructed against the same root must see
+    # A's spend (no stale in-memory envelope)
+    client_b = MinuteBackfillClient(
+        FakeTransport([]), BackfillBudget(max_per_minute=120, daily_cap=2),
+        state_root, clock=clock.now, sleep=clock.advance_rel)
+    store2 = _full_session_store(("SPY",), SESSION_NOV2, skip={"SPY": {1}})
+    with pytest.raises(BackfillRefused, match="DAILY_BUDGET_EXHAUSTED"):
+        backfill_session(store2, client_b, SESSION_NOV2, ("SPY",),
+                         received_at_utc=RECEIPT)
+
+
+@pytest.mark.parametrize("content", [
+    b"",
+    b"[]",
+    b'{"schema": "r10_backfill_ledger_v1", "days": {"2026-10-30": -5}}',
+    b'{"schema": "wrong", "days": {}}',
+])
+def test_corrupt_ledger_fails_closed(tmp_path, monkeypatch: pytest.MonkeyPatch,
+                                     content: bytes) -> None:
+    state_root = _root(tmp_path, monkeypatch)
+    ledger_path = state_root.resolve("stream/backfill_ledger.json")
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path.write_bytes(content)
+    with pytest.raises(BackfillRefused, match="LEDGER_CORRUPT"):
+        MinuteBackfillClient(
+            FakeTransport([]), BackfillBudget(max_per_minute=10, daily_cap=100),
+            state_root, clock=FakeClock().now, sleep=FakeClock().advance_rel)
+
+
+def test_ledger_day_keyed_in_utc(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state_root = _root(tmp_path, monkeypatch)
+    # 20:00 ET on Dec 7 is already Dec 8 in UTC — the ledger must bill Dec 8
+    et_evening = dt.datetime(2026, 12, 7, 20, 0,
+                             tzinfo=dt.timezone(dt.timedelta(hours=-5)))
+    clock = FakeClock()
+    clock.advance_to(et_evening)
+    client = MinuteBackfillClient(
+        FakeTransport([{"symbol": "SPY",
+                        "bars": [_bar_row("SPY", SESSION_NOV2.open_utc()
+                                          + dt.timedelta(minutes=3))],
+                        "next_page_token": None}]),
+        BackfillBudget(max_per_minute=120, daily_cap=100),
+        state_root, clock=clock.now, sleep=clock.advance_rel)
+    store = _full_session_store(("SPY",), SESSION_NOV2, skip={"SPY": {3}})
+    backfill_session(store, client, SESSION_NOV2, ("SPY",),
+                     received_at_utc=et_evening)
+    ledger = json.loads(
+        state_root.resolve("stream/backfill_ledger.json").read_text(encoding="utf-8"))
+    assert ledger["days"] == {"2026-12-08": 1}

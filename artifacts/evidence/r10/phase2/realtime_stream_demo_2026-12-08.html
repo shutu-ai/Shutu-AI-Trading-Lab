@@ -36,15 +36,16 @@
   <div class="banner"><strong>OFFLINE SIMULATION.</strong> Scripted transports only —
   no network, no vendor contact, no authorization consumed. This page demonstrates
   the A-line machinery and must never be cited as a live run.</div>
-  <p>Generated 2026-12-08T10:30:32.084317+00:00 · SDK lock <code>alpaca-py==0.45.0</code> ·
-  state root <code>C:\dev-projects\Shutu-AI-Trading-Lab\.claude\worktrees\business-mvp-v01\artifacts\r10_state</code></p>
+  <p>Generated 2026-12-08T10:55:53.293695+00:00 · SDK lock <code>alpaca-py==0.45.0</code> ·
+  state root <code>artifacts/r10_state</code></p>
 
-  <h2>Day 1 — 2026-12-07 (reconnect · duplicate · late revision · sweep repair)</h2>
+  <h2>Day 1 — 2026-12-07 (reconnect · duplicate · late revision · premature · future frame · sweep repair)</h2>
   <div class="grid">
     <div class="tile"><div class="k">bars ingested</div><div class="v">400</div></div>
     <div class="tile"><div class="k">reconnects</div><div class="v">1</div></div>
     <div class="tile"><div class="k">duplicates</div><div class="v">2</div></div>
     <div class="tile"><div class="k">late revisions</div><div class="v">2</div></div>
+    <div class="tile"><div class="k">premature/future refused</div><div class="v">2</div></div>
     <div class="tile"><div class="k">backfilled (sweep)</div><div class="v">380</div></div>
     <div class="tile"><div class="k">REST intents</div><div class="v">2</div></div>
   </div>
@@ -66,8 +67,8 @@
     <div class="tile"><div class="k">30m bars</div><div class="v">26</div></div>
     <div class="tile"><div class="k">60m bars</div><div class="v">12</div></div>
   </div>
-  <p>The 60m count excludes each day's incomplete tail half-bucket — incompleteness is
-  reported, never fabricated.</p>
+  <p>60m buckets align to clock hours; each day's incomplete open-hour bucket is dropped —
+  incompleteness is reported, never fabricated.</p>
 
   <h2>Completeness — per symbol per day (1m slots)</h2>
   <table>
