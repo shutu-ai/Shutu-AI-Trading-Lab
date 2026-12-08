@@ -181,8 +181,18 @@ class RealLLMAnalyzer:
 
     def _parse_reply(self, reply_text: str,
                      event: Any) -> RealAnalysisRecord:
+        # the model often wraps JSON in markdown fences despite the
+        # contract — strip them before the strict parse (found on the
+        # first real call, 2026-12-08; §6 真实运行驱动修复)
+        text = reply_text.strip()
+        if text.startswith("```"):
+            first_newline = text.find("\n")
+            if first_newline != -1 and text.rstrip().endswith("```"):
+                text = text[first_newline + 1:].rstrip()
+                if text.endswith("```"):
+                    text = text[:-3].rstrip()
         try:
-            data = json.loads(reply_text)
+            data = json.loads(text)
         except (ValueError, TypeError) as exc:
             raise RealLLMRefused(
                 "REPLY_UNPARSABLE",
@@ -227,20 +237,32 @@ class RealLLMAnalyzer:
             facts.append({"statement": str(item["statement"]),
                           "kind": str(item["kind"]),
                           "evidence_ref": str(item["evidence_ref"])})
+
+        def _as_str_tuple(value: Any) -> tuple[str, ...]:
+            # the model sometimes returns a bare string where the contract
+            # says list — coerce to a one-item tuple (content-preserving)
+            # instead of iterating characters (found on a real call,
+            # 2026-12-08: unknowns "The..." → ["T","h","e"])
+            if isinstance(value, list):
+                return tuple(str(s) for s in value)
+            if isinstance(value, str) and value.strip():
+                return (value.strip(),)
+            return ()
+
         return RealAnalysisRecord(
             analysis_id=str(data["analysis_id"]),
             event_id=str(event.event_id),
             category=_value_of(event.category),
             facts=tuple(facts),
-            inferences=tuple(str(s) for s in data["inferences"]),
+            inferences=_as_str_tuple(data["inferences"]),
             rationale=str(data["rationale"]),
             impact_direction=direction,
-            impact_targets=tuple(str(s) for s in data["impact_targets"]),
+            impact_targets=_as_str_tuple(data["impact_targets"]),
             impact_horizon=horizon,
             confidence=confidence,
-            contradicting_evidence=tuple(
-                str(s) for s in data["contradicting_evidence"]),
-            unknowns=tuple(str(s) for s in data["unknowns"]),
+            contradicting_evidence=_as_str_tuple(
+                data["contradicting_evidence"]),
+            unknowns=_as_str_tuple(data["unknowns"]),
             aftermath_horizon_minutes=30,
             analysis_generated_at=self._now(),
             dataset_class=_value_of(event.dataset_class),
