@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping
 
 from apps.info_gateway.fetch_ledger import SourceFetchLedger
+from apps.info_gateway.source_authorization import SourceAuthorization
 
 __all__ = ["BlockedSource", "FetchStats", "FetchResult", "SourceExecutor",
            "SourceRateGate", "build_executors"]
@@ -56,7 +57,8 @@ class FetchResult:
 
 
 class SourceExecutor:
-    def __init__(self, source_id: str, *, activation_identity: str | None,
+    def __init__(self, source_id: str, *,
+                 authorization: SourceAuthorization | None,
                  fetch: Callable[[Mapping[str, Any]], list[Mapping[str, Any]]],
                  convert: Callable[[Mapping[str, Any]], Any],
                  rate: SourceRateGate,
@@ -64,8 +66,8 @@ class SourceExecutor:
                  ledger: SourceFetchLedger,
                  sleep: Callable[[float], None] | None = None) -> None:
         self.source_id = source_id
-        self._identity = activation_identity
-        self.authorized = bool(activation_identity)
+        self._authorization = authorization
+        self.authorized = authorization is not None
         self._fetch = fetch
         self._convert = convert
         self._rate = rate
@@ -75,14 +77,23 @@ class SourceExecutor:
         self._last_wire: dt.datetime | None = None
 
     def fetch_page(self, params: Mapping[str, Any]) -> FetchResult:
-        if not self._identity:
+        auth = self._authorization
+        if auth is None:
             raise ExecutorRefused(
                 "SOURCE_NOT_AUTHORIZED",
-                f"{self.source_id!r} has no activation identity — refusing")
+                f"{self.source_id!r} has no authorization record — refusing "
+                "(a bare string is never an authorization)")
+        if auth.source_id != self.source_id:
+            raise ExecutorRefused(
+                "SOURCE_IDENTITY_MISMATCH",
+                f"authorization binds {auth.source_id!r} but this executor "
+                f"is {self.source_id!r} — sim and real provenance must "
+                "never mix")
         now = self._clock()
         if now.tzinfo is None:
             raise ExecutorRefused(
                 "NAIVE_CLOCK", "executor clock must be timezone-aware")
+        auth.validate(now)   # window + revocation, EVERY fetch
         day = now.astimezone(dt.timezone.utc).date()
         if self._ledger.count(day, self.source_id) >= self._rate.daily_cap:
             raise ExecutorRefused(
@@ -138,27 +149,47 @@ class BlockedSource:
                               f"{self.source_id!r}: {self._detail}")
 
 
+def _no_fetcher(params: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    raise ExecutorRefused(
+        "NO_FETCHER_WIRED",
+        "this executor has no fetch callable wired — a wire intent must "
+        "never be spent against a stub (wire the real fetcher or inject "
+        "offline items)")
+
+
 def build_executors(state_root, *,
-                    authorizations: Mapping[str, str | None]) -> dict[str, Any]:
-    """The Round-2 source matrix. Rates per AUTH-INFO-SOURCES draft:
-    fed ≥60s; gdelt ≥5s; edgar ≤5 req/s (0.2s min interval)."""
+                    authorizations: Mapping[str, SourceAuthorization],
+                    clock: Callable[[], dt.datetime] | None = None,
+                    sleep: Callable[[float], None] | None = None,
+                    fetchers: Mapping[str, Callable[[Mapping[str, Any]],
+                                                    list[Mapping[str, Any]]]]
+                    | None = None,
+                    ) -> dict[str, Any]:
+    """The Round-3 source matrix. Rates per AUTH-INFO-SOURCES draft; DAY
+    CAPS per directive §4 (superseding the draft): fed 400, gdelt 100,
+    edgar 100 — all wire intents incl. failures. ``clock``/``sleep`` are
+    injectable (the runtime injects its own clock; the default is the
+    UTC wall clock). ``fetchers`` binds the REAL per-source fetchers;
+    without one the executor's fetch REFUSES (NO_FETCHER_WIRED) — never
+    a silent stub."""
     ledger = SourceFetchLedger(state_root)
-    clock = lambda: dt.datetime.now(dt.timezone.utc)  # noqa: E731
-    sleep = lambda s: None  # noqa: E731
+    clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))  # noqa: E731
+    sleep = sleep or (lambda s: None)  # noqa: E731
+    fetchers = fetchers or {}
 
     def wired(source_id: str, rate: SourceRateGate, convert):
         return SourceExecutor(
-            source_id, activation_identity=authorizations.get(source_id),
-            fetch=lambda params: [dict(params.get("item", {}))],
+            source_id, authorization=authorizations.get(source_id),
+            fetch=fetchers.get(source_id, _no_fetcher),
             convert=convert, rate=rate, clock=clock, ledger=ledger,
             sleep=sleep)
 
     executors: dict[str, Any] = {
         "fed_press": wired("fed_press", SourceRateGate(60, 400),
                            _fed_convert),
-        "gdelt_doc": wired("gdelt_doc", SourceRateGate(5, 2000),
+        "gdelt_doc": wired("gdelt_doc", SourceRateGate(5, 100),
                            _gdelt_real_convert),
-        "edgar": wired("edgar", SourceRateGate(0.2, 1000),
+        "edgar": wired("edgar", SourceRateGate(0.2, 100),
                        _edgar_convert),
     }
     for source_id, detail in (

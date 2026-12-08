@@ -247,6 +247,10 @@ class CostedDeepSeekClient:
         return self._ledger
 
     @property
+    def model(self) -> str:
+        return self._activation.model
+
+    @property
     def spent_usd(self) -> Decimal:
         return self._ledger.occupied_usd()
 

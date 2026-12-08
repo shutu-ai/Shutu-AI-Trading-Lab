@@ -70,6 +70,10 @@ class AdapterAuthorization:
         self.revoked = revoked
 
     def validate(self, now: dt.datetime) -> None:
+        if now.tzinfo is None:
+            raise AdapterRefused(
+                "NAIVE_CLOCK",
+                "authorization validation requires a timezone-aware clock")
         record_scope = self.record.license.scope
         if set(self.symbols) - _BATCH1_SYMBOLS or not self.symbols:
             raise AdapterRefused(
@@ -94,6 +98,11 @@ class AdapterAuthorization:
             raise AdapterRefused(
                 "SCOPE_VIOLATION",
                 "adapter symbols exceed the authorization record's scope")
+        if now < self.valid_from:
+            raise AdapterRefused(
+                "AUTH_NOT_YET_VALID",
+                f"authorization valid from {self.valid_from.isoformat()} "
+                f"(now {now.isoformat()})")
         if now > self.valid_until:
             raise AdapterRefused(
                 "AUTH_EXPIRED",
@@ -145,6 +154,13 @@ class _Four29Ledger:
                        encoding="utf-8")
         os.replace(tmp, self._path)
         return self._days[key]
+
+    def count(self, day: dt.date) -> int:
+        """Reload-before-read: a restarted/reconnected adapter instance
+        sees the count the WHOLE DAY accumulated — the daily stop is day
+        state, never instance state."""
+        self._reload()
+        return self._days.get(day.isoformat(), 0)
 
 
 class AlpacaDataStreamAdapter:
@@ -220,6 +236,15 @@ class AlpacaDataStreamAdapter:
                 f"vendor receipt {sorted(receipt_symbols)} != requested "
                 f"{sorted(set(symbols))} — refusing a half-feed")
         self._subscribed = (tuple(symbols), feed)
+        # the receipt cross-check PASSED — our subscribe is a verified
+        # fact, so the adapter emits the subscribed state itself (the
+        # real vendor ack frames are consumed inside the SDK and never
+        # dispatched)
+        from apps.market_gateway.stream_transport import StreamMessage
+
+        self._out.append(StreamMessage(
+            kind="status", payload={"state": "subscribed"},
+            received_at=self._now()))
 
     def poll(self) -> Any | None:
         if not self._out:
@@ -233,6 +258,13 @@ class AlpacaDataStreamAdapter:
             # first — the daily stop refuses only once everything seen
             # has been surfaced
             return self._out.popleft()
+        if not self._stopped_429 and self._sdk is not None:
+            # the stop is DAY state: a restarted/reconnected instance
+            # inherits the persisted count (directive §2 — 429 计数在启动、
+            # 重连及运行期间持续有效)
+            today = self._now().astimezone(dt.timezone.utc).date()
+            if self._ledger.count(today) >= 3:
+                self._stopped_429 = True
         if self._stopped_429:
             raise AdapterRefused(
                 "FOUR29_DAILY_STOP",

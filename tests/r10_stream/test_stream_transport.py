@@ -237,22 +237,12 @@ def test_staleness_detected_while_connected() -> None:
     assert stream.is_stale(clock.now()) is True
 
 
-def test_alpaca_bridge_refuses_without_authorization_record() -> None:
+def test_alpaca_guard_bridge_is_retired() -> None:
+    """Round-3 sweep: the GUARD-ONLY placeholder is a loud tombstone —
+    its refusal behaviors migrated to the real factory + adapter."""
     from apps.market_gateway.stream_transport import AlpacaStreamTransport
 
-    with pytest.raises(Exception, match="BLOCKED_ENV"):
-        AlpacaStreamTransport(authorization_record=None)
-
-
-def test_alpaca_bridge_checks_sdk_lock_before_anything(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    import importlib.metadata
-
-    from apps.market_gateway.stream_transport import AlpacaStreamTransport
-
-    monkeypatch.setattr(importlib.metadata, "version",
-                        lambda _name: "0.46.0")
-    with pytest.raises(Exception, match="SDK_LOCK_VIOLATION"):
+    with pytest.raises(Exception, match="GUARD_RETIRED"):
         AlpacaStreamTransport(authorization_record=None)
 
 

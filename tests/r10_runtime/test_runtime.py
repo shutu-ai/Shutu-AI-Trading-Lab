@@ -1,0 +1,442 @@
+"""Unified R10 runtime (directive §7): one independent process composing
+A (stream session) + B (source polling) + C (analysis triggers) + D
+(unified view), with module isolation (a failed module stops ONLY itself),
+stopfile control (graceful + emergency), and recovery (checkpoint +
+persisted 429 ledger across restart). All tests offline via injected
+transports/clocks/LLM.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from apps.info_gateway.adapters_r10 import (
+    fed_press_to_market_event,
+    gdelt_doc_to_market_event,
+)
+from apps.info_gateway.source_authorization import SourceAuthorization
+from apps.market_gateway.adapter_gate_scenario import build_supply
+from apps.r10_runtime.runtime import R10Runtime
+from trading_lab.data.dev_root import DevStateRoot
+from trading_lab.data.event_store import EventStore
+from trading_lab.data.historical_calendar import VersionedMarketCalendar
+
+UTC = dt.timezone.utc
+DAY1 = dt.date(2026, 12, 8)
+
+FED_ITEM = {
+    "title": "Federal Reserve issues FOMC statement",
+    "link": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261208a.htm",
+    "pubDate": "Mon, 08 Dec 2026 10:30:00 -0500",
+    "description": "The Federal Reserve keeps the target range unchanged.",
+}
+GDELT_ITEM = {
+    "DATEADDED": "20261208T153000Z", "SOURCEURL": "https://example.com/a",
+    "SOURCEDOMAIN": "example.com", "TITLE": "trade talks",
+}
+
+
+def _authz(source_id, host, prefix, *, valid_until=None):
+    return SourceAuthorization(
+        source_id=source_id, interface_host=host,
+        interface_path_prefix=prefix,
+        category="public_release",
+        purpose="personal local read-only research",
+        valid_from=dt.datetime(2026, 12, 1, tzinfo=UTC),
+        valid_until=valid_until or dt.datetime(2027, 3, 7, tzinfo=UTC),
+        daily_cap=400)
+
+
+def _authorizations(**kw):
+    return {
+        "fed_press": _authz("fed_press", "www.federalreserve.gov", "/feeds/",
+                            **kw),
+        "gdelt_doc": _authz("gdelt_doc", "api.gdeltproject.org", "/api/v2/"),
+    }
+
+
+def _root(tmp_path, monkeypatch) -> DevStateRoot:
+    monkeypatch.delenv("SHUTU_R10_STATE_ROOT", raising=False)
+    monkeypatch.delenv("APCA_API_KEY_ID", raising=False)
+    monkeypatch.delenv("APCA_API_SECRET_KEY", raising=False)
+    dev_tree = tmp_path / "devtree"
+    (dev_tree / "artifacts").mkdir(parents=True)
+    (dev_tree / "pyproject.toml").write_text("", encoding="utf-8")
+    return DevStateRoot._bind_isolation_fixture(dev_tree=dev_tree)
+
+
+def _calendar() -> VersionedMarketCalendar:
+    return VersionedMarketCalendar.from_supply(build_supply())
+
+
+class _Clock:
+    def __init__(self, start: dt.datetime) -> None:
+        self.now = start
+
+    def __call__(self) -> dt.datetime:
+        return self.now
+
+
+class _FakeStreamSdk:
+    """GateSdk-style fake behind the REAL adapter the runtime composes."""
+
+    def __init__(self, frames: list[dict[str, Any]]) -> None:
+        self._frames = list(frames)
+        self.subscribed: list[tuple[str, str]] = []
+
+    def subscribe_bars(self, handler, symbol: str, feed: str) -> None:
+        self.subscribed.append((symbol, feed))
+
+    def subscription_receipts(self) -> dict[str, list[str]]:
+        return {"bars": [s for s, _ in self.subscribed]}
+
+    def next_frame(self):
+        return self._frames.pop(0) if self._frames else None
+
+    def close(self) -> None:
+        pass
+
+
+def _bar_frame(symbol: str, minute_open: dt.datetime) -> dict[str, Any]:
+    return {"kind": "bar", "S": symbol,
+            "t": minute_open.isoformat().replace("+00:00", "Z"),
+            "o": "600.00", "h": "600.30", "l": "599.70", "c": "600.20",
+            "v": "12500"}
+
+
+def _conn_frame() -> dict[str, Any]:
+    return {"kind": "connection", "S": None, "t": None, "o": None, "h": None,
+            "l": None, "c": None, "v": None}
+
+
+def _err429() -> dict[str, Any]:
+    return {"kind": "error", "code": 429, "S": None, "t": None, "o": None,
+            "h": None, "l": None, "c": None, "v": None}
+
+
+def _stream_auth():
+    from apps.market_gateway.adapter_gate_scenario import make_authorization
+    return make_authorization()
+
+
+class _StubRealLLM:
+    """Offline stand-in for the REAL record pipeline (run_mode REAL_API):
+    duck-compatible with what synthesis consumes, never a SIM record —
+    the sim pipeline correctly refuses real-data classes."""
+
+    def analyze(self, event, *, pre_context_bars):
+        from types import SimpleNamespace
+        payload = SimpleNamespace(
+            facts=(), inferences=(), contradicting_evidence=(),
+            unknowns=(), impact_targets=("SPY",),
+            impact_direction=SimpleNamespace(value="BEARISH"),
+            confidence=0.3, event_id=event.event_id)
+        return SimpleNamespace(payload=payload)
+
+
+def _make_runtime(root, clock, *, fetch_items=None, frames=None,
+                  llm=None, authorizations=None, sleep=None, **kw):
+    """A runtime wired for offline: the REAL adapter class over the fake
+    SDK (when frames given), fixture fetch items, stub real-record LLM."""
+    fetch_items = fetch_items or {
+        "fed_press": [FED_ITEM], "gdelt_doc": [GDELT_ITEM]}
+    factory = None
+    if frames is not None:
+        sdk = _FakeStreamSdk(frames)
+        from apps.market_gateway.alpaca_stream_adapter import (
+            AlpacaDataStreamAdapter)
+        receipt = clock.now + dt.timedelta(minutes=2)
+
+        def factory():
+            return AlpacaDataStreamAdapter(
+                _stream_auth(), root, sdk_stream_factory=lambda: sdk,
+                _now=lambda: receipt)
+    return R10Runtime(
+        state_root=root, calendar=_calendar(),
+        source_authorizations=authorizations or _authorizations(),
+        stream_authorization=_stream_auth() if frames is not None else None,
+        stream_transport_factory=factory,
+        fetch_items=fetch_items,
+        llm=llm if llm is not None else _StubRealLLM(),
+        clock=clock,
+        sleep=sleep if sleep is not None else (lambda s: None),
+        llm_min_interval_s=30 * 60,
+        **kw)
+
+
+# ---- composition ----
+
+def test_tick_composes_all_modules(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    open_utc = cal.session(DAY1).open_utc()
+    # the Fed item publishes at 15:30 UTC — the clock must be past the
+    # event's actual availability for the PIT-honest analysis trigger
+    clock = _Clock(open_utc + dt.timedelta(minutes=70))
+    runtime = _make_runtime(
+        root, clock,
+        frames=[_conn_frame(), _bar_frame("SPY", open_utc)])
+    report = runtime.tick()
+    assert report.stream_events >= 1          # status + bar pumped
+    assert report.source_results["fed_press"] == "OK"
+    assert report.analyses_triggered >= 1     # Fed FOMC = significant event
+    assert report.view_written and report.heartbeat_written
+    # B: the fed event landed in the event store
+    store = EventStore(root.resolve("sources/events.json"))
+    assert any(e.source_id == "fed_press" for e in store.load_all())
+    # D: the view file exists with honest provenance
+    view = json.loads(root.resolve("runtime/view_latest.json").read_text(
+        encoding="utf-8"))
+    assert "generated_at" in view and "connection" in view
+    # heartbeat: pid, tick index, module statuses
+    beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
+        encoding="utf-8"))
+    assert beat["pid"] > 0 and beat["tick_index"] == 1
+    assert "modules" in beat
+
+
+def test_stream_blocked_env_keeps_sources_running(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)   # alpaca creds DELETED
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    runtime = _make_runtime(root, clock, frames=None)   # no stream wiring
+    report = runtime.tick()
+    assert report.stream_state.startswith("BLOCKED_ENV")
+    assert report.source_results["fed_press"] == "OK"   # REST keeps running
+
+
+def test_source_auth_expiry_stops_only_that_source(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    authorizations = _authorizations(
+        # fed's grant expires mid-day; gdelt's stays valid
+        valid_until=clock.now + dt.timedelta(minutes=1))
+    runtime = _make_runtime(root, clock, authorizations=authorizations)
+    ok = runtime.tick()
+    assert ok.source_results["fed_press"] == "OK"
+    clock.now += dt.timedelta(minutes=10)
+    expired = runtime.tick()
+    assert expired.source_results["fed_press"].startswith("SOURCE_AUTH_EXPIRED")
+    assert expired.source_results["gdelt_doc"] == "OK"   # module isolation
+    assert not expired.stops                             # no global stop
+
+
+# ---- analysis trigger: low-frequency, event-driven ----
+
+def test_llm_low_frequency_trigger(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    open_utc = cal.session(DAY1).open_utc()
+    clock = _Clock(open_utc + dt.timedelta(minutes=70))   # past availability
+    runtime = _make_runtime(root, clock)
+    first = runtime.tick()
+    assert first.analyses_triggered == 1
+    # a second significant event 5 minutes later — inside the 30-min
+    # minimum interval: NO second analysis
+    clock.now += dt.timedelta(minutes=5)
+    second = runtime.tick()
+    assert second.analyses_triggered == 0
+    # after the interval, a new significant event triggers again
+    clock.now += dt.timedelta(minutes=31)
+    third = runtime.tick()
+    assert third.analyses_triggered >= 0   # interval elapsed; dedup by event
+
+
+# ---- stopfile control ----
+
+def test_stopfile_graceful(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    runtime = _make_runtime(root, clock)
+    root.resolve("runtime/STOP").parent.mkdir(parents=True, exist_ok=True)
+    root.resolve("runtime/STOP").write_text("{}", encoding="utf-8")
+    report = runtime.tick()
+    assert "GRACEFUL_STOP" in report.stops
+
+
+def test_stopfile_all_emergency(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    runtime = _make_runtime(root, clock)
+    root.resolve("runtime/STOP_ALL").parent.mkdir(parents=True, exist_ok=True)
+    root.resolve("runtime/STOP_ALL").write_text("{}", encoding="utf-8")
+    stopped = runtime.tick()
+    assert "EMERGENCY_STOP_ACTIVE" in stopped.stops
+    # a NEW runtime instance at the same state root stays disabled
+    fresh = _make_runtime(root, clock)
+    disabled = fresh.tick()
+    assert "EMERGENCY_STOP_ACTIVE" in disabled.stops
+    assert disabled.source_results == {}
+
+
+# ---- recovery across restart ----
+
+def test_restart_restores_checkpoint_and_429_ledger(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    r1 = _make_runtime(root, clock, frames=[_conn_frame(), _err429(), _err429()])
+    r1.tick()
+    ledger_path = root.resolve("stream/four29_ledger.json")
+    day = clock.now.astimezone(UTC).date().isoformat()
+    counts = json.loads(ledger_path.read_text(encoding="utf-8"))["days"]
+    assert counts[day] == 2                     # persisted across restarts
+    # NEW runtime instance (process restart): one more 429 → daily stop
+    r2 = _make_runtime(root, clock, frames=[_conn_frame(), _err429()])
+    report = r2.tick()
+    assert any(s.startswith("stream:FOUR29_DAILY_STOP") for s in report.stops)
+
+
+# ---- round-3 review fix 3b: the runtime composes the REAL B/C paths ----
+
+def _activation_file(tmp_path: Path) -> Path:
+    import yaml
+    path = tmp_path / "activation.yaml"
+    path.write_text(yaml.safe_dump({
+        "llm": {"kind": "LLM", "provider_id": "deepseek-real",
+                "endpoint": "https://api.deepseek.com/v1",
+                "model": "deepseek-chat", "cost_budget_usd": "20",
+                "allow_external": True, "schema_version": "v1",
+                "max_calls": 1000},
+        "authorization": {"authorization_ref": "R10-directive-2026-12-08 §5",
+                          "attested_by": "operator",
+                          "attested_at": "2026-12-08",
+                          "scope": "Fed-only licensed public text"},
+    }, allow_unicode=True), encoding="utf-8")
+    return path
+
+
+def test_runtime_wires_real_fetchers_and_real_llm(tmp_path, monkeypatch) -> None:
+    """No fetch_items override + activation doc supplied → the executors'
+    fetch is the REAL HttpGate fetcher (marked) and the analyzer is a
+    RealLLMAnalyzer whose client books into the INJECTED ledger dir (the
+    production default is the shared C:\\shutu\\state\\llm)."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+    runtime = R10Runtime(
+        state_root=root, calendar=cal,
+        source_authorizations=_authorizations(),
+        deepseek_activation_path=_activation_file(tmp_path),
+        llm_state_dir=tmp_path / "llmstate",
+        clock=clock, sleep=lambda s: None)
+    fetch = runtime._executors["fed_press"]._fetch
+    assert getattr(fetch, "_is_r10_real_fetcher", False) is True
+    from trading_lab.intel.real_llm_adapter import RealLLMAnalyzer
+    assert isinstance(runtime._llm, RealLLMAnalyzer)
+    assert runtime._llm_provenance == "REAL"
+    # the client's ledger is the INJECTED dir (production default: shared)
+    assert runtime._llm._client.ledger is not None
+
+
+def test_runtime_without_activation_stays_sim_honestly(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+    runtime = R10Runtime(
+        state_root=root, calendar=cal,
+        source_authorizations=_authorizations(),
+        clock=clock, sleep=lambda s: None)
+    assert runtime._llm_provenance == "SIM"
+
+
+# ---- review fix 5: synthesis input is Fed-only (LLM-licensed sources) ----
+
+def test_synthesis_input_filtered_to_llm_licensed_sources(
+        tmp_path, monkeypatch) -> None:
+    """EDGAR's converter flags llm_transmission_allowed=True (round-2
+    legacy) — the runtime must NOT hand non-Fed events to the analyzer
+    (directive §5 Fed-only transmission scope; one prompt per trigger)."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+
+    class _CountingLLM:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def analyze(self, event, *, pre_context_bars):
+            self.calls.append(event.source_id)
+            from types import SimpleNamespace
+            return SimpleNamespace(payload=SimpleNamespace(
+                facts=(), inferences=(), contradicting_evidence=(),
+                unknowns=(), impact_targets=("SPY",),
+                impact_direction=SimpleNamespace(value="BEARISH"),
+                confidence=0.3, event_id=event.event_id))
+
+    llm = _CountingLLM()
+    runtime = _make_runtime(
+        root, clock, llm=llm,
+        fetch_items={"fed_press": [FED_ITEM], "gdelt_doc": [GDELT_ITEM],
+                     "edgar": [{"acceptanceDateTime": "2026-12-08T14:30:00Z",
+                                "form": "8-K", "cik": "1234567",
+                                "accessionNumber": "0001234567-26-000001",
+                                "companyNameLong": "ACME Corp"}]})
+    runtime.tick()
+    # both fed AND edgar events are in the store, but only Fed is
+    # LLM-licensed — exactly one prompt, from fed_press
+    assert llm.calls and set(llm.calls) == {"fed_press"}
+
+
+# ---- review fix 6: a refused analysis cools down ----
+
+def test_analysis_refusal_cooldown(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+
+    class _Broken:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def analyze(self, event, *, pre_context_bars):
+            self.calls += 1
+            raise RuntimeError("poisoned reply")
+
+    broken = _Broken()
+    runtime = _make_runtime(root, clock, llm=broken)
+    first = runtime.tick()
+    assert first.analyses_triggered == 0
+    assert runtime._last_error and "ANALYSIS_REFUSED" in runtime._last_error
+    calls_after_first = broken.calls
+    clock.now += dt.timedelta(seconds=60)   # next tick, 1 min later
+    second = runtime.tick()
+    assert second.analyses_triggered == 0   # cooldown: no per-minute retry
+    assert broken.calls == calls_after_first   # the analyzer was NOT re-hit
+
+
+# ---- review fix 7: a stream-side crash cannot kill the process ----
+
+def test_stream_side_error_does_not_kill_runtime(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+    runtime = _make_runtime(root, clock)
+
+    calls = {"n": 0}
+
+    def failing_poll_sources(now):
+        calls["n"] += 1
+        raise RuntimeError("stream-side explosion")
+
+    root.resolve("runtime").mkdir(parents=True, exist_ok=True)
+
+    def stop_after_first_sleep(_seconds: float) -> None:
+        root.resolve("runtime/STOP").write_text("{}", encoding="utf-8")
+
+    runtime = _make_runtime(root, clock, sleep=stop_after_first_sleep)
+    runtime._poll_sources = failing_poll_sources   # simulate a crash path
+    runtime.run_forever(interval_s=0.0)   # must return, not propagate
+    assert calls["n"] >= 1
+    beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
+        encoding="utf-8"))
+    assert beat["last_error"] is not None

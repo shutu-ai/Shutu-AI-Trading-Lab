@@ -77,11 +77,27 @@ def test_fed_fetcher_parses_recorded_fixture() -> None:
 
 def test_multisource_drive_through_event_store_with_coverage(
         state_root) -> None:
+    from apps.info_gateway.source_authorization import (
+        parse_source_authorization)
     from apps.info_gateway.source_executor import (
         SourceExecutor, SourceRateGate, build_executors)
 
+    def _src_auth(source_id, host, prefix):
+        return parse_source_authorization({
+            "source_id": source_id, "interface_host": host,
+            "interface_path_prefix": prefix,
+            "category": "public_release",
+            "purpose": "personal local read-only research",
+            "valid_from": "2026-12-07T00:00:00Z",
+            "valid_until": "2027-03-07T00:00:00Z",
+            "daily_cap": 400})
+
     wired = build_executors(state_root, authorizations={
-        "fed_press": "owner", "gdelt_doc": "owner", "edgar": "owner"})
+        "fed_press": _src_auth("fed_press", "www.federalreserve.gov",
+                               "/feeds/"),
+        "gdelt_doc": _src_auth("gdelt_doc", "api.gdeltproject.org",
+                               "/api/v2/"),
+        "edgar": _src_auth("edgar", "data.sec.gov", "/submissions/")})
     xml = (REPO / "apps" / "info_gateway" / "fixtures"
            / "fed_press_sample.xml").read_text(encoding="utf-8")
     fed_items = FedPressFetcher().parse(xml)

@@ -24,9 +24,22 @@ from apps.info_gateway.adapters_r10 import (
 )
 from apps.info_gateway.coverage import coverage_report
 from apps.info_gateway.fed_executor import FedPressFetcher
+from apps.info_gateway.source_authorization import parse_source_authorization
 from apps.info_gateway.source_executor import build_executors
 from trading_lab.data.dev_root import DevStateRoot
 from trading_lab.data.event_store import EventStore
+
+
+def _source_auth(source_id: str, host: str, prefix: str):
+    """Directive §2: structured authorization records — never bare strings."""
+    return parse_source_authorization({
+        "source_id": source_id, "interface_host": host,
+        "interface_path_prefix": prefix,
+        "category": "public_release",
+        "purpose": "personal local read-only research",
+        "valid_from": "2026-12-07T00:00:00Z",
+        "valid_until": "2027-03-07T00:00:00Z",
+        "daily_cap": 400})
 from trading_lab.data.events_r10 import InfoSourceActivation
 
 RUN_DATE = dt.date.today().isoformat()
@@ -58,7 +71,11 @@ def run_multisource_drive(state_root: DevStateRoot) -> dict:
                            "edgar": _grant("edgar", True, ("CORPORATE", "EARNINGS")),
                        })
     wired = build_executors(state_root, authorizations={
-        "fed_press": "owner", "gdelt_doc": "owner", "edgar": "owner"})
+        "fed_press": _source_auth("fed_press", "www.federalreserve.gov",
+                                  "/feeds/"),
+        "gdelt_doc": _source_auth("gdelt_doc", "api.gdeltproject.org",
+                                  "/api/v2/"),
+        "edgar": _source_auth("edgar", "data.sec.gov", "/submissions/")})
     fed_items = FedPressFetcher().parse(
         (REPO_ROOT / "apps" / "info_gateway" / "fixtures"
          / "fed_press_sample.xml").read_text(encoding="utf-8"))

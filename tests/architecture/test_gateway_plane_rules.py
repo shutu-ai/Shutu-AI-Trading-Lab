@@ -43,6 +43,9 @@ def _write(tmp_path: Path, code: str) -> Path:
     "import httpx\n",
     "import alpaca\n",
     "from alpaca.common import RESTClient\n",
+    "from alpaca.broker import BrokerClient\n",
+    "from alpaca.trade import TradingClient\n",
+    "from alpaca.database import something\n",   # prefix-similar ≠ alpaca.data
     "import importlib\nimportlib.import_module('socket')\n",
     "from artifacts.evidence import something\n",
     "import poc_tools\n",
@@ -64,6 +67,9 @@ def test_forbidden_gateway_imports_rejected(tmp_path, code):
     "import json\nimport re\n",
     "from decimal import Decimal\n",
     "import trading_lab.brokers_extra\n",  # prefix-similar: not brokers
+    "from alpaca.data.live.stock import StockDataStream\n",
+    "from alpaca.data.enums import DataFeed\n",
+    "import alpaca.data\n",
 ])
 def test_legal_gateway_imports_not_flagged(tmp_path, code):
     violations = ca.check_gateway_file(_write(tmp_path, code))
