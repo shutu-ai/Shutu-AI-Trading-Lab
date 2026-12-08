@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Iterable
 
-from src.trading_lab.intel.schema import ImpactDirection
+from trading_lab.intel.schema import ImpactDirection
 from trading_lab.data.bars_r10 import MinuteBarStore
 from trading_lab.security.canonical import canonical_digest
 
