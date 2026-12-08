@@ -58,12 +58,18 @@ def _load_stream_authorization(record_path: Path) -> AdapterAuthorization:
     payload = json.loads(record_path.read_text(encoding="utf-8"))
     record = parse_authorization_record(payload)
     scope = record.license.scope
+    # the strict record schema has NO top-level valid_from/valid_until —
+    # the window comes from scope.start/end (same convention as the
+    # acceptance harness; found on the first real runtime launch,
+    # 2026-12-08 §6)
     return AdapterAuthorization(
         record,
         symbols=tuple(scope.symbols), feed=str(scope.feed),
-        valid_from=_parse_utc(payload["valid_from"]),
-        valid_until=_parse_utc(payload["valid_until"]),
-        revoked=bool(payload.get("revoked", False)))
+        valid_from=dt.datetime.combine(scope.start, dt.time.min,
+                                       tzinfo=dt.timezone.utc),
+        valid_until=dt.datetime.combine(scope.end, dt.time.min,
+                                        tzinfo=dt.timezone.utc),
+        revoked=False)
 
 
 def _parse_utc(raw: str) -> dt.datetime:
