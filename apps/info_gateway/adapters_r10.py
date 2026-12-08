@@ -124,7 +124,8 @@ def fed_press_to_market_event(item: Mapping[str, str], *,
 def gdelt_doc_to_market_event(record: Mapping[str, str], *,
                               dataset_class: DatasetClass =
                               DatasetClass.HISTORICAL_REPLAY,
-                              observed_at: dt.datetime | None = None) -> MarketEvent:
+                              observed_at: dt.datetime | None = None,
+                              source_id: str = "gdelt_sim") -> MarketEvent:
     raw = record["DATEADDED"]
     date_added = dt.datetime.strptime(raw, "%Y%m%dT%H%M%SZ").replace(
         tzinfo=dt.timezone.utc)
@@ -135,8 +136,8 @@ def gdelt_doc_to_market_event(record: Mapping[str, str], *,
         evidence=TimeEvidence.VENDOR_FACT,
         evidence_detail="GDELT DOC DATEADDED (indexing time — the PIT anchor)")
     return MarketEvent(
-        event_id=_event_id("gdelt_sim", fingerprint),
-        source_id="gdelt_sim",
+        event_id=_event_id(source_id, fingerprint),
+        source_id=source_id,
         source_url=record["SOURCEURL"],
         credibility="MACHINE_CODED",
         category=EventCategory.INTERNATIONAL,

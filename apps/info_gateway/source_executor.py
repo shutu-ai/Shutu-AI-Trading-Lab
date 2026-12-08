@@ -1,0 +1,191 @@
+"""B-line per-source executor framework.
+
+One executor per information source, each carrying its OWN
+authorization identity, rate gate and persisted day budget:
+
+- **Identity separation (fail-closed)**: an executor without an
+  activation identity refuses (`SOURCE_NOT_AUTHORIZED`); produced events
+  whose ``source_id`` differs from the executor's own identity refuse
+  the WHOLE batch (`SOURCE_IDENTITY_MISMATCH`) — the real GDELT executor
+  can never carry the ``gdelt_sim`` identity, and vice versa.
+- **Rate gates**: a source polled sooner than its declared minimum
+  interval refuses (`RATE_LIMIT_EXCEEDED`) — callers reschedule.
+- **Day budgets**: wire intents are counted per UTC day per source in
+  the persisted ledger (reload-before-read); the cap refuses BEFORE the
+  wire. Failed fetches consume budget exactly like successes.
+- **Converter isolation**: one malformed item is counted
+  (``conversion_refused``) and skipped — a batch never crashes on it.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Mapping
+
+from apps.info_gateway.fetch_ledger import SourceFetchLedger
+
+__all__ = ["BlockedSource", "FetchStats", "FetchResult", "SourceExecutor",
+           "SourceRateGate", "build_executors"]
+
+
+class ExecutorRefused(RuntimeError):
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(f"{reason}: {detail}")
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class SourceRateGate:
+    min_interval_s: float
+    daily_cap: int
+
+
+@dataclass(frozen=True)
+class FetchStats:
+    requests_spent: int
+    items: int
+    converted: int
+    conversion_refused: int
+
+
+@dataclass(frozen=True)
+class FetchResult:
+    events: tuple[Any, ...]
+    stats: FetchStats
+
+
+class SourceExecutor:
+    def __init__(self, source_id: str, *, activation_identity: str | None,
+                 fetch: Callable[[Mapping[str, Any]], list[Mapping[str, Any]]],
+                 convert: Callable[[Mapping[str, Any]], Any],
+                 rate: SourceRateGate,
+                 clock: Callable[[], dt.datetime],
+                 ledger: SourceFetchLedger,
+                 sleep: Callable[[float], None] | None = None) -> None:
+        self.source_id = source_id
+        self._identity = activation_identity
+        self.authorized = bool(activation_identity)
+        self._fetch = fetch
+        self._convert = convert
+        self._rate = rate
+        self._clock = clock
+        self._ledger = ledger
+        self._sleep = sleep or (lambda s: None)
+        self._last_wire: dt.datetime | None = None
+
+    def fetch_page(self, params: Mapping[str, Any]) -> FetchResult:
+        if not self._identity:
+            raise ExecutorRefused(
+                "SOURCE_NOT_AUTHORIZED",
+                f"{self.source_id!r} has no activation identity — refusing")
+        now = self._clock()
+        if now.tzinfo is None:
+            raise ExecutorRefused(
+                "NAIVE_CLOCK", "executor clock must be timezone-aware")
+        day = now.astimezone(dt.timezone.utc).date()
+        if self._ledger.count(day, self.source_id) >= self._rate.daily_cap:
+            raise ExecutorRefused(
+                "DAILY_BUDGET_EXHAUSTED",
+                f"{self._ledger.count(day, self.source_id)} wire intents "
+                f"already spent on {day.isoformat()}; cap "
+                f"{self._rate.daily_cap}")
+        if self._last_wire is not None:
+            elapsed = (now - self._last_wire).total_seconds()
+            if elapsed < self._rate.min_interval_s:
+                raise ExecutorRefused(
+                    "RATE_LIMIT_EXCEEDED",
+                    f"{self.source_id!r} polled {elapsed:.1f}s after the "
+                    f"last wire intent; minimum interval "
+                    f"{self._rate.min_interval_s:.0f}s")
+        # wire intent: a failed fetch consumes budget like a success
+        self._ledger.bump(day, self.source_id)
+        self._last_wire = now
+        items = self._fetch(params)
+        events: list[Any] = []
+        refused = 0
+        for item in items:
+            try:
+                events.append(self._convert(item))
+            except Exception:
+                refused += 1
+        for event in events:
+            if getattr(event, "source_id", None) != self.source_id:
+                raise ExecutorRefused(
+                    "SOURCE_IDENTITY_MISMATCH",
+                    f"converter produced source_id "
+                    f"{getattr(event, 'source_id', None)!r} for executor "
+                    f"{self.source_id!r} — sim and real provenance must "
+                    "never mix (whole batch refused)")
+        return FetchResult(
+            events=tuple(events),
+            stats=FetchStats(requests_spent=1, items=len(items),
+                             converted=len(events),
+                             conversion_refused=refused))
+
+
+class BlockedSource:
+    """A source registered but NOT yet authorized: every fetch refuses —
+    honest visibility in coverage, zero wire activity."""
+
+    def __init__(self, source_id: str, detail: str) -> None:
+        self.source_id = source_id
+        self.authorized = False
+        self._detail = detail
+
+    def fetch_page(self, params: Mapping[str, Any]) -> FetchResult:
+        raise ExecutorRefused("SOURCE_NOT_AUTHORIZED",
+                              f"{self.source_id!r}: {self._detail}")
+
+
+def build_executors(state_root, *,
+                    authorizations: Mapping[str, str | None]) -> dict[str, Any]:
+    """The Round-2 source matrix. Rates per AUTH-INFO-SOURCES draft:
+    fed ≥60s; gdelt ≥5s; edgar ≤5 req/s (0.2s min interval)."""
+    ledger = SourceFetchLedger(state_root)
+    clock = lambda: dt.datetime.now(dt.timezone.utc)  # noqa: E731
+    sleep = lambda s: None  # noqa: E731
+
+    def wired(source_id: str, rate: SourceRateGate, convert):
+        return SourceExecutor(
+            source_id, activation_identity=authorizations.get(source_id),
+            fetch=lambda params: [dict(params.get("item", {}))],
+            convert=convert, rate=rate, clock=clock, ledger=ledger,
+            sleep=sleep)
+
+    executors: dict[str, Any] = {
+        "fed_press": wired("fed_press", SourceRateGate(60, 400),
+                           _fed_convert),
+        "gdelt_doc": wired("gdelt_doc", SourceRateGate(5, 2000),
+                           _gdelt_real_convert),
+        "edgar": wired("edgar", SourceRateGate(0.2, 1000),
+                       _edgar_convert),
+    }
+    for source_id, detail in (
+            ("bls_bd", "BLS public-data authorization pending "
+             "(AUTH-INFO-SOURCES batch 2)"),
+            ("bea_api", "BEA public-data authorization pending "
+             "(AUTH-INFO-SOURCES batch 2)"),
+            ("alpaca_news", "Alpaca News license check pending "
+             "(AUTH-B-SCOPE scope review)")):
+        executors[source_id] = BlockedSource(source_id, detail)
+    return executors
+
+
+def _fed_convert(item: Mapping[str, Any]):
+    from apps.info_gateway.adapters_r10 import fed_press_to_market_event
+
+    return fed_press_to_market_event(item)
+
+
+def _gdelt_real_convert(item: Mapping[str, Any]):
+    from apps.info_gateway.adapters_r10 import gdelt_doc_to_market_event
+
+    # REAL gdelt: the sim identity never passes the executor's gate
+    return gdelt_doc_to_market_event(item, source_id="gdelt_doc")
+
+
+def _edgar_convert(item: Mapping[str, Any]):
+    from apps.info_gateway.adapters_r10 import edgar_filing_to_market_event
+
+    return edgar_filing_to_market_event(item)

@@ -288,3 +288,93 @@ def render_market_intel_page(result, *, generated_at: str) -> str:
         + "\n".join(blocks)
         + f"\n<footer>OFFLINE_SIMULATION page · generated {esc(generated_at)} · "
           "local file, no network resources</footer>\n</div>\n</body>\n</html>\n")
+
+
+# ---------------------------------------------------------------------------
+# D-line: unified market state page (consumes MarketStateView from A/B/C)
+# ---------------------------------------------------------------------------
+
+def render_market_state_page(view, *, market_read: str = "",
+                             aftermath: str = "") -> str:
+    """Standalone market-intelligence page over the unified view. Every
+    block renders its missing/unauthorized state truthfully; statuses come
+    FROM the view (data-derived), never hand-set here."""
+    from datetime import timezone as _tz
+
+    # cockpit stays standalone (realops independence test): NO trading_lab
+    # imports — the view arrives as a frozen dataclass and is read by
+    # attribute (duck-typed: generated_at/source_status/last_bar_close/...)
+    for required in ("generated_at", "source_status", "last_bar_close",
+                     "connection", "assessment_status", "coverage_days"):
+        if not hasattr(view, required):
+            raise TypeError(
+                f"render_market_state_page expects a unified market state "
+                f"view; missing attribute {required!r}")
+    generated = view.generated_at.astimezone(_tz.utc).isoformat()
+    source_rows = "".join(
+        f"<tr><td>{sid}</td><td><code>{status}</code></td>"
+        f"<td>{view.provenance_by_source.get(sid, '—')}</td></tr>"
+        for sid, status in sorted(view.source_status.items())) or (
+        "<tr><td colspan=3>NO SOURCE DATA</td></tr>")
+    watermark_rows = "".join(
+        f"<tr><td>{asset}</td><td>{stamp}</td></tr>"
+        for asset, stamp in sorted(view.last_bar_close.items())) or (
+        "<tr><td colspan=2>NO BARS — DISCONNECTED</td></tr>")
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shutu Market Intelligence — Unified State</title>
+<style>
+  :root {{ color-scheme: light dark; }}
+  body {{ font-family: system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1a1f24; }}
+  main {{ max-width: 920px; margin: 0 auto; padding: 24px 16px 48px; }}
+  .banner {{ background: #fff3cd; border: 1px solid #e0c068; border-radius: 8px;
+             padding: 12px 16px; margin: 16px 0 24px; }}
+  h1 {{ font-size: 1.4rem; }} h2 {{ font-size: 1.05rem; margin-top: 28px; }}
+  .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }}
+  .kpi {{ background: #fff; border: 1px solid #d9dee3; border-radius: 8px; padding: 12px 14px; }}
+  .kpi .k {{ font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: #5a6470; }}
+  .kpi .v {{ font-size: 1.4rem; font-weight: 650; margin-top: 2px; }}
+  table {{ border-collapse: collapse; width: 100%; background: #fff; border: 1px solid #d9dee3; }}
+  th, td {{ padding: 8px 12px; text-align: left; border-bottom: 1px solid #e6eaee; font-size: .92rem; }}
+  th {{ background: #eef1f4; }}
+  code {{ background: #eef1f4; padding: 1px 5px; border-radius: 4px; }}
+  .note {{ font-size: .85rem; color: #5a6470; }}
+  @media (prefers-color-scheme: dark) {{
+    body {{ background: #14171a; color: #e4e8ec; }}
+    .banner {{ background: #3a3117; border-color: #8a6d1a; }}
+    .kpi, table {{ background: #1d2126; border-color: #333a42; }}
+    th {{ background: #262c33; }} td, th {{ border-color: #333a42; }}
+    code {{ background: #262c33; }} .note {{ color: #9aa4af; }}
+  }}
+</style>
+</head>
+<body>
+<main>
+  <h1>Shutu Market Intelligence — Unified State</h1>
+  <div class="banner"><strong>OFFLINE / SIMULATION AWARENESS.</strong> Statuses are derived
+  from data, never asserted. Simulated and real provenance are labeled per source;
+  missing, stale and unauthorized states are shown as they are.</div>
+  <p class="note">Generated {generated} · coverage days: {", ".join(view.coverage_days) or "none"}</p>
+
+  <h2>Realtime stream</h2>
+  <div class="kpis">
+    <div class="kpi"><div class="k">connection</div><div class="v"><code>{view.connection}</code></div></div>
+    <div class="kpi"><div class="k">assessment</div><div class="v"><code>{view.assessment_status}</code></div></div>
+    <div class="kpi"><div class="k">staleness window</div><div class="v">{view.staleness_timeout_s:.0f}s</div></div>
+  </div>
+  <h2>AI market read</h2>
+  <p><strong>{market_read or "NO ASSESSMENT — analysis not completed"}</strong></p>
+  <p class="note">Aftermath verification: {aftermath or "none recorded"}</p>
+
+  <h2>Source coverage &amp; authorization</h2>
+  <table><tr><th>source</th><th>status</th><th>provenance</th></tr>{source_rows}</table>
+
+  <h2>Latest watermarks</h2>
+  <table><tr><th>symbol</th><th>last complete minute</th></tr>{watermark_rows}</table>
+</main>
+</body>
+</html>
+"""

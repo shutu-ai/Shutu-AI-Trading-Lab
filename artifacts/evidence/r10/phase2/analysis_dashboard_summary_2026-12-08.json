@@ -1,0 +1,51 @@
+{
+  "assessment_id": "d19c71c33e487992188dc32fb48f293e6754085cc17ad8bf323ebf0e76ffd94c",
+  "asset_impacts": [
+    {
+      "asset": "SPY",
+      "confidence": 0.4,
+      "direction": "BEARISH",
+      "rationale": "1 licensed outcome(s) vote; majority direction BEARISH"
+    },
+    {
+      "asset": "QQQ",
+      "confidence": 0.4,
+      "direction": "BEARISH",
+      "rationale": "1 licensed outcome(s) vote; majority direction BEARISH"
+    }
+  ],
+  "conflicts": [],
+  "generated_at": "2026-12-08T12:55:13.084905+00:00",
+  "label": "UNIFIED_MARKET_ANALYSIS_GATE + MARKET_INTELLIGENCE_UI_GATE",
+  "llm_transmission_evidence": {
+    "edgar": "PROMPTED",
+    "fed_press": "PROMPTED",
+    "gdelt_sim": "REFUSED"
+  },
+  "locked_at": "2026-12-08T14:35:00+00:00",
+  "offline": true,
+  "page_bytes": 3478,
+  "post_lock_verdict": {
+    "agree": 1,
+    "detail": "1/2 post-lock asset reads agree (lock 2026-12-08T14:35:00+00:00)",
+    "scored_bars": 2,
+    "status": "SCORED"
+  },
+  "pre_lock_verdict": {
+    "scored_bars": 0,
+    "status": "PENDING"
+  },
+  "sources_cited": [
+    "edgar",
+    "fed_press"
+  ],
+  "state_root": "artifacts/r10_state",
+  "unknowns": [
+    "Actual statement wording",
+    "Term premium response",
+    "Underlying primary reporting",
+    "Direction signal",
+    "no licensed international source contributed to this assessment",
+    "all inputs are offline-simulated or recorded fixtures until real-source grants activate"
+  ]
+}

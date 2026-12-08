@@ -1,0 +1,60 @@
+{
+  "coverage": {
+    "alpaca_news": {
+      "converted": 0,
+      "requests_spent": 0,
+      "status": "NOT_AUTHORIZED"
+    },
+    "bea_api": {
+      "converted": 0,
+      "requests_spent": 0,
+      "status": "NOT_AUTHORIZED"
+    },
+    "bls_bd": {
+      "converted": 0,
+      "requests_spent": 0,
+      "status": "NOT_AUTHORIZED"
+    },
+    "edgar": {
+      "conversion_refused": 0,
+      "converted": 1,
+      "requests_spent": 1,
+      "status": "OK"
+    },
+    "fed_press": {
+      "conversion_refused": 0,
+      "converted": 2,
+      "requests_spent": 1,
+      "status": "OK"
+    },
+    "gdelt_doc": {
+      "conversion_refused": 0,
+      "converted": 1,
+      "requests_spent": 1,
+      "status": "OK"
+    }
+  },
+  "dedup_check": {
+    "after": 4,
+    "before": 4
+  },
+  "generated_at": "2026-12-08T12:49:21.317587+00:00",
+  "label": "MULTISOURCE_ADAPTER_GATE",
+  "llm_transmission_by_source": {
+    "edgar": true,
+    "fed_press": true,
+    "gdelt_doc": false
+  },
+  "offline": true,
+  "state_root": "artifacts/r10_state",
+  "stored_events": 4,
+  "stored_sources": [
+    "edgar",
+    "fed_press",
+    "gdelt_doc"
+  ],
+  "window": [
+    "2026-12-01",
+    "2026-12-31"
+  ]
+}

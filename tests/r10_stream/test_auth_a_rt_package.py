@@ -77,3 +77,29 @@ def test_info_sources_draft_state_root_unified() -> None:
     text = INFO_SOURCES.read_text(encoding="utf-8")
     assert "state_r10_dev" in text  # the isolation-root NAME stays
     assert "artifacts/r10_state" in text
+
+
+# ---- Round 2 directive §4: grant parameters ----
+
+def test_draft_pins_round2_grant_parameters() -> None:
+    text = DRAFT.read_text(encoding="utf-8")
+    assert "1个 WebSocket 连接" in text or "1 个 WebSocket 连接" in text
+    assert "90 天" in text
+    # retention proposal: 90 days, never exceeding the actual license
+    assert "90 天" in text and "不得超出实际许可" in text
+    assert "免费计划" in text
+    assert "个人只读研究" in text
+
+
+def test_draft_keys_are_not_connection_quota() -> None:
+    text = DRAFT.read_text(encoding="utf-8")
+    assert "不等于" in text and "独立连接额度" in text, (
+        "the draft must state that different API keys do not grant "
+        "independent connection quota")
+
+
+def test_draft_short_window_acceptance_gated_on_signature() -> None:
+    text = DRAFT.read_text(encoding="utf-8")
+    assert "短窗口" in text and ("签署" in text or "签批" in text), (
+        "short-window real-connection acceptance may start only after the "
+        "signed application")
