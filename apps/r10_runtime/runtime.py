@@ -479,13 +479,21 @@ class R10Runtime:
         ]
         if not significant:
             return 0
+        # only events not yet analyzed go to the model (§5 低频事件驱动:
+        # the ledger showed whole-store re-analysis each trigger — 91
+        # calls/day; found on the live ledger, 2026-12-08 §6)
+        fresh = [e for e in licensed
+                 if e.event_id not in self._analyzed_events]
         if self._last_analysis_at is not None and \
                 (now - self._last_analysis_at).total_seconds() < \
                 self._llm_min_interval_s:
             return 0
+        if not fresh:
+            self._analyzed_events.update(e.event_id for e in significant)
+            return 0
         try:
             assessment = run_unified_synthesis(
-                events=licensed,
+                events=fresh,
                 bar_store=self._collector.store
                 if self._collector is not None else MinuteBarStore(),
                 llm=self._llm, asof_utc=now, symbols=_SYMBOLS)
@@ -498,7 +506,7 @@ class R10Runtime:
             return 0
         self._assessment = assessment
         self._last_analysis_at = now
-        self._analyzed_events.update(e.event_id for e in significant)
+        self._analyzed_events.update(e.event_id for e in licensed)
         return 1
 
     def _root_stopfile(self) -> str | None:
