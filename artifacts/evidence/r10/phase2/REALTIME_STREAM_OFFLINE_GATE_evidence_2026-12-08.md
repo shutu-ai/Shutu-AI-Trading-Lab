@@ -1,6 +1,6 @@
 # REALTIME_STREAM_OFFLINE_GATE evidence — 2026-12-08
 
-- Generated: 2026-12-08T10:07:52.736314+00:00 (UTC), from an actual scenario run.
+- Generated: 2026-12-08T10:30:32.084317+00:00 (UTC), from an actual scenario run.
 - **OFFLINE SIMULATION** — scripted transports; no network, no vendor
   contact, no authorization consumed. Never cite this as a live run.
 - SDK lock: alpaca-py==0.45.0 (verify_sdk_lock passed).
