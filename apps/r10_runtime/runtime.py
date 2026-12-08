@@ -166,12 +166,20 @@ class R10Runtime:
             self._build_stream_module(stream_authorization,
                                       stream_transport_factory)
         elif creds_ok and stream_authorization is not None:
-            # real factory: credentials present, real alpaca-py SDK
+            # real chain — layer order MATTERS (found via the heartbeat
+            # diagnosability, 2026-12-08 §6: the guard/session need the
+            # TRANSPORT (the adapter); the bridge sits one layer below):
+            # ReconnectingStream → guard → AlpacaDataStreamAdapter →
+            # RealSdkBridge → real StockDataStream
             from apps.market_gateway.alpaca_real_factory import (
                 real_sdk_stream_factory)
 
+            sdk_factory = real_sdk_stream_factory()
+
             def factory() -> Any:
-                return real_sdk_stream_factory()()
+                return AlpacaDataStreamAdapter(
+                    stream_authorization, self._state_root,
+                    sdk_stream_factory=sdk_factory)
 
             self._build_stream_module(stream_authorization, factory)
         else:
@@ -420,11 +428,14 @@ class R10Runtime:
 
     def _stream_state_label(self) -> str:
         assert self._stream is not None
-        if self._stream.state.value == "STOPPED":
-            return f"STOPPED:{self._stream.stats.stop_reason or 'UNKNOWN'}"
         failure = self._stream.stats.last_transport_failure
+        if self._stream.state.value == "STOPPED":
+            label = f"STOPPED:{self._stream.stats.stop_reason or 'UNKNOWN'}"
+            if failure:
+                label += f" (last failure: {failure[:140]})"
+            return label
         if failure and self._stream.stats.errors:
-            return f"{self._stream.state.value} (last failure: {failure[:120]})"
+            return f"{self._stream.state.value} (last failure: {failure[:140]})"
         return str(self._stream.state.value)
 
     def _poll_sources(self, now: dt.datetime) -> dict[str, str]:
