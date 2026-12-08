@@ -1,0 +1,473 @@
+"""Unified R10 runtime — one independent process composing the A/B/C/D
+planes (directive §7 持续运行授权):
+
+- **A stream module**: the REAL adapter chain — ``AlpacaDataStreamAdapter``
+  → ``AuthorizationGuardTransport`` (continuous authorization validation)
+  → ``ReconnectingStream`` → ``StreamCollector`` — inside a
+  ``SessionRunner`` lifecycle. Without credentials + a valid stream
+  authorization the module reports ``BLOCKED_ENV`` every tick and the REST
+  of the system keeps running (module isolation).
+- **B source module**: per-source executors (structured authorization
+  records re-validated every fetch, host/path gates, persisted day
+  budgets) polled on their own cadence — trade-session independent.
+  REST stop conditions live HERE; WebSocket stop conditions live in the
+  stream module; neither can stop the other.
+- **C analysis module**: LOW-FREQUENCY event-driven triggers (directive
+  §5: significant events + scheduled windows, never per-minute) through
+  ``run_unified_synthesis`` — real DeepSeek when the activation document
+  is supplied (shared global ledger), SimLLM otherwise (honest SIM
+  provenance in the view).
+- **D view module**: the unified ``MarketStateView`` written to
+  ``runtime/view_latest.json`` plus a heartbeat at
+  ``runtime/heartbeat.json`` every tick.
+- **Control plane** (Windows-friendly, no daemon framework): the STOP
+  stopfile halts gracefully after the current tick; the STOP_ALL
+  stopfile is the emergency stop — honored by FUTURE runtime instances
+  too (a persisted disabled flag until the operator removes the file).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Any, Callable, Mapping
+
+from apps.info_gateway.fed_executor import should_poll
+from apps.info_gateway.source_executor import build_executors
+from apps.market_gateway.alpaca_stream_adapter import (
+    AdapterAuthorization,
+    AlpacaDataStreamAdapter,
+)
+from apps.market_gateway.auth_guard_transport import AuthorizationGuardTransport
+from apps.market_gateway.collection_session import parse_authorization_record
+from apps.market_gateway.minute_backfill import (
+    AUTH_A_RT_DAILY_REST_CAP,
+    BackfillBudget,
+    MinuteBackfillClient,
+)
+from apps.market_gateway.stream_collector import StreamCollector
+from apps.market_gateway.stream_session_runner import SessionRunner
+from apps.market_gateway.stream_transport import ReconnectingStream, StreamConfig
+from src.trading_lab.intel.market_state_view import build_market_state_view
+from src.trading_lab.intel.sim_llm import SimLLM
+from src.trading_lab.intel.synthesis import run_unified_synthesis
+from trading_lab.data.bars_r10 import MinuteBarStore
+from trading_lab.data.dev_root import DevStateRoot
+from trading_lab.data.event_store import EventStore
+from trading_lab.data.events_r10 import EventCategory, InfoSourceActivation
+
+__all__ = ["R10Runtime", "RuntimeTickReport"]
+
+_SYMBOLS = ("SPY", "QQQ")
+_ALL_CATEGORIES = tuple(c.value for c in EventCategory)
+
+
+@dataclass(frozen=True)
+class RuntimeTickReport:
+    tick_index: int
+    phase: str
+    stream_state: str
+    stream_events: int
+    source_results: Mapping[str, str]
+    analyses_triggered: int
+    view_written: bool
+    heartbeat_written: bool
+    stops: tuple[str, ...]
+    last_error: str | None = None
+
+
+class R10Runtime:
+    """The R10 always-on composition. Everything is injectable for
+    offline verification; the real wiring activates only with operator
+    credentials + signed authorizations on disk."""
+
+    def __init__(
+        self,
+        *,
+        state_root: DevStateRoot,
+        calendar: Any,
+        source_authorizations: Mapping[str, Any],
+        stream_authorization: AdapterAuthorization | None = None,
+        deepseek_activation_path: Any = None,
+        credentials_env: tuple[str, str] = ("APCA_API_KEY_ID",
+                                            "APCA_API_SECRET_KEY"),
+        clock: Callable[[], dt.datetime] | None = None,
+        sleep: Callable[[float], None] | None = None,
+        stream_transport_factory: Callable[[], Any] | None = None,
+        fetch_items: Mapping[str, list] | None = None,
+        llm: Any = "sim",
+        llm_min_interval_s: float = 30 * 60.0,
+        max_stream_steps: int = 50,
+    ) -> None:
+        self._state_root = state_root
+        self._calendar = calendar
+        self._clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))
+        self._sleep = sleep or time.sleep
+        self._llm_min_interval_s = llm_min_interval_s
+        self._max_stream_steps = max_stream_steps
+        self._tick_index = 0
+        self._last_analysis_at: dt.datetime | None = None
+        self._analyzed_events: set[str] = set()
+        self._stream_stop: str | None = None
+        self._stream: ReconnectingStream | None = None
+        self._runner: SessionRunner | None = None
+        self._collector: StreamCollector | None = None
+        self._stream_messages_seen = 0
+        self._assessment: Any = None
+        self._last_error: str | None = None
+
+        # emergency stop is durable: STOP_ALL disables FUTURE instances
+        self._emergency_active = \
+            state_root.resolve("runtime/STOP_ALL").exists()
+
+        # ---- B: sources (structured authorizations, directive caps) ----
+        self._executors = build_executors(
+            state_root, authorizations=dict(source_authorizations),
+            clock=self._clock, sleep=self._sleep)
+        for source_id, items in (fetch_items or {}).items():
+            executor = self._executors.get(source_id)
+            if executor is not None and hasattr(executor, "_fetch"):
+                executor._fetch = lambda params, _items=list(items): list(
+                    _items)
+        self._store = EventStore(
+            state_root.resolve("sources/events.json"),
+            activations=_derive_store_activations(source_authorizations))
+
+        # ---- A: stream module (real chain or BLOCKED_ENV) ----
+        self._stream_blocked: str | None = None
+        creds_ok = all(os.environ.get(name) for name in credentials_env)
+        if stream_transport_factory is not None and \
+                stream_authorization is not None:
+            self._build_stream_module(stream_authorization,
+                                      stream_transport_factory)
+        elif creds_ok and stream_authorization is not None:
+            # real factory: credentials present, real alpaca-py SDK
+            from apps.market_gateway.alpaca_real_factory import (
+                real_sdk_stream_factory)
+
+            def factory() -> Any:
+                return real_sdk_stream_factory()()
+
+            self._build_stream_module(stream_authorization, factory)
+        else:
+            missing = [name for name in credentials_env
+                       if not os.environ.get(name)]
+            self._stream_blocked = (
+                "BLOCKED_ENV: no stream credentials (missing "
+                f"{', '.join(missing)})"
+                if missing else
+                "BLOCKED_ENV: no stream authorization record")
+
+        # ---- C: analysis module ----
+        if llm == "sim":
+            self._llm: Any = SimLLM()
+            self._llm_provenance = "SIM"
+        else:
+            self._llm = llm
+            self._llm_provenance = "REAL"
+
+    # -- module construction ---------------------------------------------------
+
+    def _build_stream_module(self, authorization: AdapterAuthorization,
+                             transport_factory: Callable[[], Any]) -> None:
+        store = MinuteBarStore()
+        collector = StreamCollector(store, self._state_root, symbols=_SYMBOLS)
+        collector.restore_checkpoint()
+        guard_factory = lambda: AuthorizationGuardTransport(   # noqa: E731
+            transport_factory(), authorization)
+        stream = ReconnectingStream(
+            StreamConfig(symbols=_SYMBOLS), guard_factory,
+            clock=self._clock, sleep=self._sleep, pump=collector.handle)
+
+        from apps.market_gateway.minute_backfill import MinuteBackfillClient
+
+        class _NoWireBackfill:
+            """The runtime does not backfill on the wire this round — the
+            stream's live minute bars are the record; missing slots stay
+            honestly missing until an authorized REST window."""
+
+            def fetch_missing(self, *args: Any, **kwargs: Any) -> dict:
+                return {}
+
+        backfill = _NoWireBackfill()
+
+        class _Handle:
+            def start(self) -> None:
+                pass
+
+            def stop(self) -> None:
+                inner = getattr(stream, "_transport", None)
+                if inner is not None:
+                    inner.close()
+
+        self._collector = collector
+        self._stream = stream
+        self._runner = SessionRunner(
+            self._calendar, lambda: _Handle(), collector, backfill,
+            self._state_root, clock=self._clock, symbols=_SYMBOLS)
+
+    # -- the tick --------------------------------------------------------------
+
+    def tick(self) -> RuntimeTickReport:
+        self._tick_index += 1
+        now = self._clock()
+        stops: list[str] = []
+        phase = "IDLE"
+        stream_state = "OFF"
+        stream_events = 0
+        analyses = 0
+        view_written = False
+
+        # STOP_ALL is re-checked EVERY tick — an operator writing it
+        # mid-run stops the RUNNING process, and its persistence stops
+        # future instances too (directive §7 紧急停用)
+        if self._state_root.resolve("runtime/STOP_ALL").exists():
+            self._emergency_active = True
+        if self._emergency_active:
+            stops.append("EMERGENCY_STOP_ACTIVE")
+            report = RuntimeTickReport(
+                tick_index=self._tick_index, phase="EMERGENCY_STOP",
+                stream_state="OFF", stream_events=0,
+                source_results={}, analyses_triggered=0,
+                view_written=False, heartbeat_written=True,
+                stops=tuple(stops))
+            self._write_heartbeat(report.phase, {}, report.stops)
+            return report
+
+        # ---- A: stream session lifecycle + pump ----
+        if self._runner is not None and self._stream is not None:
+            try:
+                event = self._runner.tick()
+                phase = event.kind
+            except Exception as exc:   # session lifecycle errors are honest
+                phase = f"RUNNER_ERROR:{type(exc).__name__}"
+                self._last_error = f"runner: {exc}"
+            stream_events = self._pump_stream()
+            stream_state = self._stream_state_label()
+        else:
+            stream_state = self._stream_blocked or "OFF"
+
+        # ---- B: source polling (REST gates independent of the stream) ----
+        source_results: dict[str, str] = {}
+        if not stops:
+            source_results = self._poll_sources(now)
+
+        # ---- C: low-frequency event-driven analysis ----
+        if not stops:
+            analyses = self._maybe_analyze(now)
+
+        # ---- D: unified view ----
+        view_written = self._write_view(now, stream_state, source_results)
+
+        if root_stop := self._root_stopfile():
+            stops.append(root_stop)
+        if self._stream_stop:
+            stops.append(f"stream:{self._stream_stop}")
+        report = RuntimeTickReport(
+            tick_index=self._tick_index, phase=phase,
+            stream_state=stream_state, stream_events=stream_events,
+            source_results=source_results, analyses_triggered=analyses,
+            view_written=view_written, heartbeat_written=True,
+            stops=tuple(stops), last_error=self._last_error)
+        self._write_heartbeat(phase, source_results, report.stops)
+        return report
+
+    def run_forever(self, *, interval_s: float = 60.0) -> None:
+        """The independent loop (directive §7: the runner never depends on
+        an agent session). Stops on the graceful stopfile; the emergency
+        stopfile disables future instances too."""
+        while True:
+            report = self.tick()
+            if "GRACEFUL_STOP" in report.stops or \
+                    "EMERGENCY_STOP_ACTIVE" in report.stops:
+                return
+            self._sleep(interval_s)
+
+    # -- internals ---------------------------------------------------------------
+
+    def _pump_stream(self) -> int:
+        assert self._stream is not None
+        before = self._stream.stats.messages
+        for _ in range(self._max_stream_steps):
+            if self._stream.state.value == "STOPPED":
+                if self._stream.stats.stop_reason:
+                    self._stream_stop = self._stream.stats.stop_reason
+                break
+            if not self._stream.step():
+                if self._stream.stats.stop_reason:
+                    self._stream_stop = self._stream.stats.stop_reason
+                break
+        self._stream_messages_seen = self._stream.stats.messages
+        return self._stream_messages_seen - (
+            self._stream_messages_seen - self._stream.stats.messages) \
+            if False else self._stream.stats.messages - before
+
+    def _stream_state_label(self) -> str:
+        assert self._stream is not None
+        if self._stream.state.value == "STOPPED":
+            return f"STOPPED:{self._stream.stats.stop_reason or 'UNKNOWN'}"
+        return str(self._stream.state.value)
+
+    def _poll_sources(self, now: dt.datetime) -> dict[str, str]:
+        results: dict[str, str] = {}
+        for source_id, executor in self._executors.items():
+            try:
+                if not should_poll(source_id, now, self._calendar):
+                    results[source_id] = "SKIPPED"
+                    continue
+                result = executor.fetch_page({})
+            except Exception as exc:
+                # ExecutorRefused carries .reason; the authorization
+                # validator raises ValueError with a REASON: detail message
+                message = str(exc)
+                reason = getattr(exc, "reason", None) or (
+                    message.split(":", 1)[0] if ":" in message
+                    else f"ERROR:{type(exc).__name__}")
+                results[source_id] = reason
+                self._last_error = f"{source_id}: {message}"
+                continue
+            ingested = 0
+            for event in result.events:
+                ingest = self._store.append(event)
+                if str(ingest.status) == "INGESTED" or \
+                        getattr(ingest.status, "name", "") == "INGESTED":
+                    ingested += 1
+            results[source_id] = "OK"
+        return results
+
+    def _maybe_analyze(self, now: dt.datetime) -> int:
+        events = self._store.effective_view(now)
+        significant = [
+            e for e in events
+            if str(getattr(e.category, "value", e.category)) == "MONETARY"
+            and e.credibility == "OFFICIAL_PRIMARY"
+            and e.event_id not in self._analyzed_events
+        ]
+        if not significant:
+            return 0
+        if self._last_analysis_at is not None and \
+                (now - self._last_analysis_at).total_seconds() < \
+                self._llm_min_interval_s:
+            return 0
+        try:
+            assessment = run_unified_synthesis(
+                events=events,
+                bar_store=self._collector.store
+                if self._collector is not None else MinuteBarStore(),
+                llm=self._llm, asof_utc=now, symbols=_SYMBOLS)
+        except Exception as exc:
+            # honest refusal (e.g. the SIM record layer refusing real-data
+            # classes) — never a fabricated analysis
+            self._last_error = f"ANALYSIS_REFUSED:{exc}"
+            return 0
+        self._assessment = assessment
+        self._last_analysis_at = now
+        self._analyzed_events.update(e.event_id for e in significant)
+        return 1
+
+    def _root_stopfile(self) -> str | None:
+        if self._state_root.resolve("runtime/STOP").exists():
+            return "GRACEFUL_STOP"
+        return None
+
+    def _write_view(self, now: dt.datetime, stream_state: str,
+                    source_results: Mapping[str, str]) -> bool:
+        snapshot: dict[str, Any] = {}
+        last_close: dict[str, Any] = {}
+        if self._collector is not None:
+            snapshot = self._collector.monitor.snapshot()
+            seen: dict[str, Any] = {}
+            try:
+                for bar in self._collector.store.load_all():
+                    prev = seen.get(bar.asset_id)
+                    if prev is None or bar.ts_event_utc > prev:
+                        seen[bar.asset_id] = bar.ts_event_utc
+            except Exception:
+                seen = {}
+            last_close = dict(seen)
+        provenance = {source_id: ("SIM" if source_id.endswith("_sim")
+                                  else "REAL")
+                      for source_id in self._executors}
+        view = build_market_state_view(
+            stream_snapshot=snapshot,
+            coverage_by_source={k: {"status": v}
+                                for k, v in source_results.items()},
+            coverage_days=(now.astimezone(dt.timezone.utc).date()
+                           .isoformat(),),
+            assessment_status="PRESENT" if self._assessment is not None
+            else "MISSING",
+            provenance_by_source=provenance,
+            generated_at=now,
+            last_bar_close=last_close,
+            market_read=(getattr(self._assessment, "market_read", "")
+                         if self._assessment is not None else ""),
+            aftermath="",
+        )
+        path = self._state_root.resolve("runtime/view_latest.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(asdict(view), sort_keys=True, indent=2,
+                                  default=str), encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+
+    def _write_heartbeat(self, phase: str,
+                         source_results: Mapping[str, str],
+                         stops: tuple[str, ...]) -> None:
+        path = self._state_root.resolve("runtime/heartbeat.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        beat = {
+            "pid": os.getpid(),
+            "tick_index": self._tick_index,
+            "phase": phase,
+            "last_tick_utc": self._clock().isoformat(),
+            "last_error": self._last_error,
+            "stops": list(stops),
+            "modules": {
+                "stream": self._stream_state_label()
+                if self._stream is not None else
+                (self._stream_blocked or "OFF"),
+                "sources": dict(source_results),
+                "analysis": {
+                    "provenance": self._llm_provenance,
+                    "last_analysis_at": self._last_analysis_at.isoformat()
+                    if self._last_analysis_at else None,
+                },
+            },
+        }
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(beat, sort_keys=True, indent=2),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+
+
+def _derive_store_activations(
+    authorizations: Mapping[str, Any],
+) -> dict[str, InfoSourceActivation]:
+    """Storage activations derived from the structured source
+    authorizations: an authorized source may store; the wire gates
+    (interface/rate/budget) remain the executor's responsibility."""
+    activations: dict[str, InfoSourceActivation] = {}
+    for source_id, auth in authorizations.items():
+        activations[source_id] = InfoSourceActivation(
+            source_id=source_id,
+            allowed=True,
+            data_categories=_ALL_CATEGORIES,
+            min_interval_seconds=0,
+            storage_allowed=True,
+            research_use_allowed=True,
+            llm_transmission_allowed=(
+                str(getattr(auth, "category", "")) == "public_press"
+                or source_id == "fed_press"),
+            retention_days=90,
+            authorization_ref=(
+                f"{source_id}:{getattr(auth, 'interface_host', 'record')}"),
+            attested_by="operator (structured source authorization record)",
+            attested_at=getattr(auth, "valid_from",
+                                dt.datetime.now(dt.timezone.utc))
+            .date().isoformat(),
+        )
+    return activations

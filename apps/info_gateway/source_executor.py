@@ -150,14 +150,18 @@ class BlockedSource:
 
 
 def build_executors(state_root, *,
-                    authorizations: Mapping[str, SourceAuthorization]
+                    authorizations: Mapping[str, SourceAuthorization],
+                    clock: Callable[[], dt.datetime] | None = None,
+                    sleep: Callable[[float], None] | None = None,
                     ) -> dict[str, Any]:
     """The Round-3 source matrix. Rates per AUTH-INFO-SOURCES draft; DAY
     CAPS per directive §4 (superseding the draft): fed 400, gdelt 100,
-    edgar 100 — all wire intents incl. failures."""
+    edgar 100 — all wire intents incl. failures. ``clock``/``sleep`` are
+    injectable (the runtime injects its own clock; the default is the
+    UTC wall clock)."""
     ledger = SourceFetchLedger(state_root)
-    clock = lambda: dt.datetime.now(dt.timezone.utc)  # noqa: E731
-    sleep = lambda s: None  # noqa: E731
+    clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))  # noqa: E731
+    sleep = sleep or (lambda s: None)  # noqa: E731
 
     def wired(source_id: str, rate: SourceRateGate, convert):
         return SourceExecutor(

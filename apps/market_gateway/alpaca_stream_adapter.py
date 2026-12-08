@@ -155,6 +155,13 @@ class _Four29Ledger:
         os.replace(tmp, self._path)
         return self._days[key]
 
+    def count(self, day: dt.date) -> int:
+        """Reload-before-read: a restarted/reconnected adapter instance
+        sees the count the WHOLE DAY accumulated — the daily stop is day
+        state, never instance state."""
+        self._reload()
+        return self._days.get(day.isoformat(), 0)
+
 
 class AlpacaDataStreamAdapter:
     """StreamTransport over the alpaca-py data stream (offline-verified)."""
@@ -242,6 +249,13 @@ class AlpacaDataStreamAdapter:
             # first — the daily stop refuses only once everything seen
             # has been surfaced
             return self._out.popleft()
+        if not self._stopped_429 and self._sdk is not None:
+            # the stop is DAY state: a restarted/reconnected instance
+            # inherits the persisted count (directive §2 — 429 计数在启动、
+            # 重连及运行期间持续有效)
+            today = self._now().astimezone(dt.timezone.utc).date()
+            if self._ledger.count(today) >= 3:
+                self._stopped_429 = True
         if self._stopped_429:
             raise AdapterRefused(
                 "FOUR29_DAILY_STOP",
