@@ -238,6 +238,32 @@ def test_bridge_handlers_are_coroutine_functions(monkeypatch) -> None:
     assert inspect.iscoroutinefunction(fake.updated_handler)
 
 
+def test_bridge_normalizes_pandas_timestamp_frames(monkeypatch) -> None:
+    """Found by the first LIVE probe (2026-12-08): the real SDK delivers
+    ``t`` as a pandas Timestamp — the bridge normalizes it to a UTC ISO
+    string so the adapter/collector path parses it (latency measurable,
+    no malformed_refused)."""
+    import pandas as pd
+
+    bridge, fake = _bridge(monkeypatch)
+    bridge.subscribe_bars(None, "SPY", "iex")
+    bridge.next_frame()   # lifecycle frame
+    fake.deliver_bar({"T": "b", "S": "SPY",
+                      "t": pd.Timestamp("2026-12-08T15:48:00Z"),
+                      "o": 600.0, "h": 600.5, "l": 599.7,
+                      "c": 600.2, "v": 12500})
+    fake.deliver_updated({"T": "u", "S": "SPY",
+                          "t": pd.Timestamp("2026-12-08T15:48:00Z"),
+                          "o": 600.0, "h": 600.5, "l": 599.7,
+                          "c": 601.0, "v": 12500})
+    bar = bridge.next_frame()
+    assert bar["kind"] == "bar"
+    assert bar["t"] == "2026-12-08T15:48:00+00:00"
+    correction = bridge.next_frame()
+    assert correction["kind"] == "correction"
+    assert correction["t"] == "2026-12-08T15:48:00+00:00"
+
+
 # ---- (e) receipts come from SERVER acks, captured via _dispatch ----
 
 def test_ack_subclass_captures_control_frames() -> None:

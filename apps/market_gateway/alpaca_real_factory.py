@@ -185,13 +185,25 @@ class RealSdkBridge:
 
     # -- internals ---------------------------------------------------------------
 
+    @staticmethod
+    def _normalize(frame: dict) -> dict:
+        """The real SDK (raw_data=True) delivers ``t`` as a pandas
+        Timestamp — normalize it to a UTC ISO-8601 string so the
+        adapter/collector path (which expects vendor RFC-3339 strings)
+        parses it. Found by the first live probe (§6 真实运行驱动修复)."""
+        t = frame.get("t")
+        if t is not None and not isinstance(t, str):
+            iso = getattr(t, "isoformat", None)
+            frame["t"] = iso() if callable(iso) else str(t)
+        return frame
+
     async def _on_bar(self, frame: dict) -> None:
-        tagged = dict(frame)
+        tagged = self._normalize(dict(frame))
         tagged.setdefault("kind", "bar")
         self._frames.put(tagged)
 
     async def _on_updated_bar(self, frame: dict) -> None:
-        tagged = dict(frame)
+        tagged = self._normalize(dict(frame))
         tagged["kind"] = "correction"   # channel provenance: late update
         self._frames.put(tagged)
 
