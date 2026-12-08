@@ -85,13 +85,14 @@ def run_acceptance(
     sleep_fn: Callable[[float], None] | None = None,
     poll_interval_s: float = 1.0,
     max_steps: int | None = None,
+    clock_fn: Callable[[], dt.datetime] | None = None,
     evidence_dir: Path | None = None,
 ) -> AcceptanceReport:
     """Run the §6 acceptance. ``wiring`` injects an offline walk for the
-    DEV_READY dry run; ``stream_factory``/``sleep_fn``/``max_steps``
-    inject the REAL-path stream loop for offline verification (the
-    operator default constructs the REAL alpaca factory and paces the
-    full window)."""
+    DEV_READY dry run; ``stream_factory``/``sleep_fn``/``max_steps``/
+    ``clock_fn`` inject the REAL-path stream loop for offline
+    verification (the operator default constructs the REAL alpaca
+    factory and paces the full wall-clock window)."""
     window = AcceptanceReport.clamp_minutes(minutes)
     now = now or dt.datetime.now(dt.timezone.utc)
     if now.tzinfo is None:
@@ -233,12 +234,21 @@ def run_acceptance(
         StreamConfig(symbols=symbols), inner_factory,
         clock=lambda: dt.datetime.now(dt.timezone.utc), sleep=pacing,
         pump=lambda message: _collect(message, received, events))
-    budget = max_steps if max_steps is not None \
-        else int(window * 60 / max(poll_interval_s, 0.001))
-    for _ in range(budget):
+    # WALL-CLOCK deadline (§6 live-run fix, 2026-12-08): a step-count
+    # budget stretches unboundedly when backoff sleeps pile up — the
+    # acceptance window is wall-clock minutes, period. clock_fn is the
+    # injectable wall clock (tests advance it via sleep_fn); max_steps
+    # stays as an extra hard cap.
+    now_fn = clock_fn or (lambda: dt.datetime.now(dt.timezone.utc))
+    deadline = now_fn() + dt.timedelta(minutes=window)
+    steps = 0
+    while now_fn() < deadline:
+        if max_steps is not None and steps >= max_steps:
+            break
         if not stream.step():
             break
-        pacing(poll_interval_s)
+        steps += 1
+        pacing(min(poll_interval_s, 1.0))
     stream.stop("STOPPED_BY_CALLER")
     clean = stream.stats.stop_reason == "STOPPED_BY_CALLER"
     bars = {symbol: len(frames) for symbol, frames in received.items()}
