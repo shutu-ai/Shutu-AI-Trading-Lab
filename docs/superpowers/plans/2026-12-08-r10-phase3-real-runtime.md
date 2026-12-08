@@ -31,7 +31,7 @@
 
 ---
 
-### Task R1: Real alpaca-py SDK factory + async→sync bridge (offline-verified against the installed 0.45.0)
+### Task 1: (R1) Real alpaca-py SDK factory + async→sync bridge (offline-verified against the installed 0.45.0)
 
 **Files:**
 - Create: `apps/market_gateway/alpaca_real_factory.py`
@@ -50,7 +50,7 @@
 - [ ] **Step 4: Run to verify PASS** (10/10) + regression `tests/r10_stream` all green.
 - [ ] **Step 5: Commit** — `feat(r10): real alpaca-py SDK factory + async-to-sync bridge, offline-verified against installed 0.45.0`
 
-### Task R2: Continuous authorization validation — valid_from + guard transport + terminal stop
+### Task 2: (R2) Continuous authorization validation — valid_from + guard transport + terminal stop
 
 **Files:**
 - Modify: `apps/market_gateway/alpaca_stream_adapter.py` (`AdapterAuthorization.validate` gains the `valid_from` check)
@@ -67,7 +67,7 @@
 - [ ] **Step 1: Write the failing tests**: `test_valid_from_refused` (now before window → `AUTH_NOT_YET_VALID`, constructor + validate paths); `test_naive_clock_refused_guard`; `test_guard_revalidates_on_cadence` (injected clock crosses `valid_until` mid-session → next due poll raises `AUTH_EXPIRED`); `test_guard_passes_messages_through`; `test_terminal_auth_reason_stops_not_reconnects` (stream wired to a transport raising `AUTH_EXPIRED` → state is the terminal stop with reason surfaced, exactly one attempt, no reconnect loop); `test_non_terminal_failure_still_recovers` (generic transport exception → round-1 reconnect behavior unchanged — regression pin).
 - [ ] **Step 2: Run to verify FAIL. Step 3: Implement. Step 4: PASS + `tests/r10_stream` regression green. Step 5: Commit** — `feat(r10): continuous authorization validation — valid_from, guard transport, terminal stop classification`
 
-### Task R3: Structured source authorization records + directive caps alignment
+### Task 3: (R3) Structured source authorization records + directive caps alignment
 
 **Files:**
 - Create: `apps/info_gateway/source_authorization.py`
@@ -84,7 +84,7 @@
 - [ ] **Step 1: Write the failing tests**: `test_parse_refuses_missing_binding` (each field in turn → `SOURCE_AUTH_INCOMPLETE` naming it); `test_parse_normalizes_offset_to_utc`; `test_validate_window_and_revocation` (not-yet/expired/revoked); `test_executor_refuses_bare_string_activation` (constructing with the OLD `activation_identity` kwarg is now a TypeError — the bare-string path is gone); `test_executor_revalidates_every_fetch` (clock crosses `valid_until` between fetches → second fetch `SOURCE_AUTH_EXPIRED`); `test_executor_identity_mismatch_uses_record_source`; `test_directive_caps_pinned` (built matrix caps == directive values incl. gdelt 100 — the round-2 draft's 2000 is superseded); blocked sources still refuse.
 - [ ] **Step 2: FAIL. Step 3: Implement (migrate round-2 fixtures to structured records). Step 4: PASS + `tests/r10_sources` regression green. Step 5: Commit** — `feat(r10): structured source authorization records (source/interface/category/term/purpose) + directive §4 caps`
 
-### Task R4: Real HTTP executors behind the host/path gate
+### Task 4: (R4) Real HTTP executors behind the host/path gate
 
 **Files:**
 - Create: `apps/info_gateway/real_http.py`
@@ -99,7 +99,7 @@
 - [ ] **Step 1: Write the failing tests**: `test_gate_refusals` (http URL, unknown host, path outside prefix); `test_fed_url_and_parse` (exact real URL asserted; recorded-shape RSS fixture → ≥1 item with guid/title/pubDate mapped as the converter expects); `test_gdelt_url_and_parse` (JSON fixture → article dicts, `llm_transmission_allowed` stays False downstream via converter); `test_edgar_url_and_parse` (submissions-shape fixture → recent filings with `acceptanceDateTime`); `test_fetcher_gates_before_transport` (transport records calls; a gated-off URL → refused with ZERO transport calls); `test_fetcher_refuses_interface_mismatch` (Review Focus 4: a Fed-canonical fetcher built with a record whose `interface_host` is `api.gdeltproject.org` refuses at build with `SOURCE_AUTH_INTERFACE_MISMATCH`, zero transport calls).
 - [ ] **Step 2: FAIL. Step 3: Implement. Step 4: PASS + `tests/r10_sources` green. Step 5: Commit** — `feat(r10): real HTTP executors — Fed RSS / GDELT doc / EDGAR submissions behind host+path gates`
 
-### Task R5: Real DeepSeek synthesis path on the shared global budget
+### Task 5: (R5) Real DeepSeek synthesis path on the shared global budget
 
 **Files:**
 - Create: `src/trading_lab/intel/real_llm_adapter.py`
@@ -115,7 +115,7 @@
 - [ ] **Step 1: Write the failing tests**: `test_scope_check_precedes_cache` (unlicensed event + a planted cache entry for its content hash → `LLM_SCOPE_REFUSED` with ZERO `complete()` calls and no cache read — transport counter zero); `test_fed_only_prompt_content` (prompt contains the Fed event's licensed fields and numeric bar summary, contains no other-source strings); `test_reply_parses_to_outcome` (scripted DeepSeek JSON reply via injected transport → `AnalysisOutcome` fields populated, real model id, honest `run_mode`); `test_unparsable_reply_refused` (reply "not json" → `REPLY_UNPARSABLE`, call still booked in the client's ledger — spend honesty); `test_activation_doc_matches_directive` (parse the activation doc: budget 20, calls 1000, monthly cap absent); `test_shared_ledger` (client's `budget_db_path` resolves to the single unified `budget.sqlite3`).
 - [ ] **Step 2: FAIL. Step 3: Implement + pin the activation doc. Step 4: PASS + `tests/r10_intel` regression green. Step 5: Commit** — `feat(r10): real DeepSeek synthesis path — Fed-only scope gate before cache, shared global budget ledger`
 
-### Task R6: Unified R10 runtime process (independent run / exit / recovery)
+### Task 6: (R6) Unified R10 runtime process (independent run / exit / recovery)
 
 **Files:**
 - Create: `apps/r10_runtime/__init__.py`, `apps/r10_runtime/runtime.py`
@@ -134,7 +134,7 @@
 - [ ] **Step 1: Write the failing tests** (all offline, injected clocks/transports): `test_tick_composes_all_modules` (scripted fixtures — stream events land in collector, source events in store, view + heartbeat written, report fields populated); `test_stream_blocked_env_keeps_sources_running` (no credentials → stream BLOCKED_ENV in report, source fetch still executes); `test_source_auth_expiry_stops_only_that_source`; `test_llm_low_frequency_trigger` (two significant events 5 min apart → exactly one analysis; scheduled window honored); `test_stopfile_graceful` / `test_stopfile_all_emergency` (STOP_ALL persists a disabled flag honored on a NEW runtime instance); `test_restart_restores_checkpoint_and_429_ledger` (2×429 in session one, new runtime instance, 1×429 → stream terminal FOUR29_DAILY_STOP); `test_view_latest_schema` (view JSON carries sim/real provenance + honest connection status).
 - [ ] **Step 2: FAIL. Step 3: Implement. Step 4: PASS + full `tests/r10_stream tests/r10_sources tests/r10_intel tests/r10_runtime` green. Step 5: Commit** — `feat(r10): unified R10 runtime — A/B/C/D composition, module isolation, stopfile control, recovery`
 
-### Task R7: Short-window real-connection acceptance harness (REALTIME_FIRST_CONNECTION_GATE, DEV_READY)
+### Task 7: (R7) Short-window real-connection acceptance harness (REALTIME_FIRST_CONNECTION_GATE, DEV_READY)
 
 **Files:**
 - Create: `scripts/run_r10_realtime_acceptance.py`
@@ -147,7 +147,7 @@
 - [ ] **Step 1: Write the failing tests** (offline: precondition chain with each item missing → BLOCKED_ENV itemizing exactly that item; `--minutes` clamping; offhours refusal + forced-label honesty; report/evidence generation from a scripted offline "wiring walk" labeled DEV_READY — never REAL_CONNECTION_VERIFIED without real bars).
 - [ ] **Step 2: FAIL. Step 3: Implement. Step 4: PASS. Step 5: Commit** — `feat(r10): short-window real-connection acceptance harness (DEV_READY, BLOCKED_ENV-honest)`
 
-### Task R8: GUARD cleanup sweep + round-3 gate evidence + full regression
+### Task 8: (R8) GUARD cleanup sweep + round-3 gate evidence + full regression
 
 **Files:**
 - Modify: superseded GUARD-only placeholders located by the sweep (candidate search: `grep -rn "GUARD" apps/ scripts/` — remove only implementations ROUND-3 code replaces; keep historical evidence files untouched)
