@@ -47,7 +47,7 @@ __all__ = [
 
 PRICE_INPUT_PER_1M = Decimal("0.27")    # deepseek-chat, documented 2026-11-28
 PRICE_OUTPUT_PER_1M = Decimal("1.10")   # deepseek-chat, documented 2026-11-28
-_MAX_OUTPUT_TOKENS = 512                # the request's max_tokens (estimate base)
+_MAX_OUTPUT_TOKENS = 512                # default request max_tokens (estimate base)
 _COMPLETION_PATH = "/chat/completions"
 _USER_AGENT = "ShutuTradingLab/0.3 (local research; contact: operator)"
 
@@ -133,10 +133,10 @@ def load_activation(path: Path) -> DeepSeekActivation:
     )
 
 
-def _estimate_cost_usd(prompt_bytes: int) -> Decimal:
+def _estimate_cost_usd(prompt_bytes: int, max_output_tokens: int = _MAX_OUTPUT_TOKENS) -> Decimal:
     est_in = Decimal(max(1, prompt_bytes // 4))
     cost = (est_in / Decimal("1000000") * PRICE_INPUT_PER_1M
-            + Decimal(_MAX_OUTPUT_TOKENS) / Decimal("1000000")
+            + Decimal(max_output_tokens) / Decimal("1000000")
             * PRICE_OUTPUT_PER_1M)
     return cost.quantize(Decimal("0.000001"), rounding=ROUND_CEILING)
 
@@ -216,9 +216,19 @@ class CostedDeepSeekClient:
         call_log_path: Path | None = None,
         cache_path: Path | None = None,
         budget_db_path: Path | None = None,
+        max_output_tokens: int = _MAX_OUTPUT_TOKENS,
     ) -> None:
         from apps.llm_gateway.budget import BudgetLedger, BudgetTransaction, Caps
 
+        # the structured-analysis reply contract must FIT in max_tokens —
+        # a truncated reply is unparsable and the call is still booked
+        # (found on a real call, 2026-12-08 §6); the estimate uses the
+        # SAME cap (spend conservatism preserved)
+        if not isinstance(max_output_tokens, int) or max_output_tokens < 64:
+            raise ValueError(
+                f"MAX_OUTPUT_TOKENS_INVALID: {max_output_tokens!r} "
+                "(int >= 64 required)")
+        self._max_output_tokens = max_output_tokens
         self._activation = activation
         self._transport = transport or _http_transport
         self._credential_env = credential_env
@@ -292,7 +302,7 @@ class CostedDeepSeekClient:
                 return cached
         prompt_bytes = len(json.dumps(prompt, ensure_ascii=False)
                            .encode("utf-8"))
-        estimate = _estimate_cost_usd(prompt_bytes)
+        estimate = _estimate_cost_usd(prompt_bytes, self._max_output_tokens)
 
         # R4 T1.2 budget transaction: atomic cross-process re-read +
         # persistent PENDING reservation BEFORE any bytes are sent; all
@@ -317,7 +327,7 @@ class CostedDeepSeekClient:
                  "content": json.dumps(prompt, ensure_ascii=False)},
             ],
             "temperature": 0,
-            "max_tokens": _MAX_OUTPUT_TOKENS,
+            "max_tokens": self._max_output_tokens,
         }
         headers = {
             "Authorization": f"Bearer {api_key}",   # never logged
@@ -335,7 +345,7 @@ class CostedDeepSeekClient:
             txn.fail_estimated(f"transport exception: {type(exc).__name__}")
             self._append_call_log(started=started, prompt_bytes=prompt_bytes,
                                   input_tokens=est_in,
-                                  output_tokens=_MAX_OUTPUT_TOKENS,
+                                  output_tokens=self._max_output_tokens,
                                   cost=estimate,
                                   finish_reason="FAILED_ESTIMATED")
             raise
@@ -346,7 +356,7 @@ class CostedDeepSeekClient:
             txn.unknown("response missing usage block")
             self._append_call_log(started=started, prompt_bytes=prompt_bytes,
                                   input_tokens=est_in,
-                                  output_tokens=_MAX_OUTPUT_TOKENS,
+                                  output_tokens=self._max_output_tokens,
                                   cost=estimate,
                                   finish_reason="UNKNOWN_NO_USAGE")
             raise RuntimeError(

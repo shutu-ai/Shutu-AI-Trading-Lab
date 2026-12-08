@@ -68,6 +68,13 @@ _ALL_CATEGORIES = tuple(c.value for c in EventCategory)
 # directive §5 Fed-only LLM transmission scope (until per-source license
 # verification lands): synthesis input is filtered to these sources
 _LLM_LICENSED_SOURCES = frozenset({"fed_press"})
+# stream stops a REBUILD can cure (directive §7 自动重连及恢复): a
+# transient vendor outage at startup burned the reconnect budget once —
+# the runtime rebuilds the stream module after a cooldown instead of
+# staying dead until process restart. Authorization-honest stops
+# (AUTH_*/FOUR29/SUBSCRIPTION_MISMATCH/SDK_LOCK) are NOT recoverable.
+_RECOVERABLE_STREAM_STOPS = frozenset({"RECONNECT_BUDGET_EXHAUSTED"})
+_STREAM_REBUILD_COOLDOWN = dt.timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -123,6 +130,9 @@ class R10Runtime:
         self._runner: SessionRunner | None = None
         self._collector: StreamCollector | None = None
         self._stream_messages_seen = 0
+        self._stream_authorization: AdapterAuthorization | None = None
+        self._stream_inner_factory: Callable[[], Any] | None = None
+        self._stream_rebuild_after: dt.datetime | None = None
         self._assessment: Any = None
         self._last_error: str | None = None
 
@@ -156,12 +166,20 @@ class R10Runtime:
             self._build_stream_module(stream_authorization,
                                       stream_transport_factory)
         elif creds_ok and stream_authorization is not None:
-            # real factory: credentials present, real alpaca-py SDK
+            # real chain — layer order MATTERS (found via the heartbeat
+            # diagnosability, 2026-12-08 §6: the guard/session need the
+            # TRANSPORT (the adapter); the bridge sits one layer below):
+            # ReconnectingStream → guard → AlpacaDataStreamAdapter →
+            # RealSdkBridge → real StockDataStream
             from apps.market_gateway.alpaca_real_factory import (
                 real_sdk_stream_factory)
 
+            sdk_factory = real_sdk_stream_factory()
+
             def factory() -> Any:
-                return real_sdk_stream_factory()()
+                return AlpacaDataStreamAdapter(
+                    stream_authorization, self._state_root,
+                    sdk_stream_factory=sdk_factory)
 
             self._build_stream_module(stream_authorization, factory)
         else:
@@ -241,11 +259,17 @@ class R10Runtime:
         client = CostedDeepSeekClient(
             activation,
             call_log_path=ledger_dir / "llm_calls.jsonl",
-            budget_db_path=ledger_dir / "budget.sqlite3")
+            budget_db_path=ledger_dir / "budget.sqlite3",
+            # the structured-analysis reply contract needs more than the
+            # 512 default — a truncated reply is unparsable and still
+            # billed (found on a real call, 2026-12-08 §6)
+            max_output_tokens=1024)
         return RealLLMAnalyzer(client), "REAL"
 
     def _build_stream_module(self, authorization: AdapterAuthorization,
                              transport_factory: Callable[[], Any]) -> None:
+        self._stream_authorization = authorization
+        self._stream_inner_factory = transport_factory
         store = MinuteBarStore()
         collector = StreamCollector(store, self._state_root, symbols=_SYMBOLS)
         collector.restore_checkpoint()
@@ -312,6 +336,17 @@ class R10Runtime:
 
         # ---- A: stream session lifecycle + pump ----
         if self._runner is not None and self._stream is not None:
+            if self._stream.state.value == "STOPPED" and \
+                    self._stream.stats.stop_reason in _RECOVERABLE_STREAM_STOPS:
+                if self._stream_rebuild_after is None or \
+                        now >= self._stream_rebuild_after:
+                    # §7 recovery: rebuild the whole stream module (fresh
+                    # collector + checkpoint restore) after the cooldown
+                    self._build_stream_module(self._stream_authorization,
+                                              self._stream_inner_factory)
+                    self._stream_stop = None
+                    self._stream_rebuild_after = now + _STREAM_REBUILD_COOLDOWN
+                    phase = "STREAM_REBUILD"
             try:
                 event = self._runner.tick()
                 phase = event.kind
@@ -393,8 +428,14 @@ class R10Runtime:
 
     def _stream_state_label(self) -> str:
         assert self._stream is not None
+        failure = self._stream.stats.last_transport_failure
         if self._stream.state.value == "STOPPED":
-            return f"STOPPED:{self._stream.stats.stop_reason or 'UNKNOWN'}"
+            label = f"STOPPED:{self._stream.stats.stop_reason or 'UNKNOWN'}"
+            if failure:
+                label += f" (last failure: {failure[:140]})"
+            return label
+        if failure and self._stream.stats.errors:
+            return f"{self._stream.state.value} (last failure: {failure[:140]})"
         return str(self._stream.state.value)
 
     def _poll_sources(self, now: dt.datetime) -> dict[str, str]:

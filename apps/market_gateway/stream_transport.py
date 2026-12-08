@@ -109,6 +109,7 @@ class StreamStats:
     consecutive_auth_like_failures: int = 0
     last_message_at: dt.datetime | None = None
     stop_reason: str | None = None
+    last_transport_failure: str | None = None
 
 
 @dataclass
@@ -121,6 +122,7 @@ class _MutableStats:
     consecutive_auth_like_failures: int = 0
     last_message_at: dt.datetime | None = None
     stop_reason: str | None = None
+    last_transport_failure: str | None = None
 
     def frozen(self) -> StreamStats:
         return StreamStats(**self.__dict__)
@@ -288,6 +290,11 @@ class ReconnectingStream:
         self._sleep(self._config.poll_interval_s)
 
     def _handle_transport_failure(self, exc: BaseException | None = None) -> None:
+        if exc is not None:
+            # live-run diagnosability (§6): the heartbeat must be able to
+            # say WHY the stream keeps failing
+            self._stats.last_transport_failure = (
+                f"{type(exc).__name__}: {getattr(exc, 'reason', '')} {exc}"[:300])
         reason = getattr(exc, "reason", None)
         if isinstance(reason, str) and reason in _TERMINAL_TRANSPORT_REASONS:
             # a refusal that cannot recover by reconnecting (expired or
