@@ -1,0 +1,23 @@
+# R10 真实 LLM 激活（AUTH-B-R10）—— 依据操作者《R10 真实业务启动与持续
+# 运行授权书》(2026-12-08) §5 逐字固定：
+#   DeepSeek=ENABLED；monthly_cap_usd=UNSET；总预算=$20；总调用次数=1000。
+# 以上为全系统共同上限，不是 R10 新增额度；所有真实 LLM 调用共用
+# C:\shutu\state\llm\budget.sqlite3 全局账本，不创建第二套真实账本。
+# 传输范围：仅 Fed-only 许可明确的公开信息文本；原始行情、第三方新闻
+# 正文、FRED/ALFRED 数据不得发送。R7 真实 LLM 研究暂停裁决继续有效。
+llm:
+  kind: LLM
+  provider_id: deepseek-real
+  endpoint: https://api.deepseek.com/v1
+  model: deepseek-chat
+  cost_budget_usd: "20"
+  allow_external: true
+  schema_version: v1
+  max_calls: 1000
+  # monthly_cap_usd 故意缺省 = UNSET（指令 §5）
+
+authorization:
+  authorization_ref: "R10-directive-2026-12-08 §5 (AUTH-B-R10 真实AI分析)"
+  attested_by: "operator (R10 真实业务启动与持续运行授权书 2026-12-08)"
+  attested_at: "2026-12-08"
+  scope: "仅限 Fed 公开新闻稿及 RSS 许可明确的文本；后续扩展（GDELT 合规元数据/SEC 结构化财务事实/BLS/BEA 公开数据）须先完成来源许可核查、逐字段传输范围登记及运行时授权校验；严禁账户凭证、余额、持仓进入提示；LLM 无下单权限"
