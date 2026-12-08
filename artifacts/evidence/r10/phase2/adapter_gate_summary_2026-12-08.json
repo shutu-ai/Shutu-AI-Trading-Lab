@@ -1,0 +1,89 @@
+{
+  "day1": {
+    "backfill_requests": 2,
+    "checkpoint_watermarks": {
+      "QQQ": "2026-12-08T14:40:00+00:00",
+      "SPY": "2026-12-08T14:40:00+00:00"
+    },
+    "coverage": {
+      "backfill_error": null,
+      "backfilled": 760,
+      "closed_at": "2026-12-08T16:00:00-05:00",
+      "covered_minutes": {
+        "QQQ": 390,
+        "SPY": 390
+      },
+      "expected_total": 390,
+      "overdelivered_skipped": 0,
+      "requests_spent": 2,
+      "schema": "r10_coverage_summary_v1",
+      "session_date": "2026-12-08",
+      "still_missing": {
+        "QQQ": 0,
+        "SPY": 0
+      }
+    },
+    "date": "2026-12-08",
+    "monitor": {
+      "avg_close_latency_s": 1470.0,
+      "bars_ingested": 20,
+      "duplicates": 0,
+      "malformed_refused": 0,
+      "max_close_latency_s": 1740.0,
+      "messages": 21,
+      "refusals_premature": 0,
+      "revisions": 1,
+      "symbols_refused": 0
+    },
+    "pumped_steps": 23,
+    "sdk_closed_at_session_end": true,
+    "stats": {
+      "connects": 1,
+      "messages": 22,
+      "reconnects": 0
+    }
+  },
+  "day2": {
+    "coverage": {
+      "backfill_error": null,
+      "backfilled": 768,
+      "closed_at": "2026-12-09T16:00:00-05:00",
+      "covered_minutes": {
+        "QQQ": 390,
+        "SPY": 390
+      },
+      "expected_total": 390,
+      "overdelivered_skipped": 0,
+      "requests_spent": 2,
+      "schema": "r10_coverage_summary_v1",
+      "session_date": "2026-12-09",
+      "still_missing": {
+        "QQQ": 0,
+        "SPY": 0
+      }
+    },
+    "date": "2026-12-09",
+    "monitor_bars_ingested": 12,
+    "restored_from_checkpoint": true,
+    "restored_watermarks": {
+      "QQQ": "2026-12-08T14:40:00+00:00",
+      "SPY": "2026-12-08T14:40:00+00:00"
+    }
+  },
+  "generated_at": "2026-12-08T12:40:51.397086+00:00",
+  "label": "REALTIME_SDK_ADAPTER_GATE",
+  "offline": true,
+  "refusal_matrix": {
+    "expired": "AUTH_EXPIRED",
+    "four29_daily": "FOUR29_DAILY_STOP",
+    "receipt_mismatch": "SUBSCRIPTION_MISMATCH",
+    "revoked": "AUTH_REVOKED",
+    "scope_widen": "SCOPE_VIOLATION"
+  },
+  "sdk_lock": "0.45.0",
+  "state_root": "artifacts/r10_state",
+  "supply": {
+    "version": "adapter-gate-v1",
+    "window": "2026-12-01..2026-12-31"
+  }
+}

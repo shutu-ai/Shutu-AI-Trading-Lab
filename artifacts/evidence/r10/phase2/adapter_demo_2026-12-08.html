@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R10 SDK Adapter — Offline Gate Demo</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1a1f24; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px 16px 48px; }
+  .banner { background: #fff3cd; border: 1px solid #e0c068; border-radius: 8px;
+             padding: 12px 16px; margin: 16px 0 24px; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 28px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .tile { background: #fff; border: 1px solid #d9dee3; border-radius: 8px; padding: 12px 14px; }
+  .tile .k { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: #5a6470; }
+  .tile .v { font-size: 1.5rem; font-weight: 650; margin-top: 2px; }
+  table { border-collapse: collapse; width: 100%; background: #fff; border: 1px solid #d9dee3; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #e6eaee; font-size: .92rem; }
+  th { background: #eef1f4; }
+  code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #14171a; color: #e4e8ec; }
+    .banner { background: #3a3117; border-color: #8a6d1a; }
+    .tile, table { background: #1d2126; border-color: #333a42; }
+    th { background: #262c33; } td, th { border-color: #333a42; }
+    code { background: #262c33; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>R10 SDK Adapter — Offline Gate Demo</h1>
+  <div class="banner"><strong>OFFLINE SIMULATION.</strong> The REAL adapter class runs
+  against a scripted SDK — no network, no real connection. Never cite as live.</div>
+  <p>Generated 2026-12-08T12:40:51.397086+00:00 · SDK lock <code>alpaca-py==0.45.0</code> ·
+  state root <code>artifacts/r10_state</code></p>
+
+  <h2>Day 1 — adapter-in-loop session (2026-12-08)</h2>
+  <div class="grid">
+    <div class="tile"><div class="k">bars ingested</div><div class="v">20</div></div>
+    <div class="tile"><div class="k">late revisions</div><div class="v">1</div></div>
+    <div class="tile"><div class="k">messages</div><div class="v">22</div></div>
+    <div class="tile"><div class="k">backfilled (sweep)</div><div class="v">760</div></div>
+    <div class="tile"><div class="k">REST intents</div><div class="v">2</div></div>
+    <div class="tile"><div class="k">SDK closed at session end</div><div class="v">yes</div></div>
+  </div>
+  <p>Coverage {'SPY': 390, 'QQQ': 390} · watermarks {'QQQ': '2026-12-08T14:40:00+00:00', 'SPY': '2026-12-08T14:40:00+00:00'}</p>
+
+  <h2>Day 2 — restart + cross-day recovery (2026-12-09)</h2>
+  <div class="grid">
+    <div class="tile"><div class="k">checkpoint restored</div><div class="v">yes</div></div>
+    <div class="tile"><div class="k">bars ingested</div><div class="v">12</div></div>
+    <div class="tile"><div class="k">coverage</div><div class="v">390/390</div></div>
+  </div>
+
+  <h2>Authorization refusal matrix (fail-closed, before any SDK use)</h2>
+  <table><tr><th>gate</th><th>reason</th></tr><tr><td>expired</td><td><code>AUTH_EXPIRED</code></td></tr><tr><td>revoked</td><td><code>AUTH_REVOKED</code></td></tr><tr><td>scope_widen</td><td><code>SCOPE_VIOLATION</code></td></tr><tr><td>receipt_mismatch</td><td><code>SUBSCRIPTION_MISMATCH</code></td></tr><tr><td>four29_daily</td><td><code>FOUR29_DAILY_STOP</code></td></tr></table>
+</main>
+</body>
+</html>
