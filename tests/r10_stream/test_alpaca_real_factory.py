@@ -219,6 +219,7 @@ def test_bridge_offline_happy_path(monkeypatch) -> None:
     fake.deliver_bar(raw)
     fake.deliver_bar(_raw_bar("QQQ"))
     fake.deliver_updated(_raw_updated_bar())
+    assert bridge.next_frame()["kind"] == "connection"   # lifecycle frame
     assert bridge.next_frame()["kind"] == "bar"
     second = bridge.next_frame()
     assert second["kind"] == "bar" and second["S"] == "QQQ"
@@ -310,7 +311,7 @@ def test_partial_ack_fails_closed(tmp_path, monkeypatch) -> None:
 
 def test_run_thread_death_surfaces(monkeypatch) -> None:
     bridge, fake = _bridge(monkeypatch, run_returns=True)
-    bridge.subscribe_bars(None, "SPY", "iex")
+    assert bridge.next_frame()["kind"] == "connection"   # lifecycle first
     bridge._thread.join(timeout=2)   # deterministic: the run thread exited
     dead = bridge.next_frame()
     assert dead == {"kind": "error", "code": "RUN_THREAD_DEAD",
@@ -345,8 +346,134 @@ def test_feed_other_than_iex_refused(monkeypatch) -> None:
     bridge, fake = _bridge(monkeypatch)
     with pytest.raises(AdapterRefused, match="SCOPE_VIOLATION"):
         bridge.subscribe_bars(None, "SPY", "sip")
-    assert fake.subscribed_symbols == []
-    assert bridge._thread is None
+    assert fake.subscribed_symbols == []   # run thread runs, wire never did
+
+
+# ---- (fix 1) the composition seam: session reaches SUBSCRIBED ----
+
+def test_bridge_emits_authenticated_status_without_subscribe(monkeypatch) -> None:
+    """The real SDK consumes its own auth frames inside _connect()/_auth()
+    (never dispatched) — the session machine would wait forever. The
+    bridge synthesizes the lifecycle frame at run-thread start, BEFORE
+    any subscribe, so ReconnectingStream can reach SUBSCRIBED."""
+    bridge, fake = _bridge(monkeypatch)
+    assert bridge.next_frame() == {"kind": "connection"}
+    assert fake.subscribed_symbols == []   # no subscribe happened
+
+
+def test_session_reaches_subscribed_through_bridge(tmp_path, monkeypatch) -> None:
+    """The full composition seam (review blind-spot pin): ReconnectingStream
+    over guard+adapter+REAL bridge class — connect → authenticated →
+    subscribe → subscribed — with a fake that reproduces the SDK's real
+    frame visibility (no synthetic connection frame below the bridge)."""
+    from apps.market_gateway.auth_guard_transport import (
+        AuthorizationGuardTransport)
+    from apps.market_gateway.stream_transport import (
+        ReconnectingStream, StreamConfig)
+
+    root = _state_root(tmp_path, monkeypatch)
+    bridge, fake = _bridge(monkeypatch)
+    adapter = AlpacaDataStreamAdapter(
+        _auth(), state_root=root, sdk_stream_factory=lambda: bridge)
+    guard = AuthorizationGuardTransport(adapter, _auth())
+    stream = ReconnectingStream(
+        StreamConfig(symbols=("SPY", "QQQ")), lambda: guard,
+        clock=lambda: BASE, sleep=lambda s: None)
+    for _ in range(10):
+        if stream.state.value == "SUBSCRIBED":
+            break
+        stream.step()
+    assert stream.state.value == "SUBSCRIBED"
+    assert fake.subscribed_symbols == ["SPY", "QQQ"]
+    fake.deliver_bar(_raw_bar("SPY"))
+    message = None
+    while message is None:
+        message = adapter.poll()
+    assert message.kind == "bar"
+    bridge.close()
+
+
+# ---- (fix 2) vendor error frames reach the frames queue ----
+
+def test_vendor_error_frame_reaches_queue(monkeypatch) -> None:
+    """T=error control frames (incl. 429) must flow as kind=error frames —
+    the 429 day-stop is dead on the real wire otherwise."""
+    bridge, fake = _bridge(monkeypatch)
+    bridge.record_control_frame(
+        {"T": "error", "code": 429, "msg": "rate limit exceeded"})
+    assert bridge.next_frame()["kind"] == "connection"   # lifecycle first
+    frame = bridge.next_frame()
+    assert frame["kind"] == "error" and frame["code"] == 429
+
+
+def test_real_subclass_dispatch_forwards_errors_to_queue() -> None:
+    import queue as _queue
+    sink: list[dict] = []
+    frames: _queue.Queue = _queue.Queue()
+    sub = _AckCapturingStockDataStream(
+        "test-key-id", "test-secret", raw_data=True, feed="iex",
+        ack_sink=sink, frames_queue=frames)
+    asyncio.run(sub._dispatch({"T": "error", "code": 429, "msg": "limit"}))
+    assert sink and sink[-1]["T"] == "error"        # acks still captured
+    frame = frames.get_nowait()
+    assert frame["kind"] == "error" and frame["code"] == 429
+
+
+def test_three_recorded_errors_stop_adapter_at_bridge_level(
+        tmp_path, monkeypatch) -> None:
+    """Bridge-level 429 day-stop pin (complements the fake-SDK restart
+    test): recorded vendor 429s flow through the bridge into the
+    adapter's persisted day ledger and stop it."""
+    root = _state_root(tmp_path, monkeypatch)
+    bridge, fake = _bridge(monkeypatch)
+    adapter = AlpacaDataStreamAdapter(
+        _auth(), symbols=("SPY",), state_root=root,
+        sdk_stream_factory=lambda: bridge, _now=lambda: BASE)
+    adapter.subscribe(("SPY",), "iex")
+    for _ in range(3):
+        bridge.record_control_frame(
+            {"T": "error", "code": 429, "msg": "limit"})
+    kinds: list[str] = []
+    stopped: str | None = None
+    for _ in range(50):   # bounded: RED state must not hang
+        try:
+            message = adapter.poll()
+        except AdapterRefused as exc:
+            stopped = exc.reason
+            break
+        if message is None:
+            continue
+        kinds.append(message.kind)
+    assert stopped == "FOUR29_DAILY_STOP"
+    assert kinds.count("error") == 3
+    adapter.close()
+
+
+# ---- (fix 8) ack-snapshot race safety ----
+
+def test_receipts_snapshot_race_safe(monkeypatch) -> None:
+    """The vendor ack arrives WHILE subscription_receipts() iterates —
+    snapshot iteration must never raise 'deque mutated during
+    iteration' (the hot path on every real subscribe)."""
+    import threading
+    bridge, fake = _bridge(monkeypatch, receipt_timeout_s=1.0)
+    stop = threading.Event()
+
+    def writer() -> None:
+        i = 0
+        while not stop.is_set():
+            bridge.record_control_frame(
+                {"T": "subscription", "bars": [f"S{i % 7}/IEX"]})
+            i += 1
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    try:
+        receipts = bridge.subscription_receipts()
+    finally:
+        stop.set()
+        thread.join()
+    assert "bars" in receipts
 
 
 # ---- (j) adapter end-to-end through the bridge ----
@@ -374,7 +501,7 @@ def test_adapter_end_to_end_with_bridge(tmp_path, monkeypatch) -> None:
             break
         kinds.append(message.kind)
         collector.handle(message)
-    assert kinds == ["bar", "bar", "correction"]
+    assert kinds == ["status", "status", "bar", "bar", "correction"]
     monitor = collector.monitor.snapshot()
     assert monitor["bars_ingested"] == 2
     assert monitor["revisions"] == 1

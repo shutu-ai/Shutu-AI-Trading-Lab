@@ -236,6 +236,15 @@ class AlpacaDataStreamAdapter:
                 f"vendor receipt {sorted(receipt_symbols)} != requested "
                 f"{sorted(set(symbols))} — refusing a half-feed")
         self._subscribed = (tuple(symbols), feed)
+        # the receipt cross-check PASSED — our subscribe is a verified
+        # fact, so the adapter emits the subscribed state itself (the
+        # real vendor ack frames are consumed inside the SDK and never
+        # dispatched)
+        from apps.market_gateway.stream_transport import StreamMessage
+
+        self._out.append(StreamMessage(
+            kind="status", payload={"state": "subscribed"},
+            received_at=self._now()))
 
     def poll(self) -> Any | None:
         if not self._out:

@@ -155,14 +155,15 @@ def test_bars_and_corrections_flow_with_vendor_payloads(
         _now=lambda: T0)
     adapter.subscribe(("SPY", "QQQ"), "iex")
     assert sdk.subscribed == [("SPY", "iex"), ("QQQ", "iex")]
-    msgs = [adapter.poll(), adapter.poll(), adapter.poll()]
+    # subscribe's verified subscribed-status first, then the fake frames
+    msgs = [adapter.poll(), adapter.poll(), adapter.poll(), adapter.poll()]
     kinds = [m.kind for m in msgs]
-    assert kinds == ["bar", "bar", "correction"]
+    assert kinds == ["status", "bar", "bar", "correction"]
     # real SDK shapes are ADAPTED to collector-normalized payloads
-    assert msgs[0].payload["symbol"] == "SPY"
-    assert msgs[0].payload["timestamp"] == "2026-12-08T14:30:00Z"
-    assert msgs[0].payload["close"] == "600.20"
-    assert msgs[0].received_at.tzinfo is not None   # honest local receipt
+    assert msgs[1].payload["symbol"] == "SPY"
+    assert msgs[1].payload["timestamp"] == "2026-12-08T14:30:00Z"
+    assert msgs[1].payload["close"] == "600.20"
+    assert msgs[1].received_at.tzinfo is not None   # honest local receipt
     assert adapter.poll() is None                    # queue drained
     adapter.close()
     assert sdk.closed is True
@@ -182,7 +183,7 @@ def test_correction_frame_maps_to_correction_kind(
     adapter.subscribe(("SPY",), "iex")
     store = MinuteBarStore()
     collector = StreamCollector(store, root, symbols=("SPY",))
-    for _ in range(2):
+    for _ in range(3):   # status (subscribed) + bar + correction
         message = adapter.poll()
         if message is not None:
             collector.handle(message)
@@ -222,8 +223,17 @@ def test_three_429_in_day_stops(tmp_path, monkeypatch) -> None:
         _now=lambda: BASE)
     adapter.subscribe(("SPY", "QQQ"), "iex")
     _feed_errors(adapter, sdk, 3)
-    for _ in range(3):
-        adapter.poll()
+    # the 3 counted 429s surface first (already-delivered messages flow
+    # before the stop), then the stop refuses everything further
+    stopped = False
+    for _ in range(10):
+        try:
+            adapter.poll()
+        except AdapterRefused as exc:
+            assert exc.reason == "FOUR29_DAILY_STOP"
+            stopped = True
+            break
+    assert stopped
     with pytest.raises(AdapterRefused, match="FOUR29_DAILY_STOP"):
         adapter.poll()
     adapter.close()
@@ -248,8 +258,15 @@ def test_429_count_survives_restart(tmp_path, monkeypatch) -> None:
         _now=lambda: BASE)
     adapter2.subscribe(("SPY", "QQQ"), "iex")
     _feed_errors(adapter2, sdk2, 1)
-    for _ in range(1):
-        adapter2.poll()
+    stopped = False
+    for _ in range(10):   # drain delivered messages; the persisted count
+        try:              # (2 prior + 1 new) stops at the next refusal
+            adapter2.poll()
+        except AdapterRefused as exc:
+            assert exc.reason == "FOUR29_DAILY_STOP"
+            stopped = True
+            break
+    assert stopped
     with pytest.raises(AdapterRefused, match="FOUR29_DAILY_STOP"):
         adapter2.poll()
 

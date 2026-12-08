@@ -68,21 +68,30 @@ _CONTROL_TYPES = ("subscription", "error")
 class _AckCapturingStockDataStream(StockDataStream):
     """StockDataStream with one minimal override: vendor control frames
     (``T=subscription`` acks, ``T=error``) are recorded into ``ack_sink``
-    before the parent logs-and-drops them. Market data dispatches to the
-    registered handlers exactly as stock."""
+    — and errors are FORWARDED to ``frames_queue`` as kind=error frames
+    (the adapter's 429 day-stop sees real vendor codes) — before the
+    parent logs-and-drops them. Market data dispatches to the registered
+    handlers exactly as stock."""
 
     def __init__(self, api_key: str, secret_key: str, *, raw_data: bool,
-                 feed: Any, ack_sink: deque, **kwargs: Any) -> None:
+                 feed: Any, ack_sink: deque,
+                 frames_queue: "queue.Queue[Any] | None" = None,
+                 **kwargs: Any) -> None:
         if isinstance(feed, str):
             feed = DataFeed(feed.lower())
         super().__init__(api_key, secret_key, raw_data=raw_data, feed=feed,
                          **kwargs)
         self._ack_sink = ack_sink
+        self._frames_queue = frames_queue
 
     async def _dispatch(self, msg: dict) -> None:
         msg_type = str(msg.get("T", ""))
         if msg_type in _CONTROL_TYPES:
             self._ack_sink.append(dict(msg))
+            if msg_type == "error" and self._frames_queue is not None:
+                frame = dict(msg)
+                frame["kind"] = "error"
+                self._frames_queue.put(frame)
             return
         await super()._dispatch(msg)
 
@@ -92,21 +101,37 @@ class RealSdkBridge:
 
     def __init__(self, client: Any, *, feed: str = "iex",
                  receipt_timeout_s: float = 15.0,
-                 acks: deque | None = None) -> None:
+                 acks: deque | None = None,
+                 frames_queue: "queue.Queue[Any] | None" = None) -> None:
         self._client = client
         self._feed = feed
         self._receipt_timeout_s = receipt_timeout_s
         self._acks: deque = acks if acks is not None else deque()
-        self._frames: queue.Queue = queue.Queue()
-        self._thread: threading.Thread | None = None
+        self._frames: queue.Queue = frames_queue if frames_queue is not None \
+            else queue.Queue()
         self._closed = False
         self._dead_reported = False
         self._run_error: Exception | None = None
+        # the run thread starts at CONSTRUCTION and the lifecycle frame is
+        # queued immediately: the real SDK consumes its own
+        # connected/authenticated control frames inside _connect()/_auth()
+        # (they never reach _dispatch), so without this synthesized frame
+        # the session machine would wait for "authenticated" forever and
+        # never subscribe. The SDK itself owns the actual TCP/auth — this
+        # frame says "the run loop is up; vendor frames may flow".
+        self._thread: threading.Thread = threading.Thread(
+            target=self._run_client, name="r10-alpaca-sdk-run", daemon=True)
+        self._thread.start()
+        self._frames.put({"kind": "connection"})
 
     # -- control-frame capture (called by the ack-capturing subclass) ------
 
     def record_control_frame(self, msg: dict) -> None:
         self._acks.append(dict(msg))
+        if str(msg.get("T", "")) == "error":
+            frame = dict(msg)
+            frame["kind"] = "error"
+            self._frames.put(frame)
 
     # -- adapter surface ------------------------------------------------------
 
@@ -121,11 +146,6 @@ class RealSdkBridge:
                 f"{self._feed!r} (Batch-1 IEX-only)")
         self._client.subscribe_bars(self._on_bar, symbol)
         self._client.subscribe_updated_bars(self._on_updated_bar, symbol)
-        if self._thread is None:
-            self._thread = threading.Thread(
-                target=self._run_client, name="r10-alpaca-sdk-run",
-                daemon=True)
-            self._thread.start()
 
     def subscription_receipts(self) -> dict[str, list[str]]:
         """Symbols the SERVER acked on the bars channel (feed suffix
@@ -182,9 +202,10 @@ class RealSdkBridge:
             self._run_error = exc
 
     def _ack_receipts(self) -> dict[str, list[str]] | None:
-        # the vendor's subscription ack lists the FULL current subscription
-        # state — the LATEST ack is authoritative
-        for msg in reversed(self._acks):
+        # snapshot iteration: the SDK thread appends concurrently — the
+        # hot receipts path must never raise "deque mutated during
+        # iteration" (fix: race safety)
+        for msg in reversed(list(self._acks)):
             if msg.get("T") == "subscription" and msg.get("bars"):
                 bars = msg.get("bars") or []
                 symbols = sorted({str(s).split("/")[0] for s in bars})
@@ -230,9 +251,12 @@ def real_sdk_stream_factory(
                 "SCOPE_VIOLATION",
                 f"feed {feed!r} is not a supported DataFeed — Batch-1 is "
                 "IEX-only") from exc
+        bridge_frames: "queue.Queue[Any]" = queue.Queue()
         client = _AckCapturingStockDataStream(
-            api_key, secret_key, raw_data=True, feed=feed_enum, ack_sink=sink)
+            api_key, secret_key, raw_data=True, feed=feed_enum, ack_sink=sink,
+            frames_queue=bridge_frames)
         return RealSdkBridge(client, feed=feed,
-                             receipt_timeout_s=receipt_timeout_s, acks=sink)
+                             receipt_timeout_s=receipt_timeout_s, acks=sink,
+                             frames_queue=bridge_frames)
 
     return build
