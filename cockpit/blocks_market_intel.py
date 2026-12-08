@@ -299,11 +299,17 @@ def render_market_state_page(view, *, market_read: str = "",
     """Standalone market-intelligence page over the unified view. Every
     block renders its missing/unauthorized state truthfully; statuses come
     FROM the view (data-derived), never hand-set here."""
-    from datetime import datetime as _dt, timezone as _tz
+    from datetime import timezone as _tz
 
-    from trading_lab.intel.market_state_view import MarketStateView
-
-    assert isinstance(view, MarketStateView)
+    # cockpit stays standalone (realops independence test): NO trading_lab
+    # imports — the view arrives as a frozen dataclass and is read by
+    # attribute (duck-typed: generated_at/source_status/last_bar_close/...)
+    for required in ("generated_at", "source_status", "last_bar_close",
+                     "connection", "assessment_status", "coverage_days"):
+        if not hasattr(view, required):
+            raise TypeError(
+                f"render_market_state_page expects a unified market state "
+                f"view; missing attribute {required!r}")
     generated = view.generated_at.astimezone(_tz.utc).isoformat()
     source_rows = "".join(
         f"<tr><td>{sid}</td><td><code>{status}</code></td>"
