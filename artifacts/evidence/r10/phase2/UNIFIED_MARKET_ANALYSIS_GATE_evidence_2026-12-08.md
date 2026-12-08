@@ -1,6 +1,6 @@
 # UNIFIED_MARKET_ANALYSIS_GATE + MARKET_INTELLIGENCE_UI_GATE evidence — 2026-12-08
 
-- Generated: 2026-12-08T12:54:29.724588+00:00 (UTC), from an actual scenario run.
+- Generated: 2026-12-08T12:55:13.084905+00:00 (UTC), from an actual scenario run.
 - **OFFLINE SIMULATION** — simulated LLM + sim-classed fixtures; no network,
   no real analysis subjects. Fed-only LLM scope honored; R7 real-LLM paused.
 - Dev state root (repo-relative): `artifacts/r10_state`.
@@ -34,7 +34,7 @@
 
 - Pre-lock scoring attempt: {'status': 'PENDING', 'scored_bars': 0} — pre-analysis
   movement is context, NEVER predictive success.
-- Post-lock scoring: {'status': 'SCORED', 'scored_bars': 2, 'agree': 0, 'detail': '0/2 post-lock asset reads agree (lock 2026-12-08T14:35:00+00:00)'}
+- Post-lock scoring: {'status': 'SCORED', 'scored_bars': 2, 'agree': 1, 'detail': '1/2 post-lock asset reads agree (lock 2026-12-08T14:35:00+00:00)'}
 
 ## Dashboard (MARKET_INTELLIGENCE_UI_GATE)
 

@@ -199,9 +199,9 @@ def score_aftermath(assessment: UnifiedAssessment, bar_store: MinuteBarStore,
         move_up = per_asset_last[asset] > per_asset_first[asset]
         move_down = per_asset_last[asset] < per_asset_first[asset]
         direction = str(getattr(impact.direction, "value", impact.direction))
-        if direction == "BULL" and move_up:
+        if direction == "BULLISH" and move_up:
             agree += 1
-        elif direction == "BEAR" and move_down:
+        elif direction == "BEARISH" and move_down:
             agree += 1
         elif direction == "NEUTRAL":
             agree += 1 if not (move_up or move_down) else 0
