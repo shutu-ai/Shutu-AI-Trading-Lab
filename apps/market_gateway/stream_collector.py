@@ -107,6 +107,11 @@ class StreamCollector:
         self.monitor = StreamMonitor(self._symbols)
         self.checkpoint_loaded = False
 
+    @property
+    def store(self) -> MinuteBarStore:
+        """The admission store this collector feeds (read-only access)."""
+        return self._store
+
     # -- message handling -------------------------------------------------------
 
     def handle(self, message: StreamMessage) -> None:
