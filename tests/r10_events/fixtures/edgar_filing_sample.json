@@ -1,0 +1,10 @@
+{
+  "_provenance": "schema-derived fixture, not a capture — EDGAR full-text search / submissions record shape (API_VERIFIED 12-07, data.sec.gov)",
+  "accessionNumber": "0001652044-26-000123",
+  "acceptanceDateTime": "2026-12-04T14:31:30.000Z",
+  "filingDate": "2026-12-04",
+  "form": "8-K",
+  "cik": "1652044",
+  "companyNameLong": "EXAMPLE ISSUER INC",
+  "items": "Item 8.01"
+}

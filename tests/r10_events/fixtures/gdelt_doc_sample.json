@@ -1,0 +1,9 @@
+{
+  "_provenance": "schema-derived fixture, not a capture — GDELT DOC 2.0 article record shape (DOCUMENTED; API 429-throttled from this egress)",
+  "DATEADDED": "20261204T143500Z",
+  "EventDate": "2026-12-04T14:30:00Z",
+  "SOURCEURL": "https://example-news.example/geo-article",
+  "Organization": "central bank;finance ministry",
+  "Location": "United States",
+  "Tone": "-2.5"
+}

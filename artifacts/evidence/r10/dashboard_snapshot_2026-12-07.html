@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Intelligence — OFFLINE SIMULATION</title>
+<style>
+:root{--bg:#eef1f5;--panel:#fff;--text:#18202a;--muted:#5b6470;--line:#d9dde3;
+--accent:#0b62d6;--ok:#0a7d43;--okbg:#e2f4ea;--warn:#a8321e;--warnbg:#fbe6e0;
+--simbg:#fdf3d8;--simline:#8a6d00;}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--panel:#171b21;
+--text:#e6e9ee;--muted:#98a2ae;--line:#2c3138;--accent:#5aa2ff;--ok:#4cc38a;
+--okbg:#15301f;--warn:#ff7a5c;--warnbg:#38160e;--simbg:#33290f;--simline:#e2b93b;}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
+font:14px/1.5 system-ui,'Segoe UI',sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:20px 16px}
+.banner{border:1px solid var(--simline);background:var(--simbg);color:var(--text);
+border-radius:8px;padding:10px 14px;font-weight:600;margin-bottom:16px}
+header.top{display:flex;justify-content:space-between;align-items:baseline;
+margin-bottom:8px}header.top h1{font-size:20px;margin:0}
+.sub{color:var(--muted);font-size:12px;margin-bottom:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+padding:12px 14px;margin-bottom:14px}section h2{font-size:15px;margin:0 0 8px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+gap:10px;margin-bottom:14px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+padding:10px 12px}.kpi-label{color:var(--muted);font-size:12px}
+.kpi-value{font-size:18px;font-weight:700;margin-top:2px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-top:1px solid var(--line);padding:6px 8px;text-align:left;
+vertical-align:top}th{color:var(--muted);font-weight:600;border-top:none}
+.chips span{display:inline-block;border-radius:999px;padding:2px 10px;
+font-size:12px;margin-right:6px;border:1px solid var(--line)}
+.chip-ok{background:var(--okbg);color:var(--ok)}
+.chip-dim{background:var(--warnbg);color:var(--warn)}
+.chip-unk{background:var(--panel);color:var(--muted)}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;
+margin-bottom:10px}.card h3{margin:0 0 6px;font-size:14px}
+.card h4{margin:8px 0 2px;font-size:12px;color:var(--muted);text-transform:none}
+.card ul{margin:2px 0 4px 18px;padding:0}
+.muted{color:var(--muted)}.refused{color:var(--warn)}
+footer{color:var(--muted);font-size:12px;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top"><h1>Market Intelligence</h1><span class="muted">R10 · 2026-12-07T15:54:55.835514+00:00</span></header>
+<div class="banner">OFFLINE_SIMULATION — 合成行情 + 模拟事件 + 模拟LLM + 隔离模拟预算。非真实行情、非真实LLM调用、不构成任何前向有效性声明。</div>
+<div class="kpis"><div class='kpi kpi-unk'><div class='kpi-label'>事件入库 (store)</div><div class='kpi-value'>2</div></div><div class='kpi kpi-unk'><div class='kpi-label'>分析产出 (gated)</div><div class='kpi-value'>1</div></div><div class='kpi kpi-unk'><div class='kpi-label'>传输拒绝 (fail-closed)</div><div class='kpi-value'>1</div></div><div class='kpi kpi-unk'><div class='kpi-label'>证据登记</div><div class='kpi-value'>8</div></div><div class='kpi kpi-unk'><div class='kpi-label'>模拟预算占用</div><div class='kpi-value'>$0.0008</div></div></div><section><h2>流水线状态 Pipeline status</h2><div class="chips"><span class="chip ok">EXISTS 数据存在</span> <span class="chip ok">LATEST 数据最新</span> <span class="chip ok">SUCCESS 业务成功</span></div><div class="muted">状态: PIPELINE_OK · 生成于 2026-12-07T15:54:55.835514+00:00</div></section>
+<section><h2>事件流 Event stream</h2><div class="twrap"><table><thead><tr><th>event_id</th><th>source</th><th>category</th><th>actual_available</th><th>license</th><th>LLM transmission</th></tr></thead><tbody><tr><td>fed-0001</td><td>fed_press</td><td>MONETARY</td><td>2026-12-04T14:32:02+00:00</td><td>PUBLIC_DOMAIN</td><td>YES</td></tr><tr><td>geo-0001</td><td>gdelt_sim</td><td>INTERNATIONAL</td><td>2026-12-04T14:33:06+00:00</td><td>ATTRIBUTION_REQUIRED</td><td>NO (fail-closed)</td></tr></tbody></table></div></section>
+<section><h2>AI 结构化分析 Structured analyses</h2><div class='card'><h3>an-fed-0001 · MONETARY</h3><div class='chips'><span class="chip ok">BEARISH</span><span class="chip unk">horizon INTRADAY</span><span class="chip unk">confidence 0.4</span><span class="chip unk">OFFLINE_SIMULATION</span></div><h4>事实 Facts</h4><ul><li>Event fed-0001 published by fed_press (credibility OFFICIAL_PRIMARY) <span class='muted'>[OBSERVED_EVENT → fed-0001]</span></li><li>QQQ last admitted 1m bar closed at 520.10 (2026-12-04T14:31:00+00:00) <span class='muted'>[OBSERVED_BAR → QQQ|2026-12-04T14:31:00+00:00|1m]</span></li><li>SPY last admitted 1m bar closed at 600.25 (2026-12-04T14:31:00+00:00) <span class='muted'>[OBSERVED_BAR → SPY|2026-12-04T14:31:00+00:00|1m]</span></li></ul><h4>推断 Inferences</h4><ul><li>Sim assumption: tightening surprise reprices short-term rate expectations lower for equities</li></ul><h4>依据 Rationale</h4><p>Deterministic sim-LLM template; direction is a declared fixture assumption, not a market claim.</p><h4>影响对象 Impact targets</h4><p>SPY, QQQ</p><h4>矛盾证据 Contradicting evidence</h4><ul><li class='muted'>无登记</li></ul><h4>未知项 Unknowns</h4><ul><li>Actual statement wording</li><li>Term premium response</li></ul><h4>后效窗口 Aftermath</h4><p>30 min</p></div></section>
+<section><h2>传输拒绝 Transmission refusals</h2><div class="twrap"><table><thead><tr><th>event_id</th><th>refusal</th><th>reasons (fail-closed audit)</th></tr></thead><tbody><tr><td>geo-0001</td><td><span class='refused'>TRANSMISSION_REFUSED</span></td><td>SOURCE_LLM_NOT_ALLOWED; EVENT_DECLARATION_FALSE; PAIR_OUTSIDE_ATTESTED_SCOPE</td></tr></tbody></table></div><div class="muted">未授权来源永不进入 LLM(双门判定,拒绝即审计)。</div></section>
+<section><h2>行情交叉验证 Cross-validation</h2><div class="twrap"><table><thead><tr><th>event</th><th>asset</th><th>predicted</th><th>realized</th><th>agreement</th><th>note (correlation, not causation)</th></tr></thead><tbody><tr><td>fed-0001</td><td>SPY</td><td>BEARISH</td><td>NEUTRAL</td><td>CONTRADICT</td><td>Direction correlation CONTRADICT over 30min window (correlation is not causation).</td></tr><tr><td>fed-0001</td><td>QQQ</td><td>BEARISH</td><td>NEUTRAL</td><td>CONTRADICT</td><td>Direction correlation CONTRADICT over 30min window (correlation is not causation).</td></tr></tbody></table></div></section>
+<section><h2>事件后效跟踪 Aftermath</h2><div class="twrap"><table><thead><tr><th>event</th><th>asset</th><th>horizon</th><th>window</th><th>realized move</th></tr></thead><tbody><tr><td>fed-0001</td><td>SPY</td><td>30 min</td><td>PENDING (窗口未覆盖)</td><td>4.2 bps</td></tr><tr><td>fed-0001</td><td>QQQ</td><td>30 min</td><td>PENDING (窗口未覆盖)</td><td>1.9 bps</td></tr></tbody></table></div></section>
+<section><h2>模拟预算 Simulated budget</h2><p>隔离模拟账本(独立 JSONL,行级 OFFLINE_SIMULATION 标记;非真实账本):</p><p><b>占用 $0.0008</b></p><p class='muted'>真实调用账本不在本阶段;接入统一全局账本需另行授权。</p></section>
+<section><h2>数据质量与来源 Data quality</h2><ul><li><code>fed_press</code> — SIM fixture source (合成数据)</li><li><code>gdelt_sim</code> — SIM fixture source (合成数据)</li></ul><p class='muted'>行情源: <code>alpaca_iex_sim</code> — SIM fixture (合成 1m bars)</p><p class='muted'>所有来源均为离线模拟 fixture;真实源接入需对应 AUTH 批准。</p></section>
+<footer>OFFLINE_SIMULATION page · generated 2026-12-07T15:54:55.835514+00:00 · local file, no network resources</footer>
+</div>
+</body>
+</html>
