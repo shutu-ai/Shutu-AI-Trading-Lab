@@ -65,6 +65,7 @@ class SourceExecutor:
                  sleep: Callable[[float], None] | None = None) -> None:
         self.source_id = source_id
         self._identity = activation_identity
+        self.authorized = bool(activation_identity)
         self._fetch = fetch
         self._convert = convert
         self._rate = rate
@@ -129,6 +130,7 @@ class BlockedSource:
 
     def __init__(self, source_id: str, detail: str) -> None:
         self.source_id = source_id
+        self.authorized = False
         self._detail = detail
 
     def fetch_page(self, params: Mapping[str, Any]) -> FetchResult:

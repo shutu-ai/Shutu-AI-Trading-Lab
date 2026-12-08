@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC OFFLINE FIXTURE — recorded-feed SHAPE for offline tests only.
+     Not a real Federal Reserve document; never cite as live data. -->
+<rss version="2.0">
+  <channel>
+    <title>Federal Reserve Press Releases (offline fixture)</title>
+    <item>
+      <title>Federal Reserve issues FOMC statement</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/monetary20261208a.htm</link>
+      <description>For release at 2:00 p.m. EST — the Federal Reserve keeps the target range unchanged.</description>
+      <pubDate>Mon, 08 Dec 2026 14:00:00 -0500</pubDate>
+    </item>
+    <item>
+      <title>Federal Reserve Board announces quarter-point rate cut</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/monetary20261201a.htm</link>
+      <description>For release at 2:00 p.m. EST — the Board lowers the target range.</description>
+      <pubDate>Tue, 01 Dec 2026 14:00:00 -0500</pubDate>
+    </item>
+  </channel>
+</rss>
