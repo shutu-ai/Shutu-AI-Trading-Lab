@@ -141,7 +141,7 @@ class _StubRealLLM:
 
 
 def _make_runtime(root, clock, *, fetch_items=None, frames=None,
-                  llm=None, authorizations=None, **kw):
+                  llm=None, authorizations=None, sleep=None, **kw):
     """A runtime wired for offline: the REAL adapter class over the fake
     SDK (when frames given), fixture fetch items, stub real-record LLM."""
     fetch_items = fetch_items or {
@@ -164,7 +164,8 @@ def _make_runtime(root, clock, *, fetch_items=None, frames=None,
         stream_transport_factory=factory,
         fetch_items=fetch_items,
         llm=llm if llm is not None else _StubRealLLM(),
-        clock=clock, sleep=lambda s: None,
+        clock=clock,
+        sleep=sleep if sleep is not None else (lambda s: None),
         llm_min_interval_s=30 * 60,
         **kw)
 
@@ -293,3 +294,149 @@ def test_restart_restores_checkpoint_and_429_ledger(tmp_path, monkeypatch) -> No
     r2 = _make_runtime(root, clock, frames=[_conn_frame(), _err429()])
     report = r2.tick()
     assert any(s.startswith("stream:FOUR29_DAILY_STOP") for s in report.stops)
+
+
+# ---- round-3 review fix 3b: the runtime composes the REAL B/C paths ----
+
+def _activation_file(tmp_path: Path) -> Path:
+    import yaml
+    path = tmp_path / "activation.yaml"
+    path.write_text(yaml.safe_dump({
+        "llm": {"kind": "LLM", "provider_id": "deepseek-real",
+                "endpoint": "https://api.deepseek.com/v1",
+                "model": "deepseek-chat", "cost_budget_usd": "20",
+                "allow_external": True, "schema_version": "v1",
+                "max_calls": 1000},
+        "authorization": {"authorization_ref": "R10-directive-2026-12-08 §5",
+                          "attested_by": "operator",
+                          "attested_at": "2026-12-08",
+                          "scope": "Fed-only licensed public text"},
+    }, allow_unicode=True), encoding="utf-8")
+    return path
+
+
+def test_runtime_wires_real_fetchers_and_real_llm(tmp_path, monkeypatch) -> None:
+    """No fetch_items override + activation doc supplied → the executors'
+    fetch is the REAL HttpGate fetcher (marked) and the analyzer is a
+    RealLLMAnalyzer whose client books into the INJECTED ledger dir (the
+    production default is the shared C:\\shutu\\state\\llm)."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+    runtime = R10Runtime(
+        state_root=root, calendar=cal,
+        source_authorizations=_authorizations(),
+        deepseek_activation_path=_activation_file(tmp_path),
+        llm_state_dir=tmp_path / "llmstate",
+        clock=clock, sleep=lambda s: None)
+    fetch = runtime._executors["fed_press"]._fetch
+    assert getattr(fetch, "_is_r10_real_fetcher", False) is True
+    from trading_lab.intel.real_llm_adapter import RealLLMAnalyzer
+    assert isinstance(runtime._llm, RealLLMAnalyzer)
+    assert runtime._llm_provenance == "REAL"
+    # the client's ledger is the INJECTED dir (production default: shared)
+    assert runtime._llm._client.ledger is not None
+
+
+def test_runtime_without_activation_stays_sim_honestly(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+    runtime = R10Runtime(
+        state_root=root, calendar=cal,
+        source_authorizations=_authorizations(),
+        clock=clock, sleep=lambda s: None)
+    assert runtime._llm_provenance == "SIM"
+
+
+# ---- review fix 5: synthesis input is Fed-only (LLM-licensed sources) ----
+
+def test_synthesis_input_filtered_to_llm_licensed_sources(
+        tmp_path, monkeypatch) -> None:
+    """EDGAR's converter flags llm_transmission_allowed=True (round-2
+    legacy) — the runtime must NOT hand non-Fed events to the analyzer
+    (directive §5 Fed-only transmission scope; one prompt per trigger)."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+
+    class _CountingLLM:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def analyze(self, event, *, pre_context_bars):
+            self.calls.append(event.source_id)
+            from types import SimpleNamespace
+            return SimpleNamespace(payload=SimpleNamespace(
+                facts=(), inferences=(), contradicting_evidence=(),
+                unknowns=(), impact_targets=("SPY",),
+                impact_direction=SimpleNamespace(value="BEARISH"),
+                confidence=0.3, event_id=event.event_id))
+
+    llm = _CountingLLM()
+    runtime = _make_runtime(
+        root, clock, llm=llm,
+        fetch_items={"fed_press": [FED_ITEM], "gdelt_doc": [GDELT_ITEM],
+                     "edgar": [{"acceptanceDateTime": "2026-12-08T14:30:00Z",
+                                "form": "8-K", "cik": "1234567",
+                                "accessionNumber": "0001234567-26-000001",
+                                "companyNameLong": "ACME Corp"}]})
+    runtime.tick()
+    # both fed AND edgar events are in the store, but only Fed is
+    # LLM-licensed — exactly one prompt, from fed_press
+    assert llm.calls and set(llm.calls) == {"fed_press"}
+
+
+# ---- review fix 6: a refused analysis cools down ----
+
+def test_analysis_refusal_cooldown(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+
+    class _Broken:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def analyze(self, event, *, pre_context_bars):
+            self.calls += 1
+            raise RuntimeError("poisoned reply")
+
+    broken = _Broken()
+    runtime = _make_runtime(root, clock, llm=broken)
+    first = runtime.tick()
+    assert first.analyses_triggered == 0
+    assert runtime._last_error and "ANALYSIS_REFUSED" in runtime._last_error
+    calls_after_first = broken.calls
+    clock.now += dt.timedelta(seconds=60)   # next tick, 1 min later
+    second = runtime.tick()
+    assert second.analyses_triggered == 0   # cooldown: no per-minute retry
+    assert broken.calls == calls_after_first   # the analyzer was NOT re-hit
+
+
+# ---- review fix 7: a stream-side crash cannot kill the process ----
+
+def test_stream_side_error_does_not_kill_runtime(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+    runtime = _make_runtime(root, clock)
+
+    calls = {"n": 0}
+
+    def failing_poll_sources(now):
+        calls["n"] += 1
+        raise RuntimeError("stream-side explosion")
+
+    root.resolve("runtime").mkdir(parents=True, exist_ok=True)
+
+    def stop_after_first_sleep(_seconds: float) -> None:
+        root.resolve("runtime/STOP").write_text("{}", encoding="utf-8")
+
+    runtime = _make_runtime(root, clock, sleep=stop_after_first_sleep)
+    runtime._poll_sources = failing_poll_sources   # simulate a crash path
+    runtime.run_forever(interval_s=0.0)   # must return, not propagate
+    assert calls["n"] >= 1
+    beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
+        encoding="utf-8"))
+    assert beat["last_error"] is not None

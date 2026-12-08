@@ -149,24 +149,38 @@ class BlockedSource:
                               f"{self.source_id!r}: {self._detail}")
 
 
+def _no_fetcher(params: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    raise ExecutorRefused(
+        "NO_FETCHER_WIRED",
+        "this executor has no fetch callable wired — a wire intent must "
+        "never be spent against a stub (wire the real fetcher or inject "
+        "offline items)")
+
+
 def build_executors(state_root, *,
                     authorizations: Mapping[str, SourceAuthorization],
                     clock: Callable[[], dt.datetime] | None = None,
                     sleep: Callable[[float], None] | None = None,
+                    fetchers: Mapping[str, Callable[[Mapping[str, Any]],
+                                                    list[Mapping[str, Any]]]]
+                    | None = None,
                     ) -> dict[str, Any]:
     """The Round-3 source matrix. Rates per AUTH-INFO-SOURCES draft; DAY
     CAPS per directive §4 (superseding the draft): fed 400, gdelt 100,
     edgar 100 — all wire intents incl. failures. ``clock``/``sleep`` are
     injectable (the runtime injects its own clock; the default is the
-    UTC wall clock)."""
+    UTC wall clock). ``fetchers`` binds the REAL per-source fetchers;
+    without one the executor's fetch REFUSES (NO_FETCHER_WIRED) — never
+    a silent stub."""
     ledger = SourceFetchLedger(state_root)
     clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))  # noqa: E731
     sleep = sleep or (lambda s: None)  # noqa: E731
+    fetchers = fetchers or {}
 
     def wired(source_id: str, rate: SourceRateGate, convert):
         return SourceExecutor(
             source_id, authorization=authorizations.get(source_id),
-            fetch=lambda params: [dict(params.get("item", {}))],
+            fetch=fetchers.get(source_id, _no_fetcher),
             convert=convert, rate=rate, clock=clock, ledger=ledger,
             sleep=sleep)
 

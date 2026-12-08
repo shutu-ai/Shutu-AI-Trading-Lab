@@ -273,3 +273,16 @@ def test_edgar_uses_acceptance_datetime(state_root) -> None:
     event = result.events[0]
     assert event.source_id == "edgar"
     assert event.actual_available_at.value is not None
+
+
+# ---- round-3 review fix 3a: the registry never wires a silent stub ----
+
+def test_registry_default_fetch_refuses_no_fetcher(state_root) -> None:
+    """build_executors without fetchers wires an executor whose fetch
+    REFUSES — a day-budget 'wire intent' that never wires (the round-2
+    stub silently returned one empty item and burned the cap reporting
+    OK) is gone."""
+    executors = build_executors(state_root, authorizations={
+        "fed_press": _authz("fed_press")})
+    with pytest.raises(Exception, match="NO_FETCHER_WIRED"):
+        executors["fed_press"].fetch_page({})

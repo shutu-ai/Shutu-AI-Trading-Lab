@@ -1,6 +1,6 @@
 # R10 ROUND-3 REAL_RUNTIME_WIRING evidence
 
-- generated_at: 2026-12-08T14:07:16.546407+00:00
+- generated_at: 2026-12-08T14:52:36.797489+00:00
 - directive: R10 真实业务启动与持续运行授权书 2026-12-08 (§2/§3/§5/§6/§7)
 
 ## §2 blocker → artifact → test → status

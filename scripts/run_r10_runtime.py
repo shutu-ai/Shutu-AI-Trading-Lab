@@ -34,8 +34,10 @@ from apps.info_gateway.source_authorization import (  # noqa: E402
 )
 from trading_lab.data.dev_root import DevStateRoot  # noqa: E402
 from trading_lab.data.historical_calendar import (  # noqa: E402
-    CalendarSupply,
     VersionedMarketCalendar,
+)
+from trading_lab.data.historical_calendar_supply import (  # noqa: E402
+    load_supply_from_config,
 )
 
 
@@ -71,15 +73,22 @@ def _parse_utc(raw: str) -> dt.datetime:
     return parsed.astimezone(dt.timezone.utc)
 
 
-def _fallback_calendar() -> VersionedMarketCalendar:
-    supply = CalendarSupply(
-        version="runtime-fallback", source="runtime-fallback",
-        source_url="https://example.invalid/runtime-calendar",
-        retrieved_utc=dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc),
-        valid_from=dt.date(2026, 12, 1),
-        valid_until=dt.date(2027, 12, 31),
-        holidays=frozenset(), half_days=frozenset())
-    return VersionedMarketCalendar.from_supply(supply)
+def _fallback_calendar() -> VersionedMarketCalendar | None:
+    """The operator-maintained calendar supply (configs/current_calendar.yaml)
+    — honest sourcing; a fixture calendar with example.invalid sources
+    never gates a real runtime. None → the runtime runs without session
+    lifecycle (sources still poll on their own cadence)."""
+    try:
+        return VersionedMarketCalendar.from_supply(
+            load_supply_from_config(
+                REPO_ROOT / "configs" / "current_calendar.yaml"))
+    except Exception:
+        return None
+
+
+class _OfflineCalendarStub:
+    """A no-op calendar for offline --once runs (the stream module is
+    BLOCKED_ENV without credentials; should_poll does not consult it)."""
 
 
 def main() -> int:
@@ -99,18 +108,26 @@ def main() -> int:
 
     state_root = DevStateRoot.bind(args.state_root)
     authorizations = _load_source_authorizations(Path(args.auth_dir))
+    calendar = _fallback_calendar()
     stream_authorization = None
     if args.stream_auth_record:
-        try:
-            stream_authorization = _load_stream_authorization(
-                Path(args.stream_auth_record))
-        except (AdapterRefused, ValueError, KeyError) as exc:
-            print(json.dumps({"stream": f"BLOCKED_ENV: {exc}"}))
+        if calendar is None:
+            print(json.dumps({"stream": (
+                "BLOCKED_ENV: a trusted operator calendar supply is "
+                "required for the session lifecycle (configs/"
+                "current_calendar.yaml unreadable)")}))
             stream_authorization = None
+        else:
+            try:
+                stream_authorization = _load_stream_authorization(
+                    Path(args.stream_auth_record))
+            except (AdapterRefused, ValueError, KeyError) as exc:
+                print(json.dumps({"stream": f"BLOCKED_ENV: {exc}"}))
+                stream_authorization = None
 
     runtime = R10Runtime(
         state_root=state_root,
-        calendar=_fallback_calendar(),
+        calendar=calendar if calendar is not None else _OfflineCalendarStub(),
         source_authorizations=authorizations,
         stream_authorization=stream_authorization,
         deepseek_activation_path=Path(args.deepseek_activation),

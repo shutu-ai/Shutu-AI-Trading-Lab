@@ -191,6 +191,7 @@ def make_fed_press_fetcher(gate: HttpGate, *, authorization: SourceAuthorization
         text = _fetch_guarded(gate, authorization, url, wire)
         return parse_fed_rss(text)
 
+    fetch._is_r10_real_fetcher = True   # composition honesty marker
     return fetch
 
 
@@ -209,6 +210,7 @@ def make_gdelt_doc_fetcher(gate: HttpGate, *, authorization: SourceAuthorization
         text = _fetch_guarded(gate, authorization, url, wire)
         return parse_gdelt_doc(text)
 
+    fetch._is_r10_real_fetcher = True   # composition honesty marker
     return fetch
 
 
@@ -225,4 +227,5 @@ def make_edgar_submissions_fetcher(
         text = _fetch_guarded(gate, authorization, url, wire)
         return parse_edgar_submissions(text)
 
+    fetch._is_r10_real_fetcher = True   # composition honesty marker
     return fetch

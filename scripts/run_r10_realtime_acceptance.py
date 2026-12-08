@@ -22,10 +22,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 from apps.r10_runtime.acceptance import run_acceptance  # noqa: E402
-from apps.market_gateway.adapter_gate_scenario import build_supply  # noqa: E402
 from trading_lab.data.dev_root import DevStateRoot  # noqa: E402
 from trading_lab.data.historical_calendar import (  # noqa: E402
     VersionedMarketCalendar,
+)
+from trading_lab.data.historical_calendar_supply import (  # noqa: E402
+    load_supply_from_config,
 )
 
 
@@ -34,6 +36,10 @@ def main() -> int:
     parser.add_argument("--state-root", default=str(
         REPO_ROOT / "artifacts" / "r10_state"))
     parser.add_argument("--stream-auth-record", default=None)
+    parser.add_argument("--calendar-config", default=str(
+        REPO_ROOT / "configs" / "current_calendar.yaml"),
+        help="operator-maintained calendar supply (a fixture calendar "
+        "never gates a real window)")
     parser.add_argument("--minutes", type=int, default=20)
     parser.add_argument("--force-offhours", action="store_true")
     parser.add_argument("--dry-run", action="store_true",
@@ -41,7 +47,13 @@ def main() -> int:
     args = parser.parse_args()
 
     state_root = DevStateRoot.bind(args.state_root)
-    calendar = VersionedMarketCalendar.from_supply(build_supply())
+    try:
+        calendar = VersionedMarketCalendar.from_supply(
+            load_supply_from_config(args.calendar_config))
+    except Exception as exc:
+        print(f"status=BLOCKED_ENV")
+        print(f"  BLOCKED: calendar: {exc}")
+        return 1
     report = run_acceptance(
         minutes=args.minutes,
         state_root=state_root,

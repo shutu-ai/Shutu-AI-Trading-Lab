@@ -204,3 +204,104 @@ def test_real_connection_label_requires_bars(tmp_path, monkeypatch) -> None:
         minutes=20, state_root=root, now=now, calendar=cal,
         authorization_record_path=record, wiring=_Mute(), dry_run=True)
     assert report.status == "DEV_READY"   # never VERIFIED without bars
+
+
+# ---- review fix 9: no trusted calendar → BLOCKED_ENV, never a fixture ----
+
+def test_no_calendar_is_blocked_env(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    now = dt.datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
+    monkeypatch.setenv("APCA_API_KEY_ID", "test-id")
+    monkeypatch.setenv("APCA_API_SECRET_KEY", "test-secret")
+    record = _record_path(tmp_path)
+    report = run_acceptance(
+        minutes=20, state_root=root, now=now, calendar=None,
+        authorization_record_path=record, wiring=_OfflineWiring(),
+        dry_run=True)
+    assert report.status == "BLOCKED_ENV"
+    assert any("calendar" in item for item in report.blocked_items)
+
+
+# ---- review fix 10: a forced off-hours window can NEVER claim verified ----
+
+def test_forced_offhours_never_claims_verified(tmp_path, monkeypatch) -> None:
+    """REAL path (injected factory) + forced off-hours + bars arriving →
+    still DEV_READY: directive §6 requires the window inside a session."""
+    root = _root(tmp_path, monkeypatch)
+    saturday = dt.datetime(2026, 12, 12, 15, 0, tzinfo=UTC)
+    monkeypatch.setenv("APCA_API_KEY_ID", "test-id")
+    monkeypatch.setenv("APCA_API_SECRET_KEY", "test-secret")
+    record = _record_path(tmp_path)
+    report = run_acceptance(
+        minutes=15, state_root=root, now=saturday,
+        calendar=_calendar(), authorization_record_path=record,
+        stream_factory=_WindowTransport, sleep_fn=lambda s: None,
+        poll_interval_s=1.0, max_steps=5,
+        force_offhours=True)
+    assert report.offhours_label == "OFFHOURS_WINDOW"
+    assert report.bars_per_symbol == {"SPY": 1, "QQQ": 1}   # bars arrived
+    assert report.status == "DEV_READY"   # even with bars: never VERIFIED
+
+
+# ---- review fix 4: the REAL path paces the window and reports honestly ----
+
+class _WindowTransport:
+    """A stream transport with the full round-1 conversation: status
+    authenticated → (subscribe) → one bar per symbol, then idle."""
+
+    def __init__(self) -> None:
+        self.phase = 0
+        self.delivered = {"SPY": False, "QQQ": False}
+
+    def subscribe(self, symbols, feed) -> None:
+        self.phase = 1
+
+    def poll(self):
+        from apps.market_gateway.stream_transport import StreamMessage
+        now = dt.datetime.now(dt.timezone.utc)
+        if self.phase == 0:
+            return StreamMessage(kind="status",
+                                 payload={"state": "authenticated"},
+                                 received_at=now)
+        for symbol, done in self.delivered.items():
+            if not done:
+                self.delivered[symbol] = True
+                ts = dt.datetime(2026, 12, 8, 14, 31, tzinfo=UTC)
+                return StreamMessage(
+                    kind="bar", received_at=now,
+                    payload={"symbol": symbol,
+                             "timestamp": "2026-12-08T14:31:00Z",
+                             "open": "600.00", "high": "600.30",
+                             "low": "599.70", "close": "600.20",
+                             "volume": "12500"})
+        return None
+
+    def close(self) -> None:
+        pass
+
+
+def test_real_path_paces_window_and_reports_honestly(
+        tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    now = cal.session(DAY1).open_utc() + dt.timedelta(minutes=5)
+    monkeypatch.setenv("APCA_API_KEY_ID", "test-id")
+    monkeypatch.setenv("APCA_API_SECRET_KEY", "test-secret")
+    record = _record_path(tmp_path)
+    sleeps: list[float] = []
+
+    report = run_acceptance(
+        minutes=15, state_root=root, now=now, calendar=cal,
+        authorization_record_path=record,
+        stream_factory=_WindowTransport,
+        sleep_fn=sleeps.append,
+        poll_interval_s=1.0,
+        max_steps=5,   # bounded steps instead of a 15-min wall clock
+    )
+    assert report.status == "DEV_READY"   # injected factory is not REAL
+    assert report.factory_label == "INJECTED_FACTORY"
+    assert report.bars_per_symbol == {"SPY": 1, "QQQ": 1}
+    assert report.close_clean is True     # derived from the stop reason
+    assert sleeps, "the window must be paced (no busy-poll)"
+    assert report.missing_slots == {"SPY": 14, "QQQ": 14}   # 15-min window
+

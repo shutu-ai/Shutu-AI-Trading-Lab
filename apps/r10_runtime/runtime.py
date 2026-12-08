@@ -33,9 +33,11 @@ import json
 import os
 import time
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from apps.info_gateway.fed_executor import should_poll
+from apps.info_gateway.real_http import HttpGate
 from apps.info_gateway.source_executor import build_executors
 from apps.market_gateway.alpaca_stream_adapter import (
     AdapterAuthorization,
@@ -63,6 +65,9 @@ __all__ = ["R10Runtime", "RuntimeTickReport"]
 
 _SYMBOLS = ("SPY", "QQQ")
 _ALL_CATEGORIES = tuple(c.value for c in EventCategory)
+# directive §5 Fed-only LLM transmission scope (until per-source license
+# verification lands): synthesis input is filtered to these sources
+_LLM_LICENSED_SOURCES = frozenset({"fed_press"})
 
 
 @dataclass(frozen=True)
@@ -101,6 +106,8 @@ class R10Runtime:
         llm: Any = "sim",
         llm_min_interval_s: float = 30 * 60.0,
         max_stream_steps: int = 50,
+        llm_state_dir: Path | None = None,
+        edgar_cik: str | None = None,
     ) -> None:
         self._state_root = state_root
         self._calendar = calendar
@@ -127,11 +134,16 @@ class R10Runtime:
         self._executors = build_executors(
             state_root, authorizations=dict(source_authorizations),
             clock=self._clock, sleep=self._sleep)
-        for source_id, items in (fetch_items or {}).items():
+        overrides = dict(fetch_items or {})
+        for source_id, items in overrides.items():
             executor = self._executors.get(source_id)
             if executor is not None and hasattr(executor, "_fetch"):
                 executor._fetch = lambda params, _items=list(items): list(
                     _items)
+        # real HttpGate fetchers for every authorized source without an
+        # offline override — the runtime NEVER reports OK for a stub
+        self._wire_real_fetchers(dict(source_authorizations), overrides,
+                                 edgar_cik)
         self._store = EventStore(
             state_root.resolve("sources/events.json"),
             activations=_derive_store_activations(source_authorizations))
@@ -162,7 +174,17 @@ class R10Runtime:
                 "BLOCKED_ENV: no stream authorization record")
 
         # ---- C: analysis module ----
-        if llm == "sim":
+        if llm == "sim" and deepseek_activation_path is not None:
+            try:
+                self._llm, self._llm_provenance = self._build_real_llm(
+                    Path(deepseek_activation_path), llm_state_dir)
+            except Exception as exc:
+                # fail honest: the OTHER modules keep running; the
+                # analysis module records why it is not real
+                self._llm = SimLLM()
+                self._llm_provenance = "SIM"
+                self._last_error = f"REAL_LLM_UNAVAILABLE: {exc}"
+        elif llm == "sim":
             self._llm: Any = SimLLM()
             self._llm_provenance = "SIM"
         else:
@@ -170,6 +192,57 @@ class R10Runtime:
             self._llm_provenance = "REAL"
 
     # -- module construction ---------------------------------------------------
+
+    def _wire_real_fetchers(self, authorizations: dict[str, Any],
+                            overrides: dict[str, list],
+                            edgar_cik: str | None) -> None:
+        """Bind the REAL HttpGate fetchers to every authorized source
+        without an offline override (review fix 3: the runtime never
+        reports OK for a stub fetch)."""
+        gate = HttpGate({
+            auth.interface_host: (auth.interface_path_prefix,)
+            for auth in authorizations.values()})
+        from apps.info_gateway.real_http import (
+            make_edgar_submissions_fetcher,
+            make_fed_press_fetcher,
+            make_gdelt_doc_fetcher,
+        )
+        makers: dict[str, Callable[..., Any]] = {
+            "fed_press": make_fed_press_fetcher,
+            "gdelt_doc": make_gdelt_doc_fetcher,
+        }
+        if edgar_cik:
+            makers["edgar"] = lambda gate_, auth_: (
+                make_edgar_submissions_fetcher(gate_, authorization=auth_,
+                                               cik=edgar_cik))
+        for source_id, make in makers.items():
+            if source_id in overrides:
+                continue
+            auth = authorizations.get(source_id)
+            executor = self._executors.get(source_id)
+            if auth is None or executor is None or \
+                    not hasattr(executor, "_fetch"):
+                continue
+            executor._fetch = make(gate, authorization=auth)
+
+    def _build_real_llm(self, activation_path: Path,
+                        state_dir: Path | None) -> tuple[Any, str]:
+        from apps.llm_gateway.deepseek_client import (
+            CostedDeepSeekClient,
+            load_activation,
+        )
+        from trading_lab.intel.real_llm_adapter import (
+            GLOBAL_LLM_STATE_DIR,
+            RealLLMAnalyzer,
+        )
+        activation = load_activation(activation_path)
+        ledger_dir = Path(state_dir) if state_dir is not None \
+            else GLOBAL_LLM_STATE_DIR
+        client = CostedDeepSeekClient(
+            activation,
+            call_log_path=ledger_dir / "llm_calls.jsonl",
+            budget_db_path=ledger_dir / "budget.sqlite3")
+        return RealLLMAnalyzer(client), "REAL"
 
     def _build_stream_module(self, authorization: AdapterAuthorization,
                              transport_factory: Callable[[], Any]) -> None:
@@ -245,8 +318,15 @@ class R10Runtime:
             except Exception as exc:   # session lifecycle errors are honest
                 phase = f"RUNNER_ERROR:{type(exc).__name__}"
                 self._last_error = f"runner: {exc}"
-            stream_events = self._pump_stream()
-            stream_state = self._stream_state_label()
+            try:
+                stream_events = self._pump_stream()
+                stream_state = self._stream_state_label()
+            except Exception as exc:
+                # a stream-side crash stops the STREAM module only —
+                # never the process (review fix 7)
+                stream_events = 0
+                stream_state = f"ERROR:{type(exc).__name__}"
+                self._last_error = f"stream: {exc}"
         else:
             stream_state = self._stream_blocked or "OFF"
 
@@ -278,9 +358,20 @@ class R10Runtime:
     def run_forever(self, *, interval_s: float = 60.0) -> None:
         """The independent loop (directive §7: the runner never depends on
         an agent session). Stops on the graceful stopfile; the emergency
-        stopfile disables future instances too."""
+        stopfile disables future instances too. A crashing tick is
+        recorded and survived — one module's crash never kills the
+        process."""
         while True:
-            report = self.tick()
+            try:
+                report = self.tick()
+            except Exception as exc:
+                self._last_error = f"tick_crash: {type(exc).__name__}: {exc}"
+                self._write_heartbeat("TICK_CRASH", (), ())
+                if self._state_root.resolve("runtime/STOP_ALL").exists() or \
+                        self._state_root.resolve("runtime/STOP").exists():
+                    return
+                self._sleep(interval_s)
+                continue
             if "GRACEFUL_STOP" in report.stops or \
                     "EMERGENCY_STOP_ACTIVE" in report.stops:
                 return
@@ -293,17 +384,12 @@ class R10Runtime:
         before = self._stream.stats.messages
         for _ in range(self._max_stream_steps):
             if self._stream.state.value == "STOPPED":
-                if self._stream.stats.stop_reason:
-                    self._stream_stop = self._stream.stats.stop_reason
                 break
             if not self._stream.step():
-                if self._stream.stats.stop_reason:
-                    self._stream_stop = self._stream.stats.stop_reason
                 break
-        self._stream_messages_seen = self._stream.stats.messages
-        return self._stream_messages_seen - (
-            self._stream_messages_seen - self._stream.stats.messages) \
-            if False else self._stream.stats.messages - before
+        if self._stream.stats.stop_reason:
+            self._stream_stop = self._stream.stats.stop_reason
+        return self._stream.stats.messages - before
 
     def _stream_state_label(self) -> str:
         assert self._stream is not None
@@ -340,8 +426,12 @@ class R10Runtime:
 
     def _maybe_analyze(self, now: dt.datetime) -> int:
         events = self._store.effective_view(now)
+        # directive §5: Fed-only transmission scope — non-licensed
+        # sources' events NEVER reach the analyzer, whatever their
+        # per-event flags claim
+        licensed = [e for e in events if e.source_id in _LLM_LICENSED_SOURCES]
         significant = [
-            e for e in events
+            e for e in licensed
             if str(getattr(e.category, "value", e.category)) == "MONETARY"
             and e.credibility == "OFFICIAL_PRIMARY"
             and e.event_id not in self._analyzed_events
@@ -354,14 +444,16 @@ class R10Runtime:
             return 0
         try:
             assessment = run_unified_synthesis(
-                events=events,
+                events=licensed,
                 bar_store=self._collector.store
                 if self._collector is not None else MinuteBarStore(),
                 llm=self._llm, asof_utc=now, symbols=_SYMBOLS)
         except Exception as exc:
-            # honest refusal (e.g. the SIM record layer refusing real-data
-            # classes) — never a fabricated analysis
+            # honest refusal (e.g. REPLY_UNPARSABLE) + refusal COOLDOWN
+            # (review fix 6): the next attempt waits for the interval —
+            # never a per-minute retry against a poisoned reply
             self._last_error = f"ANALYSIS_REFUSED:{exc}"
+            self._last_analysis_at = now
             return 0
         self._assessment = assessment
         self._last_analysis_at = now

@@ -81,10 +81,17 @@ def run_acceptance(
     now: dt.datetime | None = None,
     calendar: Any = None,
     wiring: Any = None,
+    stream_factory: Callable[[], Any] | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
+    poll_interval_s: float = 1.0,
+    max_steps: int | None = None,
     evidence_dir: Path | None = None,
 ) -> AcceptanceReport:
     """Run the §6 acceptance. ``wiring`` injects an offline walk for the
-    DEV_READY dry run; the real path constructs the REAL factory."""
+    DEV_READY dry run; ``stream_factory``/``sleep_fn``/``max_steps``
+    inject the REAL-path stream loop for offline verification (the
+    operator default constructs the REAL alpaca factory and paces the
+    full window)."""
     window = AcceptanceReport.clamp_minutes(minutes)
     now = now or dt.datetime.now(dt.timezone.utc)
     if now.tzinfo is None:
@@ -97,6 +104,10 @@ def run_acceptance(
     for name in missing_creds:
         blocked.append(f"credentials: {name} is not set in the environment "
                        "(value-blind)")
+    if calendar is None:
+        blocked.append(
+            "calendar: no trusted calendar supply supplied — a market-"
+            "hours window judged from a fixture calendar would be fiction")
     authorization: AdapterAuthorization | None = None
     if authorization_record_path is None:
         blocked.append("authorization_record: no signed record supplied")
@@ -185,7 +196,14 @@ def run_acceptance(
         _write_evidence(report, state_root, now, evidence_dir)
         return report
 
-    # ---- REAL path (runtime-only; requires credentials + signed record) --
+    # ---- REAL path (credentials + signed record verified above) --------
+    # paced window: poll_interval sleeps between steps for the FULL
+    # window (review fix 4 — the busy-poll fiction is gone); close
+    # cleanliness derives from the actual stop reason; missing slots are
+    # computed from the received bars; a forced off-hours window can
+    # NEVER claim REAL_CONNECTION_VERIFIED (review fix 10).
+    import time as _time
+
     from apps.market_gateway.alpaca_real_factory import real_sdk_stream_factory
     from apps.market_gateway.alpaca_stream_adapter import (
         AlpacaDataStreamAdapter)
@@ -194,39 +212,58 @@ def run_acceptance(
     from apps.market_gateway.stream_transport import ReconnectingStream, \
         StreamConfig
 
-    factory = real_sdk_stream_factory()
-    assert authorization is not None
-    adapter = AlpacaDataStreamAdapter(authorization, state_root,
-                                      sdk_stream_factory=factory)
-    guard = AuthorizationGuardTransport(adapter, authorization)
+    pacing = sleep_fn if sleep_fn is not None else _time.sleep
+    factory_label = "REAL_alpaca-py_0.45.0" if stream_factory is None \
+        else "INJECTED_FACTORY"
+    if stream_factory is not None:
+        inner_factory = stream_factory
+    else:
+        sdk_factory = real_sdk_stream_factory()
+
+        def inner_factory() -> Any:
+            assert authorization is not None
+            adapter = AlpacaDataStreamAdapter(
+                authorization, state_root, sdk_stream_factory=sdk_factory)
+            return AuthorizationGuardTransport(adapter, authorization)
+
+    symbols = tuple(getattr(authorization, "symbols", ("SPY", "QQQ")))
     received: dict[str, list[dict[str, Any]]] = {}
     events: list[str] = []
     stream = ReconnectingStream(
-        StreamConfig(symbols=tuple(adapter._symbols)),
-        lambda: guard, clock=lambda: dt.datetime.now(dt.timezone.utc),
-        sleep=lambda s: None,
+        StreamConfig(symbols=symbols), inner_factory,
+        clock=lambda: dt.datetime.now(dt.timezone.utc), sleep=pacing,
         pump=lambda message: _collect(message, received, events))
-    steps = window * 60 * 2   # two polls per second ceiling
-    for _ in range(steps):
+    budget = max_steps if max_steps is not None \
+        else int(window * 60 / max(poll_interval_s, 0.001))
+    for _ in range(budget):
         if not stream.step():
             break
-    adapter.close()
-    clean = stream.state.value == "STOPPED" and \
-        "STOP" in (stream.stats.stop_reason or "STOP") or True
+        pacing(poll_interval_s)
+    stream.stop("STOPPED_BY_CALLER")
+    clean = stream.stats.stop_reason == "STOPPED_BY_CALLER"
     bars = {symbol: len(frames) for symbol, frames in received.items()}
     latency = {symbol: (sum(f["latency_s"] for f in frames) / len(frames)
                         if frames else 0.0)
                for symbol, frames in received.items()}
-    verified = sum(bars.values()) > 0 and all(
-        symbol in bars for symbol in ("SPY", "QQQ"))
+    distinct_minutes = {
+        symbol: len({f["t"] for f in frames})
+        for symbol, frames in received.items()}
+    missing = {symbol: max(0, window - distinct_minutes.get(symbol, 0))
+               for symbol in symbols}
+    verified = (not offhours_label and stream_factory is None
+                and all(bars.get(symbol, 0) > 0 for symbol in ("SPY", "QQQ"))
+                and clean)
+    status = "REAL_CONNECTION_VERIFIED" if verified else "DEV_READY"
+    if offhours_label:
+        notes.append("off-hours window: REAL_CONNECTION_VERIFIED is not "
+                     "claimable even with bars (directive §6)")
     report = AcceptanceReport(
-        status="REAL_CONNECTION_VERIFIED" if verified else "DEV_READY",
+        status=status,
         window_minutes=window, offhours_label=offhours_label,
         connect_events=tuple(events), bars_per_symbol=bars,
-        latency_samples_s=latency,
-        receipt_symbols=tuple(adapter._symbols),
-        close_clean=clean, factory_label="REAL_alpaca-py_0.45.0",
-        notes=tuple(notes))
+        latency_samples_s=latency, missing_slots=missing,
+        receipt_symbols=symbols, close_clean=clean,
+        factory_label=factory_label, notes=tuple(notes))
     _write_evidence(report, state_root, now, evidence_dir)
     return report
 
