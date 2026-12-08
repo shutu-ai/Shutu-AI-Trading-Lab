@@ -70,6 +70,10 @@ class AdapterAuthorization:
         self.revoked = revoked
 
     def validate(self, now: dt.datetime) -> None:
+        if now.tzinfo is None:
+            raise AdapterRefused(
+                "NAIVE_CLOCK",
+                "authorization validation requires a timezone-aware clock")
         record_scope = self.record.license.scope
         if set(self.symbols) - _BATCH1_SYMBOLS or not self.symbols:
             raise AdapterRefused(
@@ -94,6 +98,11 @@ class AdapterAuthorization:
             raise AdapterRefused(
                 "SCOPE_VIOLATION",
                 "adapter symbols exceed the authorization record's scope")
+        if now < self.valid_from:
+            raise AdapterRefused(
+                "AUTH_NOT_YET_VALID",
+                f"authorization valid from {self.valid_from.isoformat()} "
+                f"(now {now.isoformat()})")
         if now > self.valid_until:
             raise AdapterRefused(
                 "AUTH_EXPIRED",

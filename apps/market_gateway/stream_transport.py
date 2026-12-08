@@ -37,11 +37,22 @@ __all__ = [
     "StreamState",
     "StreamStats",
     "StreamTransport",
+    "TERMINAL_TRANSPORT_REASONS",
 ]
 
 #: error codes that count toward the AUTH-A-RT auto-disconnect stop
 #: condition (401/403/406/407 — directive §stop-1). 405 stays transient.
 _AUTH_LIKE_STOP_CODES = frozenset({401, 403, 406, 407})
+
+# Transport refusals that reconnecting cannot cure: the session stops
+# fail-closed with the reason carried (directive §2 — 授权过期/撤销与
+# 429 日停止不因重连恢复). Runtime consumers may import the public alias.
+TERMINAL_TRANSPORT_REASONS = frozenset({
+    "AUTH_NOT_YET_VALID", "AUTH_EXPIRED", "AUTH_REVOKED", "SCOPE_VIOLATION",
+    "FOUR29_DAILY_STOP", "SUBSCRIPTION_MISMATCH", "SDK_LOCK_VIOLATION",
+    "LEDGER_CORRUPT", "STATE_ROOT_REQUIRED", "ADAPTER_CLOSED",
+})
+_TERMINAL_TRANSPORT_REASONS = TERMINAL_TRANSPORT_REASONS
 
 
 class StreamState(StrEnum):
@@ -186,8 +197,8 @@ class ReconnectingStream:
             return self._state is not StreamState.STOPPED
         try:
             message = self._transport.poll()
-        except Exception:
-            self._handle_transport_failure()
+        except Exception as exc:
+            self._handle_transport_failure(exc)
             return self._state is not StreamState.STOPPED
         if message is None:
             self._handle_idle()
@@ -200,11 +211,11 @@ class ReconnectingStream:
     def _connect(self) -> None:
         try:
             self._transport = self._factory()
-        except Exception:
+        except Exception as exc:
             # a connect that cannot even be established is a transport
             # failure like any other: backoff/reconnect budget applies
             self._transport = None
-            self._handle_transport_failure()
+            self._handle_transport_failure(exc)
             return
         self._stats.connects += 1
         self._connect_started = self._clock()
@@ -222,8 +233,8 @@ class ReconnectingStream:
                 try:
                     self._transport.subscribe(self._config.symbols,
                                               self._config.feed)
-                except Exception:
-                    self._handle_transport_failure()
+                except Exception as exc:
+                    self._handle_transport_failure(exc)
                     return
             elif state == "subscribed" and \
                     self._state is StreamState.AUTHENTICATED:
@@ -274,7 +285,15 @@ class ReconnectingStream:
             return
         self._sleep(self._config.poll_interval_s)
 
-    def _handle_transport_failure(self) -> None:
+    def _handle_transport_failure(self, exc: BaseException | None = None) -> None:
+        reason = getattr(exc, "reason", None)
+        if isinstance(reason, str) and reason in _TERMINAL_TRANSPORT_REASONS:
+            # a refusal that cannot recover by reconnecting (expired or
+            # revoked authorization, scope violation, persisted 429 day
+            # stop, receipt mismatch, SDK lock) STOPS fail-closed with the
+            # reason carried — the reconnect budget is never burned on it
+            self._stop(reason)
+            return
         self._close_transport()
         if self._reconnects_used >= self._config.max_reconnects:
             self._stop("RECONNECT_BUDGET_EXHAUSTED")
