@@ -1,0 +1,117 @@
+{
+  "aggregation": {
+    "15m": 52,
+    "30m": 26,
+    "5m": 156,
+    "60m": 12
+  },
+  "completeness": {
+    "QQQ": {
+      "day1": {
+        "expected_slots": 390,
+        "missing_keys": 0,
+        "present_slots": 390
+      },
+      "day2": {
+        "expected_slots": 390,
+        "missing_keys": 0,
+        "present_slots": 390
+      }
+    },
+    "SPY": {
+      "day1": {
+        "expected_slots": 390,
+        "missing_keys": 0,
+        "present_slots": 390
+      },
+      "day2": {
+        "expected_slots": 390,
+        "missing_keys": 0,
+        "present_slots": 390
+      }
+    }
+  },
+  "day1": {
+    "checkpoint_watermarks": {
+      "QQQ": "2026-12-07T17:50:00+00:00",
+      "SPY": "2026-12-07T17:50:00+00:00"
+    },
+    "coverage": {
+      "backfill_error": null,
+      "backfilled": 380,
+      "closed_at": "2026-12-07T16:00:00-05:00",
+      "covered_minutes": {
+        "QQQ": 390,
+        "SPY": 390
+      },
+      "expected_total": 390,
+      "overdelivered_skipped": 0,
+      "requests_spent": 2,
+      "schema": "r10_coverage_summary_v1",
+      "session_date": "2026-12-07",
+      "still_missing": {
+        "QQQ": 0,
+        "SPY": 0
+      }
+    },
+    "date": "2026-12-07",
+    "gaps_after_sweep": {
+      "QQQ": 0,
+      "SPY": 0
+    },
+    "monitor": {
+      "avg_close_latency_s": 2.0,
+      "bars_ingested": 400,
+      "duplicates": 2,
+      "last_bar_close": {
+        "QQQ": "2026-12-07 17:50:00+00:00",
+        "SPY": "2026-12-07 17:50:00+00:00"
+      },
+      "malformed_refused": 0,
+      "max_close_latency_s": 2.0,
+      "messages": 406,
+      "refusals_premature": 2,
+      "revisions": 2,
+      "symbols_refused": 0
+    },
+    "pumped_steps": 412,
+    "session": "2026-12-07T14:30:00+00:00..2026-12-07T21:00:00+00:00",
+    "stats": {
+      "auth_timeouts": 0,
+      "connects": 2,
+      "messages": 410,
+      "reconnects": 1
+    }
+  },
+  "day2": {
+    "coverage": {
+      "backfill_error": null,
+      "backfilled": 200,
+      "closed_at": "2026-12-08T16:00:00-05:00",
+      "covered_minutes": {
+        "QQQ": 390,
+        "SPY": 390
+      },
+      "expected_total": 390,
+      "overdelivered_skipped": 0,
+      "requests_spent": 2,
+      "schema": "r10_coverage_summary_v1",
+      "session_date": "2026-12-08",
+      "still_missing": {
+        "QQQ": 0,
+        "SPY": 0
+      }
+    },
+    "date": "2026-12-08",
+    "restored_from_checkpoint": true
+  },
+  "generated_at": "2026-12-08T10:55:53.293695+00:00",
+  "label": "REALTIME_STREAM_OFFLINE_GATE",
+  "offline": true,
+  "sdk_lock": "0.45.0",
+  "state_root": "artifacts/r10_state",
+  "supply": {
+    "version": "gate-scenario-v1",
+    "window": "2026-12-01..2026-12-31"
+  }
+}
