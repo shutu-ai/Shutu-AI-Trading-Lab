@@ -15,6 +15,10 @@ dependencies = [
     # Windows has no system tz database; stdlib zoneinfo requires this
     # package for America/New_York (M1 calendar). Apache-2.0.
     "tzdata>=2024.1; sys_platform == 'win32'",
+    # R10 A-line realtime stream (T0 D1): exact-pin lock, verified at
+    # runtime by apps/market_gateway/stream_sdk_lock.py. The phase's
+    # only approved new runtime dependency. Apache-2.0.
+    "alpaca-py==0.45.0",
 ]
 
 [project.optional-dependencies]
