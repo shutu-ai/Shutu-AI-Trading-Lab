@@ -10,13 +10,15 @@ detection and the AUTH-A-RT stop condition (>=3 consecutive
 ``clock``/``sleep`` — deterministic, offline, thread-free; a live run
 is a future wiring concern that stays behind the same protocol.
 
-LIVE BRIDGE STATUS (honest, gate-consistent): the real alpaca-py
-bridge ships GUARD-ONLY this round — the constructor verifies the SDK
-lock and demands an ``AuthorizationRecord`` (collection_session
-machinery), and every method refuses with ``BLOCKED_ENV`` until
-AUTH-A-RT Batch 1 is granted. The bridge body is implemented in the
-round after authorization exists, when it can actually be verified;
-untested live code is never shipped as if it worked.
+LIVE BRIDGE STATUS (honest, gate-consistent): the round-1 GUARD-ONLY
+placeholder (``AlpacaStreamTransport``) is RETIRED — the real seam lives
+in ``apps.market_gateway.alpaca_real_factory`` (``real_sdk_stream_factory``
++ ``RealSdkBridge``), offline-verified against the installed alpaca-py
+0.45.0 surface and driving the round-2 ``AlpacaDataStreamAdapter``. The
+old class remains as a loud tombstone: stale imports refuse with
+``GUARD_RETIRED`` pointing at the real seam. A live connection happens
+only through the operator-run acceptance harness (BLOCKED_ENV until
+credentials + a signed AUTH-A-RT record exist).
 """
 
 from __future__ import annotations
@@ -317,32 +319,15 @@ class ReconnectingStream:
 
 
 class AlpacaStreamTransport:
-    """The real-vendor seam — GUARD-ONLY this round (see module docstring).
+    """RETIRED (round-3): the GUARD-ONLY placeholder this class once was
+    is superseded by ``apps.market_gateway.alpaca_real_factory``
+    (``real_sdk_stream_factory`` + ``RealSdkBridge``) driving the round-2
+    ``AlpacaDataStreamAdapter``. Kept as a name only so stale imports fail
+    loudly; constructing it refuses."""
 
-    Construction order is the safety order: SDK lock first (a locked
-    SDK is required even to be *considered*), then the authorization
-    record. Both refusals happen before any SDK import."""
-
-    def __init__(self, *, authorization_record: AuthorizationRecord | None) -> None:
-        verify_sdk_lock()
-        if authorization_record is None:
-            raise BlockedEnv(
-                "BLOCKED_ENV",
-                "live alpaca stream requires an AUTH-A-RT AuthorizationRecord "
-                "— offline development uses scripted transports")
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         raise BlockedEnv(
-            "BLOCKED_ENV",
-            "live stream bridge awaits AUTH-A-RT Batch 1 grant — methods "
-            "refuse until then (guard-only round)")
-
-    def poll(self) -> StreamMessage | None:
-        raise BlockedEnv(
-            "BLOCKED_ENV", "live stream bridge not granted")
-
-    def subscribe(self, symbols: tuple[str, ...], feed: str) -> None:
-        raise BlockedEnv(
-            "BLOCKED_ENV", "live stream bridge not granted")
-
-    def close(self) -> None:
-        raise BlockedEnv(
-            "BLOCKED_ENV", "live stream bridge not granted")
+            "GUARD_RETIRED",
+            "AlpacaStreamTransport was the round-1 GUARD-ONLY placeholder — "
+            "the real seam is apps.market_gateway.alpaca_real_factory"
+            ".real_sdk_stream_factory + AlpacaDataStreamAdapter")
