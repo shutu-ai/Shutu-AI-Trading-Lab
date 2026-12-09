@@ -30,6 +30,12 @@ _POLL_CADENCE: dict[str, float] = {
     # without this row the runtime SKIPPed it forever and the
     # fundamentals layer starved (found by the persistence test)
     "edgar_xbrl": 1440.0,
+    # 2026-12-09 batch §6: BLS macro series release monthly/6-weekly
+    # (employment situation, CPI) — a 12 h poll is far inside any
+    # release cadence; more frequent polling is meaningless wire spend
+    "bls_bd": 720.0,
+    # BEA NIPA releases monthly/quarterly — one poll a day
+    "bea_api": 1440.0,
 }
 
 

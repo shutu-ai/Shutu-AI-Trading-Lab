@@ -56,6 +56,9 @@ _CANONICAL: dict[str, tuple[str, str]] = {
     # §4 (2026-12-09 ruling): BLS v1 public macro series — keyless JSON
     # POST, public domain, 20/day per directive §4
     "bls_bd": ("api.bls.gov", "/public/api/v1/timeseries/data/"),
+    # 2026-12-09 batch §6: BEA NIPA macro series — keyed GET, public
+    # domain, key from the environment (BEA_API_KEY, value-blind)
+    "bea_api": ("apps.bea.gov", "/api/data"),
 }
 
 _USER_AGENT = "ShutuTradingLab/0.3 (local research; contact: operator)"

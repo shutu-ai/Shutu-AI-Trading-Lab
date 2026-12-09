@@ -29,6 +29,7 @@ from decimal import Decimal
 from typing import Any, Callable, Iterable, Mapping, Protocol
 
 from apps.market_gateway.stream_collector import canonical_decimal
+from apps.market_gateway.collection_session import STREAM_SYMBOL_UNIVERSE
 from trading_lab.contracts.enums import AdjustmentKind
 from trading_lab.contracts.events import MarketBar
 from trading_lab.data.bars_r10 import MinuteBarStore
@@ -51,7 +52,9 @@ __all__ = [
 AUTH_A_RT_DAILY_REST_CAP = 2000
 
 _HOST = "data.alpaca.markets"
-SYMBOLS = frozenset({"SPY", "QQQ"})
+#: the signed AUTH-A-RT stream universe (Batch-1 + Batch-2, 2026-12-09) —
+#: REST minute repairs may cover any symbol a signed record covers
+SYMBOLS = STREAM_SYMBOL_UNIVERSE
 _FEED = "iex"
 _TIMEFRAME = "1Min"
 _LEDGER_SCHEMA = "r10_backfill_ledger_v1"
@@ -212,7 +215,8 @@ class MinuteBackfillClient:
         if symbol not in SYMBOLS:
             raise BackfillRefused(
                 "SYMBOL_NOT_AUTHORIZED",
-                f"{symbol!r} outside the Batch-1 symbol set {sorted(SYMBOLS)}")
+                f"{symbol!r} outside the signed AUTH-A-RT stream universe "
+                f"({len(SYMBOLS)} symbols)")
         for name, stamp in (("start", start), ("end", end)):
             if stamp.tzinfo is None:
                 raise BackfillRefused(

@@ -203,15 +203,19 @@ def build_executors(state_root, *,
         # cadence; the fetcher binds one pool company's CIK per instance
         "edgar_xbrl": wired("edgar_xbrl", SourceRateGate(60, 100),
                             _edgar_xbrl_passthrough),
+        # 2026-12-09 batch §6: BLS public macro series (CPI, payrolls,
+        # unemployment, hourly earnings) — structured facts, 12 h poll,
+        # 20/day per the BLS authorization record
+        "bls_bd": wired("bls_bd", SourceRateGate(60, 20),
+                        _macro_facts_passthrough("bls_bd")),
+        # BEA NIPA macro series (GDP, PCE, price indexes, personal
+        # income, saving rate) — structured facts, daily poll
+        "bea_api": wired("bea_api", SourceRateGate(60, 100),
+                         _macro_facts_passthrough("bea_api")),
     }
-    assert set(executors) <= {"fed_press", "gdelt_doc", "edgar", "edgar_xbrl"}
     for source_id, detail in (
-            ("bls_bd", "BLS public-data authorization pending "
-             "(AUTH-INFO-SOURCES batch 2)"),
-            ("bea_api", "BEA public-data authorization pending "
-             "(AUTH-INFO-SOURCES batch 2)"),
             ("alpaca_news", "Alpaca News license check pending "
-             "(AUTH-B-SCOPE scope review)")):
+             "(AUTH-B-SCOPE scope review)"),):
         executors[source_id] = BlockedSource(source_id, detail)
     return executors
 
@@ -236,7 +240,7 @@ def _edgar_convert(item: Mapping[str, Any]):
 
 
 class _XbrlFactsDoc(dict):
-    """The structured-facts doc rides the fetch path WITHOUT being a
+    """A structured-facts doc rides the fetch path WITHOUT being a
     MarketEvent: a dict body plus attribute view, so the executor's
     provenance gate (``getattr(event, "source_id")``) can bind it to
     its source (2026-12-09 ruling §3 — found live: the bare dict was
@@ -256,3 +260,14 @@ def _edgar_xbrl_passthrough(item: Mapping[str, Any]):
     doc = _XbrlFactsDoc(item)
     doc.setdefault("source_id", "edgar_xbrl")
     return doc
+
+
+def _macro_facts_passthrough(source_id: str):
+    """BLS/BEA structured macro-facts docs (2026-12-09 batch §6): the
+    same fundamentals-layer path as edgar_xbrl — provenance-stamped
+    dicts, never forced into MarketEvents."""
+    def convert(item: Mapping[str, Any]):
+        doc = _XbrlFactsDoc(item)
+        doc.setdefault("source_id", source_id)
+        return doc
+    return convert

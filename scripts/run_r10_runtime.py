@@ -27,7 +27,7 @@ from apps.market_gateway.alpaca_stream_adapter import (  # noqa: E402
     AdapterRefused,
 )
 from apps.market_gateway.collection_session import (  # noqa: E402
-    parse_authorization_record,
+    parse_stream_authorization_record,
 )
 from apps.info_gateway.source_authorization import (  # noqa: E402
     parse_source_authorization,
@@ -56,7 +56,9 @@ def _load_source_authorizations(auth_dir: Path) -> dict:
 
 def _load_stream_authorization(record_path: Path) -> AdapterAuthorization:
     payload = json.loads(record_path.read_text(encoding="utf-8"))
-    record = parse_authorization_record(payload)
+    # schema-dispatching entry: Batch-1 strict records and the Batch-2
+    # record schema (auth_a_rt_batch2_record_v1) both load here
+    record = parse_stream_authorization_record(payload)
     scope = record.license.scope
     # the strict record schema has NO top-level valid_from/valid_until —
     # the window comes from scope.start/end (same convention as the

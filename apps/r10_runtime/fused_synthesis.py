@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from apps.r10_runtime.assessment_io import assessment_payload
-from apps.r10_runtime.runtime import _LLM_LICENSED_SOURCES, _SYMBOLS
+from apps.r10_runtime.runtime import _LLM_LICENSED_SOURCES, _DEFAULT_SYMBOLS
 from trading_lab.contracts.events import MarketBar
 from trading_lab.data.bars_r10 import MinuteBarStore, canonical_interval
 from trading_lab.data.event_store import EventStore
@@ -100,7 +100,7 @@ class _TextEnriched:
 def run_fused_synthesis(*, state_root: Any, now: dt.datetime,
                         llm: Any = None,
                         activation_path: str | None = None,
-                        symbols: tuple[str, ...] = _SYMBOLS,
+                        symbols: tuple[str, ...] = _DEFAULT_SYMBOLS,
                         max_events: int = 8) -> Any:
     """One fused synthesis over the current store + bars. ``llm`` is
     injected in tests; the default builds the REAL DeepSeek analyzer on
