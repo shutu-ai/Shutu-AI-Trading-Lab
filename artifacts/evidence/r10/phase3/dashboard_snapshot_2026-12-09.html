@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shutu 市场智能 · 真实状态</title>
+<style>
+:root{--bg:#eef1f5;--panel:#fff;--text:#18202a;--muted:#5b6470;
+--line:#d9dde3;--accent:#0b62d6;--ok:#0a7d43;--warn:#a8321e;
+--warnbg:#fbe6e0;--chipbg:#e8eef6;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+font:14px/1.5 "Segoe UI",system-ui,sans-serif;}
+.wrap{max-width:1080px;margin:0 auto;padding:16px;}
+h1{font-size:20px;margin:0 0 4px} h2{font-size:16px;margin:22px 0 8px;
+border-bottom:1px solid var(--line);padding-bottom:4px}
+.sub{color:var(--muted);font-size:12px;margin-bottom:10px}
+.panel{background:var(--panel);border:1px solid var(--line);
+border-radius:8px;padding:12px 14px;margin-bottom:12px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left}
+th{color:var(--muted);font-weight:600;font-size:12px}
+.chip{display:inline-block;background:var(--chipbg);border-radius:10px;
+padding:2px 10px;font-size:12px;margin:2px 4px 2px 0}
+.miss{color:var(--warn);background:var(--warnbg);border-radius:6px;
+padding:6px 10px;font-size:13px}
+.read{font-size:14px;line-height:1.55}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.pos{color:var(--ok)} .neg{color:var(--warn)}
+footer{color:var(--muted);font-size:11px;margin-top:14px}
+</style>
+</head>
+<body><div class="wrap">
+<h1>Shutu AI Trading Lab — 市场智能（真实运行）</h1>
+<div class="sub">生成于 2026-12-09T13:44:59.797183+00:00 · 全部内容来自真实采集记录；
+缺失维度如实标注，不构造任何行。</div>
+
+<h2>综合AI市场研判（DeepSeek 真实调用）</h2>
+
+<div class="panel">
+<div class="read">Synthesis over 8 licensed outcome(s) from fed_press, gdelt_doc: majority per-asset read SPY=UNCERTAIN, QQQ=UNCERTAIN.</div>
+<p class="sub">综合研判ID 506b0348b0af3e48066c337a6c2faf7e8da3c7d149c8b70baa2036842b5f92d5 ·
+锁定 2026-12-09 13:41:41.632752+00:00 ·
+来源 fed_press, gdelt_doc</p>
+<h2 style="margin-top:10px">逐资产方向</h2>
+<table><tr><th>资产</th><th>方向</th><th>置信度</th><th>依据</th></tr>
+<tr><td><b>SPY</b></td><td>UNCERTAIN</td><td class='num'>0.16</td><td>4 licensed outcome(s) vote; majority direction UNCERTAIN</td></tr><tr><td><b>QQQ</b></td><td>UNCERTAIN</td><td class='num'>0.16</td><td>4 licensed outcome(s) vote; majority direction UNCERTAIN</td></tr></table>
+<h2>主要推断（前8条）</h2><ul><li>The selloff is described as profit booking, implying a positioning-driven pullback rather than a fundamental shock.</li><li>The US country tag appears incidental; no US asset linkage is evidenced, so cross-market spillover is speculative.</li><li>{'statement': 'Because the release body is absent, the policy stance (hawkish, dovish, or neutral) cannot be inferred, so no directional read on SPY or QQQ is supportable.', 'basis': 'absence of release text in event payload'}</li><li>{'statement': 'The 30-second availability lag is small and unlikely to create a material information asymmetry for liquid US equity ETFs.', 'basis': 'event.actual_available_at_utc vs event.published_at_utc'}</li><li>{'statement': 'Because the release text is absent, the market-relevant substance (e.g., rate decision, guidance, operational announcement) cannot be characterized.', 'kind': 'INFERENCE', 'evidence_ref': 'event (absence of content fields)'}</li><li>{'statement': 'A 30-second gap between publication and actual availability is consistent with normal dissemination latency and is unlikely to be independently market-moving.', 'kind': 'INFERENCE', 'evidence_ref': 'event.published_at_utc; event.actual_available_at_utc'}</li><li>The article is a routine retail precious-metals price update for Indonesian buyers and is unlikely to be a market-moving catalyst for US or global assets.</li><li>The US country tag is likely a machine-coding artifact rather than a substantive link to US markets.</li></ul>
+<h2>未知事项（前10条）</h2><ul><li>Which specific assets or indices are in scope for the research journal.</li><li>Whether the decline continued or reversed after publication.</li><li>Magnitude in percentage terms and sector composition of the move.</li><li>Any causal link to US markets or US-listed instruments.</li><li>The specific policy action or statement language in the release</li><li>Whether the release was a scheduled FOMC decision or an unscheduled announcement</li><li>Market pricing and positioning before the release (no pre-context bars)</li><li>Post-release price reaction for SPY and QQQ</li><li>Whether other same-day Fed communications accompanied the release</li><li>The headline and body text of the press release.</li></ul>
+</div>
+
+<h2>企业基本面 — 十家观察企业（SEC EDGAR 结构化事实）</h2>
+<div class="panel">
+<table>
+<tr><th>代码</th><th>公司</th><th>最新财年营收</th><th>营收同比</th>
+<th>净利率</th><th>净利同比</th><th>报告期</th></tr>
+<tr><td><b>NVDA</b></td><td>NVIDIA CORP</td><td class='num'>215.9B</td><td class='num'>+65.47%</td><td class='num'>55.6%</td><td class='num'>+64.75%</td><td class='num'>2026-01-25<br><span style='color:var(--muted)'>财年止</span></td></tr><tr><td><b>MSFT</b></td><td>MICROSOFT CORP</td><td class='num'>331.8B</td><td class='num'>+17.79%</td><td class='num'>40.3%</td><td class='num'>+31.34%</td><td class='num'>2026-06-30<br><span style='color:var(--muted)'>财年止</span></td></tr><tr><td><b>AAPL</b></td><td>Apple Inc.</td><td class='num'>478.8B</td><td class='num'>+15.06%</td><td class='num'>27.6%</td><td class='num'>+18.00%</td><td class='num'>2026-09-26<br><span style='color:var(--muted)'>财年止</span></td></tr><tr><td><b>AMZN</b></td><td>AMAZON.COM, INC.</td><td class='num'>716.9B</td><td class='num'>+12.38%</td><td class='num'>10.8%</td><td class='num'>+31.09%</td><td class='num'>2025-12-31<br><span style='color:var(--muted)'>财年止</span></td></tr><tr><td><b>GOOGL</b></td><td>Alphabet Inc.</td><td class='num'>402.8B</td><td class='num'>+15.09%</td><td class='num'>32.8%</td><td class='num'>+32.01%</td><td class='num'>2025-12-31<br><span style='color:var(--muted)'>财年止</span></td></tr><tr><td><b>META</b></td><td>Meta Platforms, Inc.</td><td class='num'>201.0B</td><td class='num'>+22.17%</td><td class='num'>30.1%</td><td class='num'>-3.05%</td><td class='num'>2025-12-31<br><span style='color:var(--muted)'>财年止</span></td></tr><tr><td><b>AVGO</b></td><td>Broadcom Inc.</td><td class='num'>63.9B</td><td class='num'>+23.87%</td><td class='num'>36.2%</td><td class='num'>+292.30%</td><td class='num'>2025-11-02<br><span style='color:var(--muted)'>财年止</span></td></tr><tr><td><b>TSLA</b></td><td>Tesla, Inc.</td><td class='num'>94.8B</td><td class='num'>-2.93%</td><td class='num'>4.0%</td><td class='num'>-46.50%</td><td class='num'>2025-12-31<br><span style='color:var(--muted)'>财年止</span></td></tr><tr><td><b>JPM</b></td><td>JPMORGAN CHASE &amp; CO</td><td class='num'>182.4B</td><td class='num'>+2.75%</td><td class='num'>31.3%</td><td class='num'>-2.43%</td><td class='num'>2025-12-31<br><span style='color:var(--muted)'>财年止</span></td></tr><tr><td><b>XOM</b></td><td>Exxon Mobil Corporation</td><td class='num'>332.2B</td><td class='num'>-4.96%</td><td class='num'>8.7%</td><td class='num'>-14.36%</td><td class='num'>2025-12-31<br><span style='color:var(--muted)'>财年止</span></td></tr></table>
+<p class="sub">季度环比（环比/QoQ）提取未实施 — 本轮仅财年同比；单位为各公司申报货币的十亿。</p>
+</div>
+
+<h2>行情（SPY / QQQ · IEX 分钟线）</h2>
+<div class="panel">
+<div class="chip">行情通道：SUBSCRIBED</div>
+<div class="chip">今日复盘/技术层：见综合研判与事件时间线（复盘上下文
+随当日分钟线落盘自动更新）</div>
+</div>
+
+<h2>宏观经济数据（BLS / BEA）</h2>
+<div class="panel"><div class="miss">未接入 — BLS v1 / BEA 授权接线
+在本轮尚未完成（AUTH-INFO-SOURCES batch 2 排期），本节不展示任何
+替代性数字。</div></div>
+
+<h2>运行状态（非业务内容）</h2>
+<div class="panel">
+<div class="chip">pid 23016</div>
+<div class="chip">tick 67</div>
+<div class="chip">最近心跳 2026-12-09T13:44:31.338354+00:00</div>
+<div class="chip">通道 SUBSCRIBED</div>
+</div>
+
+<footer>本地文件 · 无外部网络资源 · 反伪造：仅渲染真实采集记录，
+缺失即标注缺失 · Shutu AI Trading Lab R10</footer>
+</div></body></html>
