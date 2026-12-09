@@ -53,6 +53,9 @@ _CANONICAL: dict[str, tuple[str, str]] = {
     # §5 (2026-12-09): structured XBRL facts — a distinct wire interface
     # with its own authorization record (data.sec.gov, /api/xbrl/)
     "edgar_xbrl": ("data.sec.gov", "/api/xbrl/companyfacts/"),
+    # §4 (2026-12-09 ruling): BLS v1 public macro series — keyless JSON
+    # POST, public domain, 20/day per directive §4
+    "bls_bd": ("api.bls.gov", "/public/api/v1/timeseries/data/"),
 }
 
 _USER_AGENT = "ShutuTradingLab/0.3 (local research; contact: operator)"
