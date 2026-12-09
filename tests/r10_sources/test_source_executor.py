@@ -225,6 +225,7 @@ def test_registry_blocks_unauthorized_sources(state_root) -> None:
         "edgar": _authz("edgar"),
     })
     assert set(executors) == {"fed_press", "gdelt_doc", "edgar",
+                              "edgar_xbrl",
                               "bls_bd", "bea_api", "alpaca_news"}
     for blocked in ("bls_bd", "bea_api", "alpaca_news"):
         assert isinstance(executors[blocked], BlockedSource)
