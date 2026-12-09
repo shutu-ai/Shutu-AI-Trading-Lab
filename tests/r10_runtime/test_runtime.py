@@ -221,7 +221,7 @@ def test_source_auth_expiry_stops_only_that_source(tmp_path, monkeypatch) -> Non
     runtime = _make_runtime(root, clock, authorizations=authorizations)
     ok = runtime.tick()
     assert ok.source_results["fed_press"] == "OK"
-    clock.now += dt.timedelta(minutes=10)
+    clock.now += dt.timedelta(minutes=16)   # past the fed 15-min cadence
     expired = runtime.tick()
     assert expired.source_results["fed_press"].startswith("SOURCE_AUTH_EXPIRED")
     assert expired.source_results["gdelt_doc"] == "OK"   # module isolation

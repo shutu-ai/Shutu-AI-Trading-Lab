@@ -68,6 +68,15 @@ _ALL_CATEGORIES = tuple(c.value for c in EventCategory)
 # directive §5 Fed-only LLM transmission scope (until per-source license
 # verification lands): synthesis input is filtered to these sources
 _LLM_LICENSED_SOURCES = frozenset({"fed_press"})
+# per-source wire cadence in seconds (2026-12-09 §6 live finding #9): the
+# day caps exist because a feed polled every tick burns them on unchanged
+# content — the runtime honors these between WIRES
+_POLL_CADENCE_S: dict[str, float] = {
+    "fed_press": 15 * 60.0,
+    "gdelt_doc": 10 * 60.0,
+    "edgar": 10 * 60.0,
+    "edgar_xbrl": 24 * 3600.0,
+}
 # stream stops a REBUILD can cure (directive §7 自动重连及恢复): a
 # transient vendor outage at startup burned the reconnect budget once —
 # the runtime rebuilds the stream module after a cooldown instead of
@@ -134,9 +143,11 @@ class R10Runtime:
         self._stream_inner_factory: Callable[[], Any] | None = None
         self._stream_rebuild_after: dt.datetime | None = None
         self._persisted_bar_keys: set[tuple[str, str]] = set()
+        self._last_source_poll: dict[str, str] = {}
         self._assessment: Any = None
         self._last_error: str | None = None
         self._load_analysis_state()
+        self._load_poll_state()
 
         # emergency stop is durable: STOP_ALL disables FUTURE instances
         self._emergency_active = \
@@ -375,6 +386,7 @@ class R10Runtime:
         source_results: dict[str, str] = {}
         if not stops:
             source_results = self._poll_sources(now)
+            self._save_poll_state(now, source_results)
 
         # ---- C: low-frequency event-driven analysis ----
         if not stops:
@@ -443,6 +455,28 @@ class R10Runtime:
         if failure and self._stream.stats.errors:
             return f"{self._stream.state.value} (last failure: {failure[:140]})"
         return str(self._stream.state.value)
+
+    def _load_poll_state(self) -> None:
+        path = self._state_root.resolve("runtime/poll_state.json")
+        if not path.exists():
+            return
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+            self._last_source_poll = dict(state.get("last_poll") or {})
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+
+    def _save_poll_state(self, now: dt.datetime,
+                         results: Mapping[str, str]) -> None:
+        """Persist last-wire instants so cadence survives restarts."""
+        path = self._state_root.resolve("runtime/poll_state.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({
+            "last_poll": dict(self._last_source_poll),
+            "updated_utc": now.isoformat(),
+        }, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
 
     def _persist_new_bars(self) -> int:
         """Append newly-collected REAL OHLCV bars to
@@ -520,6 +554,21 @@ class R10Runtime:
                 if not should_poll(source_id, now, self._calendar):
                     results[source_id] = "SKIPPED"
                     continue
+                # per-source cadence (2026-12-09 §6 live finding #9): a
+                # feed polled every tick burns its day cap on unchanged
+                # content (fed 400 = 6.7 h at 60 s ticks) — honor the
+                # declared cadence between WIRES
+                last = self._last_source_poll.get(source_id)
+                cadence_s = _POLL_CADENCE_S.get(source_id)
+                if last is not None and cadence_s is not None:
+                    try:
+                        elapsed = (now - dt.datetime.fromisoformat(last)
+                                   ).total_seconds()
+                        if elapsed < cadence_s:
+                            results[source_id] = "CADENCE_WAIT"
+                            continue
+                    except ValueError:
+                        pass
                 result = executor.fetch_page({})
             except Exception as exc:
                 # ExecutorRefused carries .reason; the authorization
@@ -538,6 +587,7 @@ class R10Runtime:
                         getattr(ingest.status, "name", "") == "INGESTED":
                     ingested += 1
             results[source_id] = "OK"
+            self._last_source_poll[source_id] = now.isoformat()
         return results
 
     def _maybe_analyze(self, now: dt.datetime) -> int:
