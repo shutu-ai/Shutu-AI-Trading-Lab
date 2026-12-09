@@ -110,17 +110,26 @@ def main() -> int:
 
     state_root = DevStateRoot.bind(args.state_root)
     out = state_root.resolve(f"stream/bars/{args.date}.jsonl")
+
+    def _slot(row_ts: str) -> str:
+        """Slot identity = the parsed INSTANT (offset-form normalized):
+        realtime rows carry +00:00 while REST rows carry -04:00 for the
+        same minute — string comparison would double-count the slot
+        (found live 2026-12-09: QQQ 16:08 arrived both ways)."""
+        try:
+            return dt.datetime.fromisoformat(
+                str(row_ts).replace("Z", "+00:00")).astimezone(
+                dt.timezone.utc).isoformat()
+        except ValueError:
+            return str(row_ts)
+
     existing: set[tuple[str, str]] = set()
-    existing_sources: dict[str, set[str]] = {}
     if out.exists():
         for line in out.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             row = json.loads(line)
-            key = (row["asset_id"], row["ts_event_utc"])
-            existing.add(key)
-            existing_sources.setdefault(key[0], set()).add(
-                str(row.get("source", "")))
+            existing.add((row["asset_id"], _slot(row["ts_event_utc"])))
 
     try:
         client = MinuteBackfillClient(
@@ -154,10 +163,10 @@ def main() -> int:
             with out.open("a", encoding="utf-8") as fh:
                 for row in fetch.rows:
                     ts = str(row.get("t", ""))
-                    if (symbol, ts) in existing:
+                    if (symbol, _slot(ts)) in existing:
                         skipped_existing += 1
                         continue
-                    existing.add((symbol, ts))
+                    existing.add((symbol, _slot(ts)))
                     fh.write(json.dumps({
                         "asset_id": symbol,
                         "ts_event_utc": ts,
@@ -174,7 +183,7 @@ def main() -> int:
                         "quality": "BACKFILLED_REST",
                     }, sort_keys=True) + "\n")
                     new += 1
-            vendor_absent = expected_minutes - len(fetch.rows)
+            vendor_absent = max(0, expected_minutes - len(fetch.rows))
             report[symbol] = {
                 "rows_fetched": len(fetch.rows),
                 "new_rows_written": new,
