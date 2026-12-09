@@ -111,7 +111,7 @@ def test_companyfacts_fetcher_url_and_binding() -> None:
 
     fetch = make_companyfacts_fetcher(
         gate, authorization=_auth(), cik=1045810, transport=transport)
-    doc = fetch({})
+    doc = fetch({})[0]   # list-of-one: the executor iterates
     assert doc["entityName"] == "NVIDIA CORP"
     assert seen == ["https://data.sec.gov/api/xbrl/companyfacts/"
                     "CIK0001045810.json"]
