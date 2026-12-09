@@ -98,6 +98,9 @@ _POLL_CADENCE_S: dict[str, float] = {
     "bls_bd": 12 * 3600.0,
     "bea_api": 24 * 3600.0,
 }
+#: per-tick source results that carry no wire outcome (never merged into
+#: the persisted last_results map — see _save_poll_state)
+_NON_OUTCOME_RESULTS = frozenset({"CADENCE_WAIT", "SKIPPED"})
 # §6 综合研判 windows (2026-12-09 operator ruling): a real fused analysis
 # must not depend on a Fed monetary event happening to fire — licensed
 # events (GDELT metadata, SEC metrics) reach the model at these fixed UTC
@@ -676,9 +679,16 @@ class R10Runtime:
 
     def _save_poll_state(self, now: dt.datetime,
                          results: Mapping[str, str]) -> None:
-        """Persist last-wire instants + last results so cadence survives
-        restarts and refusal reasons stay readable after the tick."""
-        self._last_source_results = dict(results)
+        """Persist last-wire instants + last REAL results so cadence
+        survives restarts and refusal reasons stay readable after the
+        tick. CADENCE_WAIT/SKIPPED are non-outcomes: merging only real
+        results keeps a source's last refusal (or OK) readable no matter
+        how many idle ticks follow (found live 2026-12-09: a tick-2
+        CADENCE_WAIT overwrote the tick-1 refusal reason)."""
+        for source_id, result in results.items():
+            if source_id in _NON_OUTCOME_RESULTS:
+                continue
+            self._last_source_results[source_id] = str(result)
         path = self._state_root.resolve("runtime/poll_state.json")
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".json.tmp")
