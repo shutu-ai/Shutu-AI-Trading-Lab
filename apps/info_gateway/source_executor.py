@@ -83,6 +83,14 @@ class SourceExecutor:
                 "SOURCE_NOT_AUTHORIZED",
                 f"{self.source_id!r} has no authorization record — refusing "
                 "(a bare string is never an authorization)")
+        if self._fetch is _no_fetcher:
+            # a no-fetcher executor CANNOT wire — refuse before any gate
+            # consumes budget (2026-12-09 directive §6: yesterday edgar
+            # burned its whole day cap on refusal ticks)
+            raise ExecutorRefused(
+                "NO_FETCHER_WIRED",
+                "this executor has no fetch callable wired — a wire intent "
+                "must never be spent against a stub")
         if auth.source_id != self.source_id:
             raise ExecutorRefused(
                 "SOURCE_IDENTITY_MISMATCH",
@@ -191,7 +199,12 @@ def build_executors(state_root, *,
                            _gdelt_real_convert),
         "edgar": wired("edgar", SourceRateGate(0.2, 100),
                        _edgar_convert),
+        # §5 (2026-12-09): structured XBRL fundamentals — a slow daily
+        # cadence; the fetcher binds one pool company's CIK per instance
+        "edgar_xbrl": wired("edgar_xbrl", SourceRateGate(60, 100),
+                            _edgar_xbrl_passthrough),
     }
+    assert set(executors) <= {"fed_press", "gdelt_doc", "edgar", "edgar_xbrl"}
     for source_id, detail in (
             ("bls_bd", "BLS public-data authorization pending "
              "(AUTH-INFO-SOURCES batch 2)"),
@@ -220,3 +233,9 @@ def _edgar_convert(item: Mapping[str, Any]):
     from apps.info_gateway.adapters_r10 import edgar_filing_to_market_event
 
     return edgar_filing_to_market_event(item)
+
+
+def _edgar_xbrl_passthrough(item: Mapping[str, Any]):
+    """The XBRL facts doc is consumed by the fundamentals layer, not
+    converted to MarketEvents — pass it through for the caller."""
+    return item

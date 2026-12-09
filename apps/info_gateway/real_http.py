@@ -50,6 +50,9 @@ _CANONICAL: dict[str, tuple[str, str]] = {
     "fed_press": ("www.federalreserve.gov", "/feeds/press_all.xml"),
     "gdelt_doc": ("api.gdeltproject.org", "/api/v2/doc/doc"),
     "edgar": ("data.sec.gov", "/submissions/"),
+    # §5 (2026-12-09): structured XBRL facts — a distinct wire interface
+    # with its own authorization record (data.sec.gov, /api/xbrl/)
+    "edgar_xbrl": ("data.sec.gov", "/api/xbrl/companyfacts/"),
 }
 
 _USER_AGENT = "ShutuTradingLab/0.3 (local research; contact: operator)"

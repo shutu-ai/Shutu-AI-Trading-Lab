@@ -194,10 +194,13 @@ class RealLLMAnalyzer:
         try:
             data = json.loads(text)
         except (ValueError, TypeError) as exc:
+            # reply head in the refusal (model output only, never
+            # credentials) — the runtime heartbeat becomes diagnosable
             raise RealLLMRefused(
                 "REPLY_UNPARSABLE",
-                f"model reply is not JSON ({type(exc).__name__}); the call "
-                "is booked at the conservative estimate") from exc
+                f"model reply is not JSON ({type(exc).__name__}); head: "
+                f"{text[:160]!r}; the call is booked at the conservative "
+                "estimate") from exc
         if not isinstance(data, dict) or \
                 any(key not in data for key in _REQUIRED_REPLY_KEYS):
             missing = [key for key in _REQUIRED_REPLY_KEYS

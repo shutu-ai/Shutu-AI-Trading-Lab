@@ -97,6 +97,25 @@ class _OfflineCalendarStub:
     BLOCKED_ENV without credentials; should_poll does not consult it)."""
 
 
+def _single_instance_guard(state_root: Path) -> None:
+    """2026-12-09 directive §2/§3: ONE collection instance per account —
+    a pid-file lock; a second launcher exits before any wire."""
+    lock = state_root / "runtime" / "runtime.pid"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    if lock.exists():
+        try:
+            import os
+            old_pid = int(lock.read_text(encoding="utf-8").strip())
+            os.kill(old_pid, 0)   # liveness probe (no signal sent)
+            print(json.dumps({"runtime": "ALREADY_RUNNING",
+                              "pid": old_pid}))
+            raise SystemExit(3)
+        except (ValueError, ProcessLookupError, PermissionError):
+            pass   # stale lock — take over
+    import os
+    lock.write_text(str(os.getpid()), encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-root", default=str(
@@ -113,6 +132,7 @@ def main() -> int:
     args = parser.parse_args()
 
     state_root = DevStateRoot.bind(args.state_root)
+    _single_instance_guard(state_root.path if hasattr(state_root, 'path') else Path(args.state_root))
     authorizations = _load_source_authorizations(Path(args.auth_dir))
     calendar = _fallback_calendar()
     stream_authorization = None
