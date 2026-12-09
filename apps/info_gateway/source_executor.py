@@ -235,7 +235,24 @@ def _edgar_convert(item: Mapping[str, Any]):
     return edgar_filing_to_market_event(item)
 
 
+class _XbrlFactsDoc(dict):
+    """The structured-facts doc rides the fetch path WITHOUT being a
+    MarketEvent: a dict body plus attribute view, so the executor's
+    provenance gate (``getattr(event, "source_id")``) can bind it to
+    its source (2026-12-09 ruling §3 — found live: the bare dict was
+    identity-refused and the fundamentals layer starved)."""
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
 def _edgar_xbrl_passthrough(item: Mapping[str, Any]):
     """The XBRL facts doc is consumed by the fundamentals layer, not
-    converted to MarketEvents — pass it through for the caller."""
-    return item
+    converted to MarketEvents — pass it through with provenance
+    stamped (a NEW doc object; the fetched item is never mutated)."""
+    doc = _XbrlFactsDoc(item)
+    doc.setdefault("source_id", "edgar_xbrl")
+    return doc

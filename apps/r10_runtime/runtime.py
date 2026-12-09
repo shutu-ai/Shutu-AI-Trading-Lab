@@ -33,11 +33,13 @@ import json
 import os
 import time
 from dataclasses import asdict, dataclass, field
+from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from apps.info_gateway.fed_executor import should_poll
 from apps.info_gateway.real_http import HttpGate
+from apps.info_gateway.transmission_scope import TRANSMISSION_SCOPES
 from apps.info_gateway.source_executor import build_executors
 from apps.market_gateway.alpaca_stream_adapter import (
     AdapterAuthorization,
@@ -68,9 +70,9 @@ _ALL_CATEGORIES = tuple(c.value for c in EventCategory)
 # directive §6 (2026-12-09 + operator ruling): LLM transmission scope is
 # FIELD-LEVEL per source (apps/info_gateway/transmission_scope.py) —
 # GDELT metadata (title/domain/url only, never article bodies) and SEC
-# structured metrics join Fed; unscoped sources stay local-only
-_LLM_LICENSED_SOURCES = frozenset(
-    {"fed_press", "gdelt_doc", "edgar_xbrl"})
+# structured metrics join Fed; unscoped sources stay local-only.
+# DERIVED from the scope manifest — one implementation, no drift.
+_LLM_LICENSED_SOURCES = frozenset(TRANSMISSION_SCOPES)
 # §4 批量综合: one synthesis trigger analyzes at most this many fresh
 # events (the backlog is consumed in batches, never one mega-burst)
 _MAX_EVENTS_PER_SYNTHESIS = 8
@@ -85,6 +87,12 @@ _POLL_CADENCE_S: dict[str, float] = {
     "edgar": 10 * 60.0,
     "edgar_xbrl": 24 * 3600.0,
 }
+# §6 综合研判 windows (2026-12-09 operator ruling): a real fused analysis
+# must not depend on a Fed monetary event happening to fire — licensed
+# events (GDELT metadata, SEC metrics) reach the model at these fixed UTC
+# windows when fresh ones exist, still bounded by the min-interval and
+# the shared budget. 5 windows/day × ≤8 events stays far inside budget.
+_SYNTHESIS_WINDOWS_UTC = ("13:35", "15:35", "17:35", "19:35", "21:35")
 # stream stops a REBUILD can cure (directive §7 自动重连及恢复): a
 # transient vendor outage at startup burned the reconnect budget once —
 # the runtime rebuilds the stream module after a cooldown instead of
@@ -154,8 +162,11 @@ class R10Runtime:
         self._last_source_poll: dict[str, str] = {}
         self._latest_fundamentals: Any = None
         self._assessment: Any = None
+        self._fired_windows: set[str] = set()
         self._last_error: str | None = None
         self._load_analysis_state()
+        self._load_assessment()
+        self._load_fundamentals()
         self._load_poll_state()
 
         # emergency stop is durable: STOP_ALL disables FUTURE instances
@@ -594,6 +605,7 @@ class R10Runtime:
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
             self._analyzed_events = set(state.get("analyzed_events", []))
+            self._fired_windows = set(state.get("fired_windows", []))
             last = state.get("last_analysis_at")
             self._last_analysis_at = (
                 dt.datetime.fromisoformat(last) if last else None)
@@ -606,10 +618,61 @@ class R10Runtime:
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps({
             "analyzed_events": sorted(self._analyzed_events),
+            "fired_windows": sorted(self._fired_windows),
             "last_analysis_at": self._last_analysis_at.isoformat()
             if self._last_analysis_at else None,
         }, sort_keys=True), encoding="utf-8")
         os.replace(tmp, path)
+
+    def _save_assessment(self) -> None:
+        """The fused assessment lands on disk the moment it exists —
+        a restart (or the dashboard renderer) must never find the view
+        MISSING while a real synthesis has already happened today."""
+        if self._assessment is None:
+            return
+        path = self._state_root.resolve("runtime/assessment_latest.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = asdict(self._assessment)
+        payload["outcomes"] = [
+            o.model_dump(mode="json") if hasattr(o, "model_dump")
+            else str(o)
+            for o in getattr(self._assessment, "outcomes", ())]
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, sort_keys=True, default=str),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _load_assessment(self) -> None:
+        path = self._state_root.resolve("runtime/assessment_latest.json")
+        if not path.exists():
+            return
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self._assessment = SimpleNamespace(**payload)
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            pass   # corrupt file = no restored assessment (honest)
+
+    def _save_fundamentals(self, doc: Any) -> None:
+        """The latest structured-facts document (edgar_xbrl) persists so
+        the fundamentals view survives restarts."""
+        if not isinstance(doc, Mapping):
+            return
+        path = self._state_root.resolve("runtime/fundamentals_latest.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(dict(doc), sort_keys=True, default=str),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _load_fundamentals(self) -> None:
+        path = self._state_root.resolve("runtime/fundamentals_latest.json")
+        if not path.exists():
+            return
+        try:
+            self._latest_fundamentals = json.loads(
+                path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
 
     def _poll_sources(self, now: dt.datetime) -> dict[str, str]:
         results: dict[str, str] = {}
@@ -658,6 +721,7 @@ class R10Runtime:
                     # MarketEvent — kept for the fundamentals analysis
                     # layer, never forced into the event store
                     self._latest_fundamentals = event
+                    self._save_fundamentals(event)
                     fundamentals_docs += 1
                     continue
                 ingest = self._store.append(event)
@@ -668,6 +732,17 @@ class R10Runtime:
             self._last_source_poll[source_id] = now.isoformat()
         return results
 
+    def _scheduled_window_due(self, now: dt.datetime) -> str | None:
+        """The earliest unfired §6 window at/before now (UTC), or None."""
+        now_utc = now.astimezone(dt.timezone.utc)
+        today = now_utc.date().isoformat()
+        hhmm = now_utc.strftime("%H:%M")
+        for window in _SYNTHESIS_WINDOWS_UTC:
+            key = f"{today}T{window}"
+            if window <= hhmm and key not in self._fired_windows:
+                return key
+        return None
+
     def _maybe_analyze(self, now: dt.datetime) -> int:
         events = self._store.effective_view(now)
         # directive §6 (2026-12-09): FIELD-LEVEL transmission scope —
@@ -676,19 +751,23 @@ class R10Runtime:
         licensed = [e for e in events
                     if e.source_id in _LLM_LICENSED_SOURCES
                     and hasattr(e, "event_id")]
+        fresh = [e for e in licensed
+                 if e.event_id not in self._analyzed_events]
         significant = [
             e for e in licensed
             if str(getattr(e.category, "value", e.category)) == "MONETARY"
             and e.credibility == "OFFICIAL_PRIMARY"
             and e.event_id not in self._analyzed_events
         ]
-        if not significant:
+        # §6 综合研判 (2026-12-09 operator ruling): a scheduled window
+        # carries fresh licensed events to the model even with no Fed
+        # trigger — a significant monetary event still fires immediately
+        window_key = self._scheduled_window_due(now)
+        if not significant and not (window_key is not None and fresh):
             return 0
         # only events not yet analyzed go to the model (§5 低频事件驱动:
         # the ledger showed whole-store re-analysis each trigger — 91
         # calls/day; found on the live ledger, 2026-12-08 §6)
-        fresh = [e for e in licensed
-                 if e.event_id not in self._analyzed_events]
         if self._last_analysis_at is not None and \
                 (now - self._last_analysis_at).total_seconds() < \
                 self._llm_min_interval_s:
@@ -704,7 +783,8 @@ class R10Runtime:
                 events=fresh,
                 bar_store=self._collector.store
                 if self._collector is not None else MinuteBarStore(),
-                llm=self._llm, asof_utc=now, symbols=_SYMBOLS)
+                llm=self._llm, asof_utc=now, symbols=_SYMBOLS,
+                llm_licensed_sources=_LLM_LICENSED_SOURCES)
         except Exception as exc:
             # honest refusal (e.g. REPLY_UNPARSABLE) + refusal COOLDOWN
             # (review fix 6): the next attempt waits for the interval —
@@ -714,6 +794,11 @@ class R10Runtime:
             self._save_analysis_state()
             return 0
         self._assessment = assessment
+        self._save_assessment()
+        if window_key is not None and not significant:
+            # the window caused this synthesis: mark it consumed — the
+            # fired-window state persists across restarts
+            self._fired_windows.add(window_key)
         self._last_analysis_at = now
         self._analyzed_events.update(e.event_id for e in licensed)
         self._save_analysis_state()

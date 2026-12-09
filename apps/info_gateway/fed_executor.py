@@ -25,6 +25,11 @@ _POLL_CADENCE: dict[str, float] = {
     "fed_press": 15.0,
     "gdelt_doc": 5.0,
     "edgar": 2.0,
+    # 2026-12-09 ruling §3: the structured-facts source polls once a
+    # day (fundamentals change on filing events, not on ticks) —
+    # without this row the runtime SKIPPed it forever and the
+    # fundamentals layer starved (found by the persistence test)
+    "edgar_xbrl": 1440.0,
 }
 
 
