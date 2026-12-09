@@ -474,6 +474,10 @@ def test_runtime_persists_real_bars_to_disk(tmp_path, monkeypatch) -> None:
              files[0].read_text(encoding="utf-8").splitlines() if l.strip()]
     assert any(r["asset_id"] == "SPY" and r["open"] for r in lines), \
         "persisted rows must carry real OHLCV fields"
+    # a persisted row must re-validate into the contract it came from —
+    # legacy rows missing adjustment/quality were audit-only dead weight
+    from trading_lab.contracts.events import MarketBar
+    MarketBar.model_validate_json(json.dumps(lines[0]))
     # idempotent: a second tick does not duplicate rows
     runtime.tick()
     lines2 = [json.loads(l) for l in

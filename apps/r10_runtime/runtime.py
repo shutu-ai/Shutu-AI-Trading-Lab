@@ -40,6 +40,7 @@ from typing import Any, Callable, Mapping
 from apps.info_gateway.fed_executor import should_poll
 from apps.info_gateway.real_http import HttpGate
 from apps.info_gateway.transmission_scope import TRANSMISSION_SCOPES
+from apps.r10_runtime.assessment_io import assessment_payload
 from apps.info_gateway.source_executor import build_executors
 from apps.market_gateway.alpaca_stream_adapter import (
     AdapterAuthorization,
@@ -58,7 +59,7 @@ from apps.market_gateway.stream_transport import ReconnectingStream, StreamConfi
 from src.trading_lab.intel.market_state_view import build_market_state_view
 from src.trading_lab.intel.sim_llm import SimLLM
 from src.trading_lab.intel.synthesis import run_unified_synthesis
-from trading_lab.data.bars_r10 import MinuteBarStore
+from trading_lab.data.bars_r10 import MinuteBarStore, canonical_interval
 from trading_lab.data.dev_root import DevStateRoot
 from trading_lab.data.event_store import EventStore
 from trading_lab.data.events_r10 import EventCategory, InfoSourceActivation
@@ -620,11 +621,14 @@ class R10Runtime:
                         "asset_id": bar.asset_id,
                         "ts_event_utc": bar.ts_event_utc.isoformat(),
                         "ts_available_utc": bar.ts_available_utc.isoformat(),
-                        "interval": str(getattr(bar, "interval", "1Min")),
+                        "interval": canonical_interval(
+                        str(getattr(bar, "interval", "1m"))),
                         "open": str(bar.open), "high": str(bar.high),
                         "low": str(bar.low), "close": str(bar.close),
                         "volume": str(bar.volume),
                         "source": str(bar.source),
+                        "adjustment": str(getattr(bar, "adjustment", "RAW")),
+                        "quality": str(getattr(bar, "quality", "GOOD")),
                     }, sort_keys=True) + "\n")
                     written += 1
         return written
@@ -665,11 +669,7 @@ class R10Runtime:
             return
         path = self._state_root.resolve("runtime/assessment_latest.json")
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = asdict(self._assessment)
-        payload["outcomes"] = [
-            o.model_dump(mode="json") if hasattr(o, "model_dump")
-            else str(o)
-            for o in getattr(self._assessment, "outcomes", ())]
+        payload = assessment_payload(self._assessment)
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, sort_keys=True, default=str),
                        encoding="utf-8")
