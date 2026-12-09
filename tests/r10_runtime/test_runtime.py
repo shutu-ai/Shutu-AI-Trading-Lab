@@ -536,6 +536,25 @@ def test_fundamentals_doc_persists_across_restart(tmp_path, monkeypatch) -> None
     assert r2._latest_fundamentals["entity"] == "ACME"
 
 
+# ---- 2026-12-09 ruling §6: the licensed-text map persists across
+# ---- restarts (standalone synthesis + restarts keep the titles) ----
+
+def test_licensed_texts_persist_across_restart(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    r1 = _make_runtime(root, clock)
+    r1.tick()
+    path = root.resolve("runtime/licensed_texts.json")
+    assert path.exists()
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    key = "gdelt_doc|https://example.com/a"
+    assert saved["texts"].get(key, "").find("trade talks") >= 0
+    r2 = _make_runtime(root, clock)
+    assert r2._licensed_texts.get(("gdelt_doc", "https://example.com/a"), "") \
+        .find("trade talks") >= 0
+
+
 # ---- 2026-12-09 ruling §6: scheduled synthesis windows — licensed
 # ---- events must reach the model even when Fed is quiet ----
 

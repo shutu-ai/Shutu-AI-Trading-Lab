@@ -29,8 +29,12 @@ TRANSMISSION_SCOPES: dict[str, frozenset[str]] = {
     }),
     "gdelt_doc": frozenset({
         # METADATA ONLY — the publisher's article body is never fetched,
-        # so it can never be transmitted either
-        "title", "SOURCEURL", "SOURCEDOMAIN", "DATEADDED",
+        # so it can never be transmitted either. BOTH casings carried:
+        # the real wire items are GDELT's raw uppercase keys (TITLE/
+        # SOURCEURL/SOURCEDOMAIN/DATEADDED), the event objects are
+        # lowercase — found live 2026-12-09 §6: the lowercase-only
+        # manifest transmitted empty text for every real GDELT item.
+        "title", "TITLE", "SOURCEURL", "SOURCEDOMAIN", "DATEADDED",
         "source_id", "category", "credibility", "published_at_utc",
         "license_scope",
     }),

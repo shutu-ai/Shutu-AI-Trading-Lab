@@ -179,6 +179,7 @@ class R10Runtime:
             clock=self._clock, sleep=self._sleep)
         self._source_items: dict[str, Any] = {}
         self._licensed_texts: dict[tuple[str, str], str] = {}
+        self._load_licensed_texts()
         overrides = dict(fetch_items or {})
         for source_id, items in overrides.items():
             executor = self._executors.get(source_id)
@@ -292,11 +293,42 @@ class R10Runtime:
                 if url:
                     self._licensed_texts[(source_id, url)] = \
                         transmittable_text(source_id, item)
+                    self._save_licensed_texts()
             return items
 
         if getattr(inner, "_is_r10_real_fetcher", False):
             fetch._is_r10_real_fetcher = True   # composition honesty marker
         return fetch
+
+    _LICENSED_TEXTS_LIMIT = 500
+
+    def _save_licensed_texts(self) -> None:
+        """The licensed text map lands on disk at capture time — the
+        event store carries no prose, so without this a restart (or a
+        standalone synthesis) loses every headline (2026-12-09 §6)."""
+        path = self._state_root.resolve("runtime/licensed_texts.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        bounded = dict(list(self._licensed_texts.items())[
+            -self._LICENSED_TEXTS_LIMIT:])
+        payload = {"texts": {f"{sid}|{url}": text
+                             for (sid, url), text in bounded.items()}}
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, sort_keys=True),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _load_licensed_texts(self) -> None:
+        path = self._state_root.resolve("runtime/licensed_texts.json")
+        if not path.exists():
+            return
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            for key, text in (payload.get("texts") or {}).items():
+                sid, _, url = str(key).partition("|")
+                if sid and url:
+                    self._licensed_texts[(sid, url)] = str(text)
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
 
     def _wire_real_fetchers(self, authorizations: dict[str, Any],
                             overrides: dict[str, list],
@@ -352,7 +384,8 @@ class R10Runtime:
             # 512 default — a truncated reply is unparsable and still
             # billed (found on a real call, 2026-12-08 §6)
             max_output_tokens=1024)
-        return RealLLMAnalyzer(client), "REAL"
+        return RealLLMAnalyzer(
+            client, licensed_sources=_LLM_LICENSED_SOURCES), "REAL"
 
     def _build_stream_module(self, authorization: AdapterAuthorization,
                              transport_factory: Callable[[], Any]) -> None:
