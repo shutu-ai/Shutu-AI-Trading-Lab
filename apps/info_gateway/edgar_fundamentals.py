@@ -143,11 +143,11 @@ def make_companyfacts_fetcher(
     canonical_host, canonical_path = _bind("edgar_xbrl", authorization)
     padded = str(cik).zfill(10)
 
-    def fetch(params: Mapping[str, Any]) -> dict[str, Any]:
+    def fetch(params: Mapping[str, Any]) -> list[dict[str, Any]]:
         url = f"https://{canonical_host}/api/xbrl/companyfacts/CIK{padded}.json"
         text = _fetch_guarded(gate, authorization, url,
                               transport or _default_wire)
-        return json.loads(text)
+        return [json.loads(text)]   # list-of-one: the executor iterates
 
     fetch._is_r10_real_fetcher = True
     return fetch

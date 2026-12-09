@@ -332,10 +332,16 @@ def test_runtime_wires_real_fetchers_and_real_llm(tmp_path, monkeypatch) -> None
     fetch = runtime._executors["fed_press"]._fetch
     assert getattr(fetch, "_is_r10_real_fetcher", False) is True
     from trading_lab.intel.real_llm_adapter import RealLLMAnalyzer
-    assert isinstance(runtime._llm, RealLLMAnalyzer)
+    # the synthesis-facing analyzer is the TEXT-ENRICHED wrapper over the
+    # real one (licensed-text injection per §6 field-level scope)
+    assert isinstance(runtime._llm, RealLLMAnalyzer) or (
+        hasattr(runtime._llm, "analyze") and
+        isinstance(getattr(runtime._llm, "_inner", None),
+                   RealLLMAnalyzer))
     assert runtime._llm_provenance == "REAL"
     # the client's ledger is the INJECTED dir (production default: shared)
-    assert runtime._llm._client.ledger is not None
+    inner = getattr(runtime._llm, "_inner", runtime._llm)
+    assert inner._client.ledger is not None
 
 
 def test_runtime_without_activation_stays_sim_honestly(tmp_path, monkeypatch) -> None:

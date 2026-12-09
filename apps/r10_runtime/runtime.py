@@ -65,15 +65,23 @@ __all__ = ["R10Runtime", "RuntimeTickReport"]
 
 _SYMBOLS = ("SPY", "QQQ")
 _ALL_CATEGORIES = tuple(c.value for c in EventCategory)
-# directive §5 Fed-only LLM transmission scope (until per-source license
-# verification lands): synthesis input is filtered to these sources
-_LLM_LICENSED_SOURCES = frozenset({"fed_press"})
+# directive §6 (2026-12-09 + operator ruling): LLM transmission scope is
+# FIELD-LEVEL per source (apps/info_gateway/transmission_scope.py) —
+# GDELT metadata (title/domain/url only, never article bodies) and SEC
+# structured metrics join Fed; unscoped sources stay local-only
+_LLM_LICENSED_SOURCES = frozenset(
+    {"fed_press", "gdelt_doc", "edgar_xbrl"})
+# §4 批量综合: one synthesis trigger analyzes at most this many fresh
+# events (the backlog is consumed in batches, never one mega-burst)
+_MAX_EVENTS_PER_SYNTHESIS = 8
 # per-source wire cadence in seconds (2026-12-09 §6 live finding #9): the
 # day caps exist because a feed polled every tick burns them on unchanged
 # content — the runtime honors these between WIRES
 _POLL_CADENCE_S: dict[str, float] = {
     "fed_press": 15 * 60.0,
-    "gdelt_doc": 10 * 60.0,
+    # 2026-12-09 directive §2: 20 min (72/day ≤ 100 cap) — 10 min was
+    # 144/day, over the authorization
+    "gdelt_doc": 20 * 60.0,
     "edgar": 10 * 60.0,
     "edgar_xbrl": 24 * 3600.0,
 }
@@ -144,6 +152,7 @@ class R10Runtime:
         self._stream_rebuild_after: dt.datetime | None = None
         self._persisted_bar_keys: set[tuple[str, str]] = set()
         self._last_source_poll: dict[str, str] = {}
+        self._latest_fundamentals: Any = None
         self._assessment: Any = None
         self._last_error: str | None = None
         self._load_analysis_state()
@@ -157,12 +166,15 @@ class R10Runtime:
         self._executors = build_executors(
             state_root, authorizations=dict(source_authorizations),
             clock=self._clock, sleep=self._sleep)
+        self._source_items: dict[str, Any] = {}
+        self._licensed_texts: dict[tuple[str, str], str] = {}
         overrides = dict(fetch_items or {})
         for source_id, items in overrides.items():
             executor = self._executors.get(source_id)
             if executor is not None and hasattr(executor, "_fetch"):
-                executor._fetch = lambda params, _items=list(items): list(
-                    _items)
+                executor._fetch = self._capturing_fetch(
+                    source_id,
+                    lambda params, _items=list(items): list(_items))
         # real HttpGate fetchers for every authorized source without an
         # offline override — the runtime NEVER reports OK for a stub
         self._wire_real_fetchers(dict(source_authorizations), overrides,
@@ -205,6 +217,7 @@ class R10Runtime:
                 "BLOCKED_ENV: no stream authorization record")
 
         # ---- C: analysis module ----
+        inner_llm = None
         if llm == "sim" and deepseek_activation_path is not None:
             try:
                 self._llm, self._llm_provenance = self._build_real_llm(
@@ -221,8 +234,58 @@ class R10Runtime:
         else:
             self._llm = llm
             self._llm_provenance = "REAL"
+        # §6: synthesis analyze() calls carry the event's FIELD-LEVEL
+        # licensed text (transmission_scope-computed) — analyzers that
+        # don't accept it still work (fallback without the kwarg)
+        inner = self._llm
+        texts = self._licensed_texts
+
+        class _TextEnriched:
+            def __init__(self, inner_analyzer, text_map):
+                self._inner = inner_analyzer
+                self._texts = text_map
+
+            def analyze(self, event, *, pre_context_bars):
+                licensed = self._texts.get(
+                    (event.source_id, event.source_url))
+                try:
+                    return self._inner.analyze(
+                        event, pre_context_bars=pre_context_bars,
+                        licensed_text=licensed)
+                except TypeError:
+                    return self._inner.analyze(
+                        event, pre_context_bars=pre_context_bars)
+
+        self._llm = _TextEnriched(inner, texts)
 
     # -- module construction ---------------------------------------------------
+
+    def _capturing_fetch(self, source_id: str, inner: Callable[..., Any]):
+        """Wrap a fetch so every item is kept (bounded) and its FIELD-
+        LEVEL licensed text is pre-computed (transmission_scope governs
+        which fields may ever reach the analyzer)."""
+        from collections import deque
+
+        from apps.info_gateway.transmission_scope import transmittable_text
+
+        keep: deque = self._source_items.setdefault(
+            source_id, deque(maxlen=200))
+
+        def fetch(params: Mapping[str, Any]):
+            items = inner(params)
+            for item in items:
+                if not isinstance(item, Mapping):
+                    continue
+                keep.append(item)
+                url = str(item.get("link") or item.get("SOURCEURL") or "")
+                if url:
+                    self._licensed_texts[(source_id, url)] = \
+                        transmittable_text(source_id, item)
+            return items
+
+        if getattr(inner, "_is_r10_real_fetcher", False):
+            fetch._is_r10_real_fetcher = True   # composition honesty marker
+        return fetch
 
     def _wire_real_fetchers(self, authorizations: dict[str, Any],
                             overrides: dict[str, list],
@@ -254,7 +317,8 @@ class R10Runtime:
             if auth is None or executor is None or \
                     not hasattr(executor, "_fetch"):
                 continue
-            executor._fetch = make(gate, authorization=auth)
+            executor._fetch = self._capturing_fetch(
+                source_id, make(gate, authorization=auth))
 
     def _build_real_llm(self, activation_path: Path,
                         state_dir: Path | None) -> tuple[Any, str]:
@@ -579,9 +643,23 @@ class R10Runtime:
                     else f"ERROR:{type(exc).__name__}")
                 results[source_id] = reason
                 self._last_error = f"{source_id}: {message}"
+                # FAILED requests are cadence-gated too (2026-12-09
+                # directive §2): a failing source must not retry every
+                # tick — record the wire instant on failure as well
+                # (failures consume the wire intent, so the honest
+                # cadence is the same as success)
+                self._last_source_poll[source_id] = now.isoformat()
                 continue
             ingested = 0
+            fundamentals_docs = 0
             for event in result.events:
+                if not hasattr(event, "event_id"):
+                    # a structured-facts document (edgar_xbrl) is not a
+                    # MarketEvent — kept for the fundamentals analysis
+                    # layer, never forced into the event store
+                    self._latest_fundamentals = event
+                    fundamentals_docs += 1
+                    continue
                 ingest = self._store.append(event)
                 if str(ingest.status) == "INGESTED" or \
                         getattr(ingest.status, "name", "") == "INGESTED":
@@ -592,10 +670,12 @@ class R10Runtime:
 
     def _maybe_analyze(self, now: dt.datetime) -> int:
         events = self._store.effective_view(now)
-        # directive §5: Fed-only transmission scope — non-licensed
-        # sources' events NEVER reach the analyzer, whatever their
-        # per-event flags claim
-        licensed = [e for e in events if e.source_id in _LLM_LICENSED_SOURCES]
+        # directive §6 (2026-12-09): FIELD-LEVEL transmission scope —
+        # only scoped sources' events reach the analyzer; unscoped
+        # sources stay local-only whatever their per-event flags claim
+        licensed = [e for e in events
+                    if e.source_id in _LLM_LICENSED_SOURCES
+                    and hasattr(e, "event_id")]
         significant = [
             e for e in licensed
             if str(getattr(e.category, "value", e.category)) == "MONETARY"
@@ -616,6 +696,9 @@ class R10Runtime:
         if not fresh:
             self._analyzed_events.update(e.event_id for e in significant)
             return 0
+        # §4 批量综合: consume the backlog in bounded batches — never one
+        # mega-burst of per-event calls
+        fresh = fresh[:_MAX_EVENTS_PER_SYNTHESIS]
         try:
             assessment = run_unified_synthesis(
                 events=fresh,
