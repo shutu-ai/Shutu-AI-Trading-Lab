@@ -328,6 +328,30 @@ def test_macro_docs_persist_per_series(tmp_path, monkeypatch) -> None:
         "table_name"] == "T10105"
 
 
+def test_macro_fetchers_actually_bind(tmp_path, monkeypatch) -> None:
+    """Found live 2026-12-09: the bls/bea maker lambdas' parameter names
+    didn't match the binding call — TypeError at wire time, swallowed
+    into wire_failures, and both macro executors stayed NO_FETCHER_WIRED
+    while every tick refused. This test constructs the runtime through
+    the REAL _wire_real_fetchers path and pins that the fetchers bind."""
+    monkeypatch.setenv("BEA_API_KEY", "test-bea-key")
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    authorizations = _authorizations()
+    authorizations["bls_bd"] = _authz("bls_bd", "api.bls.gov",
+                                      "/public/api/v1/")
+    authorizations["bea_api"] = _authz("bea_api", "apps.bea.gov",
+                                       "/api/data")
+    runtime = _make_runtime(root, clock, authorizations=authorizations,
+                            llm=_StubRealLLM())
+    for macro in ("bls_bd", "bea_api"):
+        fetch = runtime._executors[macro]._fetch
+        assert fetch is not None and getattr(fetch, "__name__", "") != (
+            "_no_fetcher"), f"{macro} fetcher did not bind"
+    assert not getattr(runtime, "_fetcher_wire_failures", {})
+
+
 def test_source_auth_expiry_stops_only_that_source(tmp_path, monkeypatch) -> None:
     root = _root(tmp_path, monkeypatch)
     cal = _calendar()

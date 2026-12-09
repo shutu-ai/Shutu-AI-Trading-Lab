@@ -394,10 +394,14 @@ class R10Runtime:
         makers: dict[str, Callable[..., Any]] = {
             "fed_press": make_fed_press_fetcher,
             "gdelt_doc": make_gdelt_doc_fetcher,
-            "bls_bd": lambda gate_, auth_: make_bls_fetcher(
-                gate_, authorization=auth_, series_ids=_BLS_SERIES),
-            "bea_api": lambda gate_, auth_: make_bea_composite_fetcher(
-                gate_, authorization=auth_),
+            # lambda signatures MUST match the binding call
+            # make(gate, authorization=auth) — found live 2026-12-09: a
+            # parameter-name mismatch raised TypeError at wire time and
+            # the macro fetchers silently never bound
+            "bls_bd": lambda gate, authorization: make_bls_fetcher(
+                gate, authorization=authorization, series_ids=_BLS_SERIES),
+            "bea_api": lambda gate, authorization: (
+                make_bea_composite_fetcher(gate, authorization=authorization)),
         }
         if edgar_cik:
             makers["edgar"] = lambda gate_, auth_: (
