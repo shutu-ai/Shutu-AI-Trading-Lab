@@ -99,19 +99,28 @@ class _OfflineCalendarStub:
 
 def _single_instance_guard(state_root: Path) -> None:
     """2026-12-09 directive §2/§3: ONE collection instance per account —
-    a pid-file lock; a second launcher exits before any wire."""
+    a pid-file lock; a second launcher exits before any wire.
+
+    Windows liveness probe uses OpenProcess (PROCESS_QUERY_LIMITED_
+    INFORMATION) — NEVER os.kill(pid, 0), which on Windows maps to
+    TerminateProcess semantics and can kill the probed process or raise
+    WinError 87 (both observed 2026-12-09 §6)."""
     lock = state_root / "runtime" / "runtime.pid"
     lock.parent.mkdir(parents=True, exist_ok=True)
     if lock.exists():
         try:
-            import os
             old_pid = int(lock.read_text(encoding="utf-8").strip())
-            os.kill(old_pid, 0)   # liveness probe (no signal sent)
-            print(json.dumps({"runtime": "ALREADY_RUNNING",
-                              "pid": old_pid}))
-            raise SystemExit(3)
-        except (ValueError, ProcessLookupError, PermissionError):
-            pass   # stale lock — take over
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = ctypes.windll.kernel32.OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION, False, old_pid)
+            if handle:
+                ctypes.windll.kernel32.CloseHandle(handle)
+                print(json.dumps({"runtime": "ALREADY_RUNNING",
+                                  "pid": old_pid}))
+                raise SystemExit(3)
+        except (ValueError, OSError):
+            pass   # stale/garbage lock — take over
     import os
     lock.write_text(str(os.getpid()), encoding="utf-8")
 
