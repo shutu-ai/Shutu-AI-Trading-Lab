@@ -49,11 +49,6 @@ from apps.market_gateway.alpaca_stream_adapter import (
 )
 from apps.market_gateway.auth_guard_transport import AuthorizationGuardTransport
 from apps.market_gateway.collection_session import parse_authorization_record
-from apps.market_gateway.minute_backfill import (
-    AUTH_A_RT_DAILY_REST_CAP,
-    BackfillBudget,
-    MinuteBackfillClient,
-)
 from apps.market_gateway.stream_collector import StreamCollector
 from apps.market_gateway.stream_health import classify_stream_health
 from apps.market_gateway.stream_session_runner import SessionRunner
@@ -168,7 +163,6 @@ class R10Runtime:
         self._stream: ReconnectingStream | None = None
         self._runner: SessionRunner | None = None
         self._collector: StreamCollector | None = None
-        self._stream_messages_seen = 0
         self._stream_authorization: AdapterAuthorization | None = None
         self._stream_inner_factory: Callable[[], Any] | None = None
         self._stream_rebuild_after: dt.datetime | None = None
@@ -475,8 +469,6 @@ class R10Runtime:
         stream = ReconnectingStream(
             StreamConfig(symbols=self._symbols), guard_factory,
             clock=self._clock, sleep=self._sleep, pump=_pump_with_count)
-
-        from apps.market_gateway.minute_backfill import MinuteBackfillClient
 
         class _NoWireBackfill:
             """The runtime does not backfill on the wire this round — the
