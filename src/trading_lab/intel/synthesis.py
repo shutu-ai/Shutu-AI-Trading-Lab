@@ -158,8 +158,13 @@ def run_unified_synthesis(*, events: Iterable[Any], bar_store: MinuteBarStore,
                for p in prompted):
         unknowns.append("no licensed international source contributed to "
                         "this assessment")
-    unknowns.append("all inputs are offline-simulated or recorded fixtures "
-                    "until real-source grants activate")
+    # honesty by provenance (2026-12-09 §6 real runs): the sim-era line
+    # would claim real DeepSeek outcomes are simulated — it only belongs
+    # to assessments whose outcomes carry no REAL_LLM_API record
+    if not any(str(getattr(o, "run_mode", "")) == "REAL_LLM_API"
+               for o in outcomes):
+        unknowns.append("all inputs are offline-simulated or recorded "
+                        "fixtures until real-source grants activate")
 
     market_read = (
         f"Synthesis over {len(outcomes)} licensed outcome(s) from "

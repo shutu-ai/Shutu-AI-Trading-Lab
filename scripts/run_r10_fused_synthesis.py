@@ -35,16 +35,14 @@ def main() -> int:
     args = parser.parse_args()
 
     state_root = DevStateRoot.bind(args.state_root)
-    root = state_root.path if hasattr(state_root, "path") \
-        else Path(args.state_root)
 
-    bar_store, legacy_skipped = load_bar_store(root)
+    bar_store, legacy_skipped = load_bar_store(state_root)
     now = dt.datetime.now(dt.timezone.utc)
     print(f"bars replayed: {len(bar_store.load_all())} admissible, "
           f"{legacy_skipped} legacy rows skipped (audit-only)",
           file=sys.stderr)
     assessment = run_fused_synthesis(
-        state_root=root, now=now, activation_path=args.activation,
+        state_root=state_root, now=now, activation_path=args.activation,
         max_events=args.max_events)
     print(json.dumps({
         "assessment_id": assessment.assessment_id,

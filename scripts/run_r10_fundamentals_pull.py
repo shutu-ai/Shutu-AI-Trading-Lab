@@ -35,8 +35,7 @@ def main() -> int:
     args = parser.parse_args()
 
     state_root = DevStateRoot.bind(args.state_root)
-    root = state_root.path if hasattr(state_root, "path") \
-        else Path(args.state_root)
+    root = state_root.root   # the bound state-root directory (Path)
     auth_path = root / "auth" / "sources" / "edgar_xbrl.json"
     if not auth_path.exists():
         print(f"BLOCKED_ENV: no edgar_xbrl authorization record at "
