@@ -177,6 +177,11 @@ class R10Runtime:
         self._last_bar_persist_at: dt.datetime | None = None
         self._last_health: Any = None
         self._last_source_poll: dict[str, str] = {}
+        # per-source LAST poll results, persisted — a refusal recorded at
+        # tick N must still be readable at tick N+1000 (found live
+        # 2026-12-09 batch: a first-poll failure reason was overwritten by
+        # later ticks and the diagnosability was lost)
+        self._last_source_results: dict[str, str] = {}
         # §6 macro structured facts (BLS/BEA, 2026-12-09 batch): keyed by
         # series label per source — one fetch carries MANY series and the
         # view needs the latest value of EACH, not just the last doc
@@ -664,17 +669,22 @@ class R10Runtime:
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
             self._last_source_poll = dict(state.get("last_poll") or {})
+            self._last_source_results = dict(
+                state.get("last_results") or {})
         except (OSError, ValueError, json.JSONDecodeError):
             pass
 
     def _save_poll_state(self, now: dt.datetime,
                          results: Mapping[str, str]) -> None:
-        """Persist last-wire instants so cadence survives restarts."""
+        """Persist last-wire instants + last results so cadence survives
+        restarts and refusal reasons stay readable after the tick."""
+        self._last_source_results = dict(results)
         path = self._state_root.resolve("runtime/poll_state.json")
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps({
             "last_poll": dict(self._last_source_poll),
+            "last_results": dict(self._last_source_results),
             "updated_utc": now.isoformat(),
         }, sort_keys=True), encoding="utf-8")
         os.replace(tmp, path)
