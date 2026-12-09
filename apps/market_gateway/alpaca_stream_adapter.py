@@ -35,13 +35,20 @@ import os
 from collections import deque
 from typing import Any, Callable, Mapping
 
-from apps.market_gateway.collection_session import AuthorizationRecord
+from apps.market_gateway.collection_session import (
+    MAX_STREAM_SUBSCRIPTIONS,
+    AuthorizationRecord,
+    STREAM_SYMBOL_UNIVERSE,
+)
 from apps.market_gateway.stream_sdk_lock import SDKLockError, verify_sdk_lock
 from trading_lab.data.dev_root import DevStateRoot
 
-__all__ = ["AdapterAuthorization", "AdapterRefused", "AlpacaDataStreamAdapter"]
+__all__ = [
+    "AdapterAuthorization", "AdapterRefused", "AlpacaDataStreamAdapter",
+    "MAX_STREAM_SUBSCRIPTIONS", "STREAM_SYMBOL_UNIVERSE",
+]
 
-_BATCH1_SYMBOLS = frozenset({"SPY", "QQQ"})
+_MAX_STREAM_SUBSCRIPTIONS = MAX_STREAM_SUBSCRIPTIONS   # 30 — Batch-2 pinned
 _BATCH1_FEED = "iex"
 _LEDGER_SCHEMA = "r10_four29_ledger_v1"
 
@@ -75,20 +82,26 @@ class AdapterAuthorization:
                 "NAIVE_CLOCK",
                 "authorization validation requires a timezone-aware clock")
         record_scope = self.record.license.scope
-        if set(self.symbols) - _BATCH1_SYMBOLS or not self.symbols:
+        if not self.symbols or \
+                len(set(self.symbols)) > _MAX_STREAM_SUBSCRIPTIONS:
             raise AdapterRefused(
                 "SCOPE_VIOLATION",
-                f"adapter symbols {sorted(set(self.symbols))} outside the "
-                f"Batch-1 set {sorted(_BATCH1_SYMBOLS)}")
+                f"adapter subscriptions {len(set(self.symbols))} violate "
+                f"the signed ceiling of {_MAX_STREAM_SUBSCRIPTIONS}")
+        if set(self.symbols) - STREAM_SYMBOL_UNIVERSE:
+            raise AdapterRefused(
+                "SCOPE_VIOLATION",
+                f"adapter symbols {sorted(set(self.symbols) - STREAM_SYMBOL_UNIVERSE)} "
+                "outside the signed AUTH-A-RT stream universe")
         if self.feed != _BATCH1_FEED:
             raise AdapterRefused(
                 "SCOPE_VIOLATION",
-                f"feed {self.feed!r} violates the Batch-1 IEX-only scope")
-        if set(record_scope.symbols) - _BATCH1_SYMBOLS:
+                f"feed {self.feed!r} violates the signed IEX-only scope")
+        if set(record_scope.symbols) - STREAM_SYMBOL_UNIVERSE:
             raise AdapterRefused(
                 "SCOPE_VIOLATION",
-                f"authorization record scope {sorted(record_scope.symbols)} "
-                f"exceeds the Batch-1 set {sorted(_BATCH1_SYMBOLS)}")
+                f"authorization record scope {sorted(set(record_scope.symbols))} "
+                "exceeds the signed AUTH-A-RT stream universe")
         if str(record_scope.feed) != _BATCH1_FEED:
             raise AdapterRefused(
                 "SCOPE_VIOLATION",
@@ -184,15 +197,21 @@ class AlpacaDataStreamAdapter:
                 "a DevStateRoot is required — the 429 ledger must persist")
         # the ADAPTER's own requested scope is validated too — it may
         # narrow the record's scope, never widen it
-        if set(symbols) - _BATCH1_SYMBOLS or not symbols:
+        if not symbols or \
+                len(set(symbols)) > _MAX_STREAM_SUBSCRIPTIONS:
             raise AdapterRefused(
                 "SCOPE_VIOLATION",
-                f"adapter symbols {sorted(set(symbols))} outside the "
-                f"Batch-1 set {sorted(_BATCH1_SYMBOLS)}")
+                f"adapter subscriptions {len(set(symbols))} violate "
+                f"the signed ceiling of {_MAX_STREAM_SUBSCRIPTIONS}")
+        if set(symbols) - STREAM_SYMBOL_UNIVERSE:
+            raise AdapterRefused(
+                "SCOPE_VIOLATION",
+                f"adapter symbols {sorted(set(symbols) - STREAM_SYMBOL_UNIVERSE)} "
+                "outside the signed AUTH-A-RT stream universe")
         if feed != _BATCH1_FEED:
             raise AdapterRefused(
                 "SCOPE_VIOLATION",
-                f"adapter feed {feed!r} violates the Batch-1 IEX-only scope")
+                f"adapter feed {feed!r} violates the signed IEX-only scope")
         if set(symbols) - set(authorization.symbols):
             raise AdapterRefused(
                 "SCOPE_VIOLATION",
@@ -277,6 +296,21 @@ class AlpacaDataStreamAdapter:
         self._closed = True
         if self._sdk is not None:
             self._sdk.close()
+
+    def diagnostics(self) -> dict[str, Any]:
+        """D2 observability (2026-12-09): frame depths at this adapter's
+        boundaries — the heartbeat shows WHERE frames sit instead of a
+        bare SUBSCRIBED while data silently starves."""
+        sdk_depth: int | None = None
+        if self._sdk is not None:
+            pending = getattr(self._sdk, "pending_frames", None)
+            if callable(pending):
+                sdk_depth = int(pending())
+        return {
+            "sdk_queue_depth": sdk_depth,
+            "adapter_raw_pending": len(self._raw),
+            "adapter_out_pending": len(self._out),
+        }
 
     # -- internals ---------------------------------------------------------------
 

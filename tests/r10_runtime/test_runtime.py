@@ -211,6 +211,123 @@ def test_stream_blocked_env_keeps_sources_running(tmp_path, monkeypatch) -> None
     assert report.source_results["fed_press"] == "OK"   # REST keeps running
 
 
+# ---- D2 observability: the heartbeat must carry the stream's insides ----
+
+def test_heartbeat_carries_stream_diagnostics(tmp_path, monkeypatch) -> None:
+    """2026-12-09 D2: SUBSCRIBED + zero bars was invisible in-process.
+    The heartbeat now carries frame/persist counters, queue depths,
+    reconnects, freshness and the session-aware health verdict."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    open_utc = cal.session(DAY1).open_utc()
+    clock = _Clock(open_utc + dt.timedelta(minutes=3))
+    runtime = _make_runtime(
+        root, clock,
+        frames=[_conn_frame(), _bar_frame("SPY", open_utc)])
+    runtime.tick()
+    beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
+        encoding="utf-8"))
+    diag = beat["modules"]["stream_diagnostics"]
+    assert diag["frames_received"] >= 1          # the market bar frame
+    assert diag["control_messages"] >= 2         # connection + subscribed
+    assert diag["bars_ingested"] >= 1
+    assert diag["bars_persisted_cumulative"] >= 1
+    assert diag["last_bar_persist_at"] is not None
+    assert diag["transport_state"] == "SUBSCRIBED"
+    assert diag["last_frame_at"] is not None
+    assert diag["reconnects"] == 0
+    assert diag["health"]["label"] == "HEALTHY"
+
+
+def test_heartbeat_flags_zero_bars_in_session_beyond_grace(
+        tmp_path, monkeypatch) -> None:
+    """The exact 12-09 D2 signature must now be LOUD in the heartbeat:
+    subscribed, in-session beyond the open grace, zero bars delivered —
+    NO_BARS_SINCE_OPEN, never a bare SUBSCRIBED."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    open_utc = cal.session(DAY1).open_utc()
+    clock = _Clock(open_utc + dt.timedelta(minutes=10))
+    runtime = _make_runtime(root, clock, frames=[_conn_frame()])
+    runtime.tick()
+    beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
+        encoding="utf-8"))
+    diag = beat["modules"]["stream_diagnostics"]
+    assert diag["health"]["label"] == "NO_BARS_SINCE_OPEN"
+    assert "NO_FRAMES" in diag["health"]["detail"]
+    # the state label alone must not be the only story the operator gets
+    assert diag["bars_ingested"] == 0
+
+
+def test_heartbeat_outside_session_reports_expected_quiet(
+        tmp_path, monkeypatch) -> None:
+    """A quiet subscription outside the session window is normal — the
+    health verdict must distinguish it from an outage (no false alarms
+    on calendar-driven transitions)."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    session = cal.session(DAY1)
+    clock = _Clock(session.open_utc() - dt.timedelta(minutes=5))
+    runtime = _make_runtime(root, clock, frames=[])
+    runtime.tick()
+    beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
+        encoding="utf-8"))
+    diag = beat["modules"]["stream_diagnostics"]
+    assert diag["health"]["label"] == "EXPECTED_QUIET"
+
+
+# ---- §6 macro structured facts (BLS/BEA, 2026-12-09 batch) ----
+
+def test_macro_docs_persist_per_series(tmp_path, monkeypatch) -> None:
+    """One macro fetch carries MANY series (BLS: 4 bundles; BEA: 6
+    tables) — the runtime must keep the latest doc of EACH (keyed by
+    series label), not just the last, and the map must survive
+    restarts. These items ride the fetch_items override path (the same
+    executor/convert/passthrough machinery the real fetchers feed)."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    authorizations = _authorizations()
+    authorizations["bls_bd"] = _authz("bls_bd", "api.bls.gov",
+                                      "/public/api/v1/")
+    authorizations["bea_api"] = _authz("bea_api", "apps.bea.gov",
+                                       "/api/data")
+    runtime = _make_runtime(
+        root, clock, authorizations=authorizations,
+        fetch_items={
+            "fed_press": [FED_ITEM], "gdelt_doc": [GDELT_ITEM],
+            "bls_bd": [
+                {"series_id": "CUUR0000SA0",
+                 "rows": [{"year": "2026", "period": "M11",
+                           "value": "322.548"}]},
+                {"series_id": "CES0000000001",
+                 "rows": [{"year": "2026", "period": "M11",
+                           "value": "156200"}]},
+            ],
+            "bea_api": [
+                {"table_name": "T10105", "series_label": "nominal_gdp",
+                 "rows": [{"TimePeriod": "2026Q3", "DataValue": "30000"}],
+                 "vintage": "CURRENT_VINTAGE"},
+                {"table_name": "T20100",
+                 "series_label": "personal_income_and_saving_rate",
+                 "rows": [{"TimePeriod": "2026Q3", "DataValue": "4.1"}],
+                 "vintage": "CURRENT_VINTAGE"},
+            ],
+        })
+    runtime.tick()
+    macro_path = root.resolve("runtime/macro_latest.json")
+    macro = json.loads(macro_path.read_text(encoding="utf-8"))
+    assert set(macro["bls_bd"]) == {"CUUR0000SA0", "CES0000000001"}
+    assert set(macro["bea_api"]) == {"nominal_gdp",
+                                     "personal_income_and_saving_rate"}
+    assert macro["bls_bd"]["CUUR0000SA0"]["rows"][0]["value"] == "322.548"
+    assert macro["bea_api"]["nominal_gdp"]["vintage"] == "CURRENT_VINTAGE"
+    # survives a restart (new runtime instance, same root)
+    runtime2 = _make_runtime(root, clock, authorizations=authorizations)
+    assert runtime2._macro_docs["bea_api"]["nominal_gdp"][
+        "table_name"] == "T10105"
+
+
 def test_source_auth_expiry_stops_only_that_source(tmp_path, monkeypatch) -> None:
     root = _root(tmp_path, monkeypatch)
     cal = _calendar()

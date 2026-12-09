@@ -238,6 +238,53 @@ def test_bridge_handlers_are_coroutine_functions(monkeypatch) -> None:
     assert inspect.iscoroutinefunction(fake.updated_handler)
 
 
+def _msgpack_stamp(minute: dt.datetime) -> Any:
+    """The vendor timestamp ext the way the REAL transport decodes it."""
+    import msgpack
+
+    return msgpack.Timestamp(
+        seconds=int(minute.timestamp()), nanoseconds=0)
+
+
+def test_bridge_normalizes_msgpack_timestamp_frames(monkeypatch) -> None:
+    """Found live 2026-12-09 (D2 silent starvation root cause): the
+    alpaca-py 0.45.0 msgpack transport decodes the vendor ``t`` ext into a
+    ``msgpack.Timestamp`` OBJECT — not a pandas Timestamp, not an
+    RFC-3339 string. ``str()`` of it ("Timestamp(seconds=...)") defeated
+    every downstream parse: the 12-08 acceptance logged latency -1.0 for
+    all 30 real bars, and the resident collector refused every real frame
+    as malformed — SUBSCRIBED + zero bars + zero errors, for hours. The
+    bridge must convert the vendor timestamp ext to an AWARE UTC ISO
+    string (msgpack timestamps are UTC by protocol)."""
+    bridge, fake = _bridge(monkeypatch)
+    bridge.subscribe_bars(None, "SPY", "iex")
+    bridge.next_frame()   # lifecycle frame
+    minute = BASE + dt.timedelta(minutes=78)   # 15:48:00Z, after close
+    fake.deliver_bar({"T": "b", "S": "SPY", "t": _msgpack_stamp(minute),
+                      "o": 600.0, "h": 600.5, "l": 599.7,
+                      "c": 600.2, "v": 12500})
+    bar = bridge.next_frame()
+    assert bar["kind"] == "bar"
+    assert bar["t"] == "2026-12-08T15:48:00+00:00"
+
+
+def test_bridge_normalizes_naive_datetime_frames(monkeypatch) -> None:
+    """Defense in depth: some decode paths yield a NAIVE datetime (UTC
+    values, no tzinfo) — e.g. ``msgpack.Timestamp.to_datetime()``. The
+    bridge attaches UTC (the protocol's only meaning) instead of letting
+    the naive value defeat the collector's fail-closed gate."""
+    bridge, fake = _bridge(monkeypatch)
+    bridge.subscribe_bars(None, "SPY", "iex")
+    bridge.next_frame()   # lifecycle frame
+    fake.deliver_bar({"T": "b", "S": "SPY",
+                      "t": dt.datetime(2026, 12, 8, 15, 48),
+                      "o": 600.0, "h": 600.5, "l": 599.7,
+                      "c": 600.2, "v": 12500})
+    bar = bridge.next_frame()
+    assert bar["kind"] == "bar"
+    assert bar["t"] == "2026-12-08T15:48:00+00:00"
+
+
 def test_bridge_normalizes_pandas_timestamp_frames(monkeypatch) -> None:
     """Found by the first LIVE probe (2026-12-08): the real SDK delivers
     ``t`` as a pandas Timestamp — the bridge normalizes it to a UTC ISO
@@ -533,4 +580,88 @@ def test_adapter_end_to_end_with_bridge(tmp_path, monkeypatch) -> None:
     assert monitor["revisions"] == 1
     slots = {(b.asset_id, b.ts_event_utc) for b in store.load_all()}
     assert len(slots) == 2   # correction revised SPY 14:30, no phantom slot
+    bridge.close()
+
+
+def test_adapter_end_to_end_with_msgpack_decoded_frames(
+        tmp_path, monkeypatch) -> None:
+    """D2 reproduction, end to end: the frame shape the REAL vendor
+    actually delivers (msgpack ext decode) must reach the admission store.
+    The 12-08/12-09 resident runs silently refused every one of these —
+    zero bars persisted through open+60min while the state machine sat in
+    SUBSCRIBED with no recorded failure."""
+    import msgpack   # noqa: F401 — proves the ext type is importable here
+
+    root = _state_root(tmp_path, monkeypatch)
+    bridge, fake = _bridge(monkeypatch)
+    received_at = BASE + dt.timedelta(minutes=2)  # honest receipt: after minute close
+    adapter = AlpacaDataStreamAdapter(
+        _auth(), state_root=root,
+        sdk_stream_factory=lambda: bridge, _now=lambda: received_at)
+    adapter.subscribe(("SPY", "QQQ"), "iex")
+    fake.deliver_bar({"T": "b", "S": "SPY", "t": _msgpack_stamp(BASE),
+                      "o": 600.0, "h": 600.5, "l": 599.7,
+                      "c": 600.2, "v": 12500})
+    fake.deliver_bar({"T": "b", "S": "QQQ", "t": _msgpack_stamp(BASE),
+                      "o": 500.0, "h": 500.4, "l": 499.8,
+                      "c": 500.1, "v": 9000})
+
+    store = MinuteBarStore()
+    collector = StreamCollector(store, root, symbols=("SPY", "QQQ"))
+    kinds: list[str] = []
+    while True:
+        message = adapter.poll()
+        if message is None:
+            break
+        kinds.append(message.kind)
+        collector.handle(message)
+    monitor = collector.monitor.snapshot()
+    assert monitor["malformed_refused"] == 0, (
+        "a REAL vendor-shaped frame must never be refused as malformed")
+    assert monitor["bars_ingested"] == 2
+    slots = {(b.asset_id, b.ts_event_utc) for b in store.load_all()}
+    assert slots == {("SPY", BASE), ("QQQ", BASE)}
+    bridge.close()
+
+
+def test_bridge_pending_frames_reports_queue_depth(monkeypatch) -> None:
+    """D2 observability: the heartbeat must see the bridge queue — a
+    backlog growing while the pump starves (or an always-empty queue
+    while the vendor is mute) is the boundary evidence that separates a
+    transport problem from a drain problem."""
+    bridge, fake = _bridge(monkeypatch)
+    bridge.subscribe_bars(None, "SPY", "iex")
+    bridge.next_frame()   # lifecycle frame
+    assert bridge.pending_frames() == 0
+    fake.deliver_bar(_raw_bar())
+    fake.deliver_bar(_raw_bar("QQQ"))
+    assert bridge.pending_frames() == 2
+    bridge.next_frame()
+    assert bridge.pending_frames() == 1
+
+
+def test_adapter_diagnostics_reports_boundary_depths(
+        tmp_path, monkeypatch) -> None:
+    """D2 observability: the adapter exposes its own pending depths so
+    the runtime heartbeat can show WHERE frames sit (bridge queue vs
+    raw pending vs undelivered out-queue)."""
+    root = _state_root(tmp_path, monkeypatch)
+    bridge, fake = _bridge(monkeypatch)
+    adapter = AlpacaDataStreamAdapter(
+        _auth(), state_root=root,
+        sdk_stream_factory=lambda: bridge, _now=lambda: BASE)
+    adapter.subscribe(("SPY",), "iex")
+    bridge.next_frame()   # drain the bridge's lifecycle (connection) frame
+    fake.deliver_bar(_raw_bar())
+    fake.deliver_bar(_raw_bar())
+    diag = adapter.diagnostics()
+    assert diag["sdk_queue_depth"] == 2
+    assert diag["adapter_raw_pending"] == 0
+    assert diag["adapter_out_pending"] == 1   # the subscribed status frame
+    adapter.poll()   # surfaces the status; bridge queue untouched
+    assert adapter.diagnostics()["adapter_out_pending"] == 0
+    adapter.poll()   # now drains the sdk → raw → out → pops one bar
+    diag = adapter.diagnostics()
+    assert diag["sdk_queue_depth"] == 0
+    assert diag["adapter_out_pending"] == 1   # the second bar, undelivered
     bridge.close()

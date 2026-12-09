@@ -120,6 +120,22 @@ def test_guard_revalidates_on_cadence() -> None:
     assert inner.closed is False              # guard refuses; closer is the session
 
 
+# ---- diagnostics passthrough (D2 observability, 2026-12-09) ----
+
+def test_guard_diagnostics_passthrough() -> None:
+    inner = _FakeTransport(poll=_msg())
+    inner.diagnostics = lambda: {"adapter_out_pending": 3}   # type: ignore[attr-defined]
+    guard = AuthorizationGuardTransport(inner, _auth())
+    assert guard.diagnostics() == {"adapter_out_pending": 3}
+
+
+def test_guard_diagnostics_absent_inner_degrades_to_empty() -> None:
+    """Offline fakes (and any transport without the surface) must not
+    break the heartbeat — diagnostics degrade to an empty mapping."""
+    guard = AuthorizationGuardTransport(_FakeTransport(poll=_msg()), _auth())
+    assert guard.diagnostics() == {}
+
+
 def test_guard_revocation_mid_session() -> None:
     clock = _Clock(BASE)
     auth = _auth()

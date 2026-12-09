@@ -42,6 +42,7 @@ from apps.market_gateway.alpaca_stream_adapter import (
 )
 from apps.market_gateway.collection_session import parse_authorization_record
 from apps.market_gateway.stream_sdk_lock import SDKLockError, verify_sdk_lock
+from trading_lab.data.dev_root import DevRootError, require_sandbox_root
 
 __all__ = ["AcceptanceReport", "run_acceptance"]
 
@@ -172,6 +173,19 @@ def run_acceptance(
 
     # ---- the walk ----
     if wiring is not None or dry_run:
+        # D1 (2026-12-09): simulated sessions with injected clocks refuse
+        # the dev-tree default state root BEFORE any write — the 12-08
+        # walk corrupted the real coverage/checkpoint state exactly this
+        # way. Refusal does NOT write evidence into the refused root.
+        try:
+            require_sandbox_root(
+                state_root,
+                context="the offline wiring walk (injected-clock "
+                        "simulated sessions)")
+        except DevRootError as exc:
+            return AcceptanceReport(
+                status="BLOCKED_ENV", window_minutes=window,
+                blocked_items=(str(exc),), notes=tuple(notes))
         walk = (wiring.walk(minutes=window, state_root=state_root, now=now)
                 if wiring is not None else {})
         bars = {k: len(v) for k, v in (walk.get("bars") or {}).items()}

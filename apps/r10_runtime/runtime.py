@@ -41,6 +41,7 @@ from apps.info_gateway.fed_executor import should_poll
 from apps.info_gateway.real_http import HttpGate
 from apps.info_gateway.transmission_scope import TRANSMISSION_SCOPES
 from apps.r10_runtime.assessment_io import assessment_payload
+from apps.r10_runtime.stream_diagnostics import collect_stream_diagnostics
 from apps.info_gateway.source_executor import build_executors
 from apps.market_gateway.alpaca_stream_adapter import (
     AdapterAuthorization,
@@ -54,19 +55,23 @@ from apps.market_gateway.minute_backfill import (
     MinuteBackfillClient,
 )
 from apps.market_gateway.stream_collector import StreamCollector
+from apps.market_gateway.stream_health import classify_stream_health
 from apps.market_gateway.stream_session_runner import SessionRunner
 from apps.market_gateway.stream_transport import ReconnectingStream, StreamConfig
 from src.trading_lab.intel.market_state_view import build_market_state_view
 from src.trading_lab.intel.sim_llm import SimLLM
 from src.trading_lab.intel.synthesis import run_unified_synthesis
 from trading_lab.data.bars_r10 import MinuteBarStore, canonical_interval
+from trading_lab.data.calendar import CalendarError
 from trading_lab.data.dev_root import DevStateRoot
 from trading_lab.data.event_store import EventStore
 from trading_lab.data.events_r10 import EventCategory, InfoSourceActivation
 
 __all__ = ["R10Runtime", "RuntimeTickReport"]
 
-_SYMBOLS = ("SPY", "QQQ")
+#: symbol scope when NO stream authorization is bound (BLOCKED_ENV path);
+#: with a signed record the runtime subscribes exactly the record's scope
+_DEFAULT_SYMBOLS = ("SPY", "QQQ")
 _ALL_CATEGORIES = tuple(c.value for c in EventCategory)
 # directive §6 (2026-12-09 + operator ruling): LLM transmission scope is
 # FIELD-LEVEL per source (apps/info_gateway/transmission_scope.py) —
@@ -87,6 +92,11 @@ _POLL_CADENCE_S: dict[str, float] = {
     "gdelt_doc": 20 * 60.0,
     "edgar": 10 * 60.0,
     "edgar_xbrl": 24 * 3600.0,
+    # 2026-12-09 batch §6: macro series poll at their release-cycle
+    # cadence — BLS monthly/6-weekly releases, BEA monthly/quarterly;
+    # sub-cadence polling is meaningless wire spend
+    "bls_bd": 12 * 3600.0,
+    "bea_api": 24 * 3600.0,
 }
 # §6 综合研判 windows (2026-12-09 operator ruling): a real fused analysis
 # must not depend on a Fed monetary event happening to fire — licensed
@@ -160,7 +170,17 @@ class R10Runtime:
         self._stream_inner_factory: Callable[[], Any] | None = None
         self._stream_rebuild_after: dt.datetime | None = None
         self._persisted_bar_keys: set[tuple[str, str]] = set()
+        # D2 observability state (2026-12-09): market frames delivered to
+        # the pump, cumulative bar persistence, and the last health verdict
+        self._market_frames = 0
+        self._bars_persisted_cumulative = 0
+        self._last_bar_persist_at: dt.datetime | None = None
+        self._last_health: Any = None
         self._last_source_poll: dict[str, str] = {}
+        # §6 macro structured facts (BLS/BEA, 2026-12-09 batch): keyed by
+        # series label per source — one fetch carries MANY series and the
+        # view needs the latest value of EACH, not just the last doc
+        self._macro_docs: dict[str, dict[str, Any]] = {}
         self._latest_fundamentals: Any = None
         self._assessment: Any = None
         self._fired_windows: set[str] = set()
@@ -168,6 +188,7 @@ class R10Runtime:
         self._load_analysis_state()
         self._load_assessment()
         self._load_fundamentals()
+        self._load_macro_docs()
         self._load_poll_state()
 
         # emergency stop is durable: STOP_ALL disables FUTURE instances
@@ -197,6 +218,11 @@ class R10Runtime:
             activations=_derive_store_activations(source_authorizations))
 
         # ---- A: stream module (real chain or BLOCKED_ENV) ----
+        # symbol scope: exactly the signed record's scope (Batch-2
+        # activation, 2026-12-09: the runtime subscribes what the
+        # operator signed — never a code-side symbol list)
+        self._symbols = tuple(stream_authorization.symbols) \
+            if stream_authorization is not None else _DEFAULT_SYMBOLS
         self._stream_blocked: str | None = None
         creds_ok = all(os.environ.get(name) for name in credentials_env)
         if stream_transport_factory is not None and \
@@ -217,7 +243,9 @@ class R10Runtime:
             def factory() -> Any:
                 return AlpacaDataStreamAdapter(
                     stream_authorization, self._state_root,
-                    sdk_stream_factory=sdk_factory)
+                    sdk_stream_factory=sdk_factory,
+                    symbols=self._symbols,
+                    feed=str(stream_authorization.feed))
 
             self._build_stream_module(stream_authorization, factory)
         else:
@@ -336,7 +364,10 @@ class R10Runtime:
                             edgar_cik: str | None) -> None:
         """Bind the REAL HttpGate fetchers to every authorized source
         without an offline override (review fix 3: the runtime never
-        reports OK for a stub fetch)."""
+        reports OK for a stub fetch). Construction failures (e.g. the
+        BEA key absent in unattended environments) leave the executor
+        NO_FETCHER_WIRED — a refusal that spends no budget — instead of
+        killing the runtime."""
         gate = HttpGate({
             auth.interface_host: (auth.interface_path_prefix,)
             for auth in authorizations.values()})
@@ -345,14 +376,26 @@ class R10Runtime:
             make_fed_press_fetcher,
             make_gdelt_doc_fetcher,
         )
+        from apps.info_gateway.bls_fetcher import make_bls_fetcher
+        from apps.info_gateway.bea_fetcher import (
+            make_bea_composite_fetcher)
+
+        _BLS_SERIES = ("CUUR0000SA0", "CES0000000001", "LNS14000000",
+                       "CES0500000003")   # CPI, payrolls, unemployment,
+        # hourly earnings — the pool pinned by the BLS authorization record
         makers: dict[str, Callable[..., Any]] = {
             "fed_press": make_fed_press_fetcher,
             "gdelt_doc": make_gdelt_doc_fetcher,
+            "bls_bd": lambda gate_, auth_: make_bls_fetcher(
+                gate_, authorization=auth_, series_ids=_BLS_SERIES),
+            "bea_api": lambda gate_, auth_: make_bea_composite_fetcher(
+                gate_, authorization=auth_),
         }
         if edgar_cik:
             makers["edgar"] = lambda gate_, auth_: (
                 make_edgar_submissions_fetcher(gate_, authorization=auth_,
                                                cik=edgar_cik))
+        wire_failures: dict[str, str] = {}
         for source_id, make in makers.items():
             if source_id in overrides:
                 continue
@@ -361,8 +404,19 @@ class R10Runtime:
             if auth is None or executor is None or \
                     not hasattr(executor, "_fetch"):
                 continue
-            executor._fetch = self._capturing_fetch(
-                source_id, make(gate, authorization=auth))
+            try:
+                fetcher = make(gate, authorization=auth)
+            except Exception as exc:
+                # construction-time refusal (missing key, interface
+                # mismatch): the executor stays _no_fetcher and refuses
+                # BEFORE any budget consumption
+                wire_failures[source_id] = str(exc)
+                continue
+            executor._fetch = self._capturing_fetch(source_id, fetcher)
+        if wire_failures:
+            self._last_error = "FETCHER_WIRE_DECLINED: " + "; ".join(
+                f"{sid}: {detail}" for sid, detail in wire_failures.items())
+            self._fetcher_wire_failures = wire_failures
 
     def _build_real_llm(self, activation_path: Path,
                         state_dir: Path | None) -> tuple[Any, str]:
@@ -393,13 +447,22 @@ class R10Runtime:
         self._stream_authorization = authorization
         self._stream_inner_factory = transport_factory
         store = MinuteBarStore()
-        collector = StreamCollector(store, self._state_root, symbols=_SYMBOLS)
+        collector = StreamCollector(store, self._state_root,
+                                    symbols=self._symbols)
         collector.restore_checkpoint()
+
+        def _pump_with_count(message: Any) -> None:
+            # D2 observability: market frames (bar/correction only — the
+            # session machine never pumps control frames) counted at the
+            # boundary where the collector admits them
+            self._market_frames += 1
+            collector.handle(message)
+
         guard_factory = lambda: AuthorizationGuardTransport(   # noqa: E731
             transport_factory(), authorization)
         stream = ReconnectingStream(
-            StreamConfig(symbols=_SYMBOLS), guard_factory,
-            clock=self._clock, sleep=self._sleep, pump=collector.handle)
+            StreamConfig(symbols=self._symbols), guard_factory,
+            clock=self._clock, sleep=self._sleep, pump=_pump_with_count)
 
         from apps.market_gateway.minute_backfill import MinuteBackfillClient
 
@@ -426,7 +489,7 @@ class R10Runtime:
         self._stream = stream
         self._runner = SessionRunner(
             self._calendar, lambda: _Handle(), collector, backfill,
-            self._state_root, clock=self._clock, symbols=_SYMBOLS)
+            self._state_root, clock=self._clock, symbols=self._symbols)
 
     # -- the tick --------------------------------------------------------------
 
@@ -484,6 +547,10 @@ class R10Runtime:
                 stream_events = 0
                 stream_state = f"ERROR:{type(exc).__name__}"
                 self._last_error = f"stream: {exc}"
+            try:
+                self._classify_health(phase, now)
+            except Exception as exc:
+                self._last_error = f"stream_health: {exc}"
             try:
                 self._persist_new_bars()
             except Exception as exc:
@@ -565,6 +632,31 @@ class R10Runtime:
             return f"{self._stream.state.value} (last failure: {failure[:140]})"
         return str(self._stream.state.value)
 
+    # -- D2 data-health classification (2026-12-09) ----------------------------
+
+    def _session_open_utc(self, now: dt.datetime) -> dt.datetime | None:
+        try:
+            session = self._calendar.session(
+                now.astimezone(dt.timezone.utc).date())
+            return session.open_utc()
+        except (CalendarError, AttributeError):
+            return None
+
+    def _classify_health(self, phase: str, now: dt.datetime) -> None:
+        if self._stream is None:
+            self._last_health = None
+            return
+        bars = self._collector.monitor.bars_ingested \
+            if self._collector is not None else 0
+        self._last_health = classify_stream_health(
+            transport_state=self._stream.state.value,
+            session_phase=phase,
+            session_open_utc=self._session_open_utc(now),
+            now=now,
+            last_frame_at=self._stream.stats.last_message_at,
+            frames_received=self._market_frames,
+            bars_ingested=bars)
+
     def _load_poll_state(self) -> None:
         path = self._state_root.resolve("runtime/poll_state.json")
         if not path.exists():
@@ -631,6 +723,9 @@ class R10Runtime:
                         "quality": str(getattr(bar, "quality", "GOOD")),
                     }, sort_keys=True) + "\n")
                     written += 1
+        if written:
+            self._bars_persisted_cumulative += written
+            self._last_bar_persist_at = self._clock()
         return written
 
     def _load_analysis_state(self) -> None:
@@ -707,6 +802,29 @@ class R10Runtime:
         except (OSError, ValueError, json.JSONDecodeError):
             pass
 
+    # -- §6 macro structured facts (BLS/BEA) ------------------------------------
+
+    def _save_macro_docs(self) -> None:
+        """The latest macro-facts doc per (source, series label) persists
+        so the dashboard's BLS/BEA block survives restarts."""
+        path = self._state_root.resolve("runtime/macro_latest.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(self._macro_docs, sort_keys=True,
+                                  default=str), encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _load_macro_docs(self) -> None:
+        path = self._state_root.resolve("runtime/macro_latest.json")
+        if not path.exists():
+            return
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                self._macro_docs = payload
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+
     def _poll_sources(self, now: dt.datetime) -> dict[str, str]:
         results: dict[str, str] = {}
         for source_id, executor in self._executors.items():
@@ -750,11 +868,22 @@ class R10Runtime:
             fundamentals_docs = 0
             for event in result.events:
                 if not hasattr(event, "event_id"):
-                    # a structured-facts document (edgar_xbrl) is not a
-                    # MarketEvent — kept for the fundamentals analysis
-                    # layer, never forced into the event store
-                    self._latest_fundamentals = event
-                    self._save_fundamentals(event)
+                    # a structured-facts document (edgar_xbrl / BLS / BEA)
+                    # is not a MarketEvent — kept for the fundamentals
+                    # analysis layer, never forced into the event store
+                    label = str(getattr(event, "series_label", "") or
+                                getattr(event, "series_id", "") or
+                                getattr(event, "table_name", "") or "")
+                    if getattr(event, "source_id", "") in ("bls_bd",
+                                                           "bea_api") \
+                            and label:
+                        per_source = self._macro_docs.setdefault(
+                            str(event.source_id), {})
+                        per_source[label] = dict(event)
+                        self._save_macro_docs()
+                    else:
+                        self._latest_fundamentals = event
+                        self._save_fundamentals(event)
                     fundamentals_docs += 1
                     continue
                 ingest = self._store.append(event)
@@ -816,7 +945,7 @@ class R10Runtime:
                 events=fresh,
                 bar_store=self._collector.store
                 if self._collector is not None else MinuteBarStore(),
-                llm=self._llm, asof_utc=now, symbols=_SYMBOLS,
+                llm=self._llm, asof_utc=now, symbols=self._symbols,
                 llm_licensed_sources=_LLM_LICENSED_SOURCES)
         except Exception as exc:
             # honest refusal (e.g. REPLY_UNPARSABLE) + refusal COOLDOWN
@@ -907,6 +1036,24 @@ class R10Runtime:
                 },
             },
         }
+        # D2 observability (2026-12-09): the stream's insides on disk —
+        # frame/persist counters, queue depths, freshness and the
+        # session-aware health verdict, so SUBSCRIBED-but-starving can
+        # never again be invisible in-process
+        if self._stream is not None and self._collector is not None \
+                and self._last_health is not None:
+            try:
+                beat["modules"]["stream_diagnostics"] = \
+                    collect_stream_diagnostics(
+                        stream=self._stream, collector=self._collector,
+                        now=self._clock(),
+                        market_frames_received=self._market_frames,
+                        bars_persisted_cumulative=self._bars_persisted_cumulative,
+                        last_bar_persist_at=self._last_bar_persist_at,
+                        health=self._last_health)
+            except Exception as exc:
+                beat["modules"]["stream_diagnostics"] = {
+                    "error": f"diagnostics_unavailable: {exc}"}
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(beat, sort_keys=True, indent=2),
                        encoding="utf-8")

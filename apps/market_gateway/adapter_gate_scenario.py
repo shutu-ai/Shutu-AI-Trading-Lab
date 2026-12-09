@@ -27,7 +27,7 @@ from apps.market_gateway.stream_sdk_lock import verify_sdk_lock
 from apps.market_gateway.stream_session_runner import SessionRunner
 from apps.market_gateway.stream_transport import ReconnectingStream, StreamConfig
 from trading_lab.data.bars_r10 import MinuteBarStore
-from trading_lab.data.dev_root import DevStateRoot
+from trading_lab.data.dev_root import DevStateRoot, require_sandbox_root
 from trading_lab.data.historical_calendar import CalendarSupply, VersionedMarketCalendar
 
 UTC = dt.timezone.utc
@@ -138,6 +138,10 @@ def _connection_frame() -> dict[str, Any]:
 
 def run_adapter_gate(state_root: DevStateRoot) -> dict[str, Any]:
     """Two adapter-in-loop sessions + the refusal matrix, all offline."""
+    # D1 (2026-12-09): injected-clock simulated sessions refuse the real
+    # state root before any write (the 12-08 corruption path).
+    require_sandbox_root(state_root,
+                         context="run_adapter_gate (simulated sessions)")
     calendar = VersionedMarketCalendar.from_supply(build_supply())
     session1 = calendar.session(DAY1)
     session2 = calendar.session(DAY2)

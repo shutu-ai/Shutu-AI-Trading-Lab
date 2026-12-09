@@ -10,6 +10,7 @@ enter a history view.
 from __future__ import annotations
 
 import datetime as dt
+import json
 from decimal import Decimal
 from pathlib import Path
 
@@ -175,6 +176,47 @@ def test_corrupt_checkpoint_refuses(state_root: DevStateRoot) -> None:
     collector = StreamCollector(store, state_root, symbols=("SPY", "QQQ"))
     with pytest.raises(CheckpointError, match="CHECKPOINT_CORRUPT"):
         collector.restore_checkpoint()
+
+
+def test_future_watermark_refused_fail_closed(state_root: DevStateRoot) -> None:
+    """D3 (2026-12-09): the 12-08 acceptance walk wrote SIMULATED session
+    watermarks into the real state root — a checkpoint claiming minutes
+    that had not yet happened. Restore must refuse any watermark further
+    ahead of wall-clock than the declared skew tolerance (a real closed
+    minute always carries delivery delay; a future stamp is contamination,
+    and restoring it would fake freshness and re-persist the lie)."""
+    checkpoint = state_root.resolve("stream/checkpoint.json")
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint.write_text(json.dumps({
+        "schema": "r10_stream_checkpoint_v1",
+        "updated_at": "2026-12-08T12:40:51+00:00",
+        "watermarks": {"SPY": "2026-12-09T14:36:00+00:00"},
+    }, sort_keys=True), encoding="utf-8")
+    store = MinuteBarStore()
+    collector = StreamCollector(store, state_root, symbols=("SPY", "QQQ"))
+    with pytest.raises(CheckpointError, match="FUTURE_WATERMARK"):
+        collector.restore_checkpoint(now=dt.datetime(2026, 12, 9, 14, 30,
+                                                     tzinfo=dt.timezone.utc))
+
+
+def test_future_watermark_within_skew_tolerance_accepted(
+        state_root: DevStateRoot) -> None:
+    """A watermark a couple of seconds ahead of wall-clock is ordinary
+    clock skew between writer and reader — only ABNORMAL future stamps
+    are refused."""
+    checkpoint = state_root.resolve("stream/checkpoint.json")
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint.write_text(json.dumps({
+        "schema": "r10_stream_checkpoint_v1",
+        "updated_at": "2026-12-09T14:31:00+00:00",
+        "watermarks": {"SPY": "2026-12-09T14:31:30+00:00"},
+    }, sort_keys=True), encoding="utf-8")
+    store = MinuteBarStore()
+    collector = StreamCollector(store, state_root, symbols=("SPY", "QQQ"))
+    watermarks = collector.restore_checkpoint(
+        now=dt.datetime(2026, 12, 9, 14, 31, 28, tzinfo=dt.timezone.utc))
+    assert watermarks["SPY"] == dt.datetime(2026, 12, 9, 14, 31, 30,
+                                            tzinfo=dt.timezone.utc)
 
 
 def test_absent_checkpoint_is_clean_start(state_root: DevStateRoot) -> None:
