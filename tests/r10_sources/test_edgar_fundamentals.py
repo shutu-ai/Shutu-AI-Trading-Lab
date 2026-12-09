@@ -11,6 +11,7 @@ import pytest
 
 from apps.info_gateway.edgar_fundamentals import (
     extract_fundamentals,
+    extract_fundamentals_history,
     make_companyfacts_fetcher,
     resolve_cik,
 )
@@ -131,3 +132,30 @@ def test_companyfacts_fetcher_refuses_wrong_interface() -> None:
                 "valid_until": "2027-03-09T00:00:00Z",
                 "daily_cap": 100}),
             cik=1045810)
+
+
+# ---- 2026-12-09 ruling §3: multi-period history (同比 YoY input) ----
+
+def test_extract_fundamentals_history_periods_desc_with_restatement_dedup() -> None:
+    doc = _facts_doc()
+    rev = doc["facts"]["us-GAAP"][
+        "RevenueFromContractWithCustomerExcludingAssessedTax"]["units"]["USD"]
+    rev[0]["filed"] = "2025-02-26"
+    rev.append({"val": 45180, "end": "2024-01-28", "fy": 2024, "fp": "FY",
+                "form": "10-K", "filed": "2024-02-21"})
+    # a restated FY2026 row (same fiscal end, LATER filed date wins)
+    rev.append({"val": 999999, "end": "2026-01-26", "fy": 2026, "fp": "FY",
+                "form": "10-K", "filed": "2026-06-20"})
+    hist = extract_fundamentals_history(doc, periods=3)
+    rows = hist["metrics"]["revenue"]
+    assert [r["end"] for r in rows] == [
+        "2026-01-26", "2025-01-26", "2024-01-28"]      # fiscal ends, desc
+    assert rows[0]["value"] == 999999                  # later-filed restatement
+    assert rows[1]["value"] == 60922
+    assert rows[2]["value"] == 45180
+    # single-period metrics still carry their one row
+    assert [r["end"] for r in hist["metrics"]["net_income"]] == ["2026-01-26"]
+    # derived ratios exist per aligned period (not just the latest)
+    assert hist["metrics"]["net_margin"][0]["end"] == "2026-01-26"
+    # latest-only view unchanged by the history addition
+    assert extract_fundamentals(doc)["metrics"]["revenue"]["value"] == 999999
