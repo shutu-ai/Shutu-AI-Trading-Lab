@@ -133,8 +133,10 @@ class R10Runtime:
         self._stream_authorization: AdapterAuthorization | None = None
         self._stream_inner_factory: Callable[[], Any] | None = None
         self._stream_rebuild_after: dt.datetime | None = None
+        self._persisted_bar_keys: set[tuple[str, str]] = set()
         self._assessment: Any = None
         self._last_error: str | None = None
+        self._load_analysis_state()
 
         # emergency stop is durable: STOP_ALL disables FUTURE instances
         self._emergency_active = \
@@ -362,6 +364,10 @@ class R10Runtime:
                 stream_events = 0
                 stream_state = f"ERROR:{type(exc).__name__}"
                 self._last_error = f"stream: {exc}"
+            try:
+                self._persist_new_bars()
+            except Exception as exc:
+                self._last_error = f"bar_persist: {exc}"
         else:
             stream_state = self._stream_blocked or "OFF"
 
@@ -438,6 +444,75 @@ class R10Runtime:
             return f"{self._stream.state.value} (last failure: {failure[:140]})"
         return str(self._stream.state.value)
 
+    def _persist_new_bars(self) -> int:
+        """Append newly-collected REAL OHLCV bars to
+        ``stream/bars/<date>.jsonl`` (2026-12-09 directive §2: checkpoint
+        watermarks are not persistence — the bars themselves must land on
+        disk every tick). Dedup by (asset, minute-open); rows carry the
+        full contract-ready OHLCV plus honest receipt instants."""
+        if self._collector is None:
+            return 0
+        try:
+            bars = self._collector.store.load_all()
+        except Exception:
+            return 0
+        fresh = [b for b in bars
+                 if (b.asset_id, b.ts_event_utc.isoformat())
+                 not in self._persisted_bar_keys]
+        if not fresh:
+            return 0
+        written = 0
+        by_day: dict[str, list[Any]] = {}
+        for bar in fresh:
+            key = (bar.asset_id, bar.ts_event_utc.isoformat())
+            self._persisted_bar_keys.add(key)
+            day = bar.ts_event_utc.astimezone(dt.timezone.utc) \
+                .date().isoformat()
+            by_day.setdefault(day, []).append(bar)
+        for day, day_bars in by_day.items():
+            path = self._state_root.resolve(f"stream/bars/{day}.jsonl")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as fh:
+                for bar in day_bars:
+                    fh.write(json.dumps({
+                        "asset_id": bar.asset_id,
+                        "ts_event_utc": bar.ts_event_utc.isoformat(),
+                        "ts_available_utc": bar.ts_available_utc.isoformat(),
+                        "interval": str(getattr(bar, "interval", "1Min")),
+                        "open": str(bar.open), "high": str(bar.high),
+                        "low": str(bar.low), "close": str(bar.close),
+                        "volume": str(bar.volume),
+                        "source": str(bar.source),
+                    }, sort_keys=True) + "\n")
+                    written += 1
+        return written
+
+    def _load_analysis_state(self) -> None:
+        """§4: analyzed events + cooldown survive process restarts —
+        a restart must never re-analyze the store or reset the cadence."""
+        path = self._state_root.resolve("runtime/analysis_state.json")
+        if not path.exists():
+            return
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+            self._analyzed_events = set(state.get("analyzed_events", []))
+            last = state.get("last_analysis_at")
+            self._last_analysis_at = (
+                dt.datetime.fromisoformat(last) if last else None)
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass   # corrupt state = cold start (honest; never crashes)
+
+    def _save_analysis_state(self) -> None:
+        path = self._state_root.resolve("runtime/analysis_state.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({
+            "analyzed_events": sorted(self._analyzed_events),
+            "last_analysis_at": self._last_analysis_at.isoformat()
+            if self._last_analysis_at else None,
+        }, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+
     def _poll_sources(self, now: dt.datetime) -> dict[str, str]:
         results: dict[str, str] = {}
         for source_id, executor in self._executors.items():
@@ -503,10 +578,12 @@ class R10Runtime:
             # never a per-minute retry against a poisoned reply
             self._last_error = f"ANALYSIS_REFUSED:{exc}"
             self._last_analysis_at = now
+            self._save_analysis_state()
             return 0
         self._assessment = assessment
         self._last_analysis_at = now
         self._analyzed_events.update(e.event_id for e in licensed)
+        self._save_analysis_state()
         return 1
 
     def _root_stopfile(self) -> str | None:

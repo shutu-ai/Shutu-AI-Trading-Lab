@@ -286,3 +286,16 @@ def test_registry_default_fetch_refuses_no_fetcher(state_root) -> None:
         "fed_press": _authz("fed_press")})
     with pytest.raises(Exception, match="NO_FETCHER_WIRED"):
         executors["fed_press"].fetch_page({})
+
+
+def test_no_fetcher_refusal_spends_no_budget(state_root) -> None:
+    """2026-12-09 directive §6: an executor whose fetch cannot wire
+    refuses BEFORE the ledger bump — yesterday edgar burned its whole
+    100/day cap on refusal ticks (100 wire intents for zero wires)."""
+    ledger = SourceFetchLedger(state_root)
+    executor = build_executors(state_root, authorizations={
+        "edgar": _authz("edgar")})["edgar"]
+    executor._ledger = ledger
+    with pytest.raises(Exception, match="NO_FETCHER_WIRED"):
+        executor.fetch_page({})
+    assert ledger.count(BASE.date(), "edgar") == 0

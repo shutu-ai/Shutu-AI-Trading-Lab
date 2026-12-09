@@ -440,3 +440,50 @@ def test_stream_side_error_does_not_kill_runtime(tmp_path, monkeypatch) -> None:
     beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
         encoding="utf-8"))
     assert beat["last_error"] is not None
+
+
+# ---- 2026-12-09 directive §2: real OHLCV persistence (not watermarks) ----
+
+def test_runtime_persists_real_bars_to_disk(tmp_path, monkeypatch) -> None:
+    """Every tick appends newly-collected bars to
+    stream/bars/<date>.jsonl — checkpoint watermarks alone are NOT
+    persistence proof (2026-12-09 directive §2)."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    open_utc = cal.session(DAY1).open_utc()
+    received_at = open_utc + dt.timedelta(minutes=2)
+    runtime = _make_runtime(
+        root, _Clock(received_at),
+        frames=[_conn_frame(), _bar_frame("SPY", open_utc)])
+    runtime.tick()
+    bars_dir = root.resolve("stream/bars")
+    files = list(bars_dir.glob("*.jsonl"))
+    assert files, "real bars must be persisted to disk"
+    lines = [json.loads(l) for l in
+             files[0].read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert any(r["asset_id"] == "SPY" and r["open"] for r in lines), \
+        "persisted rows must carry real OHLCV fields"
+    # idempotent: a second tick does not duplicate rows
+    runtime.tick()
+    lines2 = [json.loads(l) for l in
+              files[0].read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(lines2) == len(lines)
+
+
+# ---- 2026-12-09 directive §4: analysis state survives restart ----
+
+def test_analysis_state_persists_across_restart(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
+    r1 = _make_runtime(root, clock)
+    r1.tick()
+    assert r1._analyzed_events
+    # a NEW runtime instance (process restart) must remember what was
+    # already analyzed — no whole-store re-analysis, no cooldown reset
+    r2 = _make_runtime(root, clock)
+    assert r2._analyzed_events == r1._analyzed_events
+    assert r2._last_analysis_at is not None
+    # the store has no NEW events → the restart must trigger ZERO analyses
+    report = r2.tick()
+    assert report.analyses_triggered == 0

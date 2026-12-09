@@ -83,6 +83,14 @@ class SourceExecutor:
                 "SOURCE_NOT_AUTHORIZED",
                 f"{self.source_id!r} has no authorization record — refusing "
                 "(a bare string is never an authorization)")
+        if self._fetch is _no_fetcher:
+            # a no-fetcher executor CANNOT wire — refuse before any gate
+            # consumes budget (2026-12-09 directive §6: yesterday edgar
+            # burned its whole day cap on refusal ticks)
+            raise ExecutorRefused(
+                "NO_FETCHER_WIRED",
+                "this executor has no fetch callable wired — a wire intent "
+                "must never be spent against a stub")
         if auth.source_id != self.source_id:
             raise ExecutorRefused(
                 "SOURCE_IDENTITY_MISMATCH",
