@@ -237,11 +237,15 @@ def _macro_panel(macro: dict[str, Any] | None) -> str:
                 "但本轮尚无已持久化的宏观数据落盘 —— 获取失败或首次采集"
                 "仍在进行；本节不展示任何替代性数字。</div>")
     bea_rows = ""
+    rendered_tables: set[str] = set()
     for label, doc in sorted((macro.get("bea_api") or {}).items()):
         table = str(doc.get("table_name", ""))
+        if table in rendered_tables:
+            continue   # two series pins may share one table — render once
         pins = _BEA_PINNED_LINES.get(table)
         if not pins:
             continue
+        rendered_tables.add(table)
         by_line: dict[str, dict[str, Any]] = {}
         for row in doc.get("rows", ()):
             ln = str(row.get("LineNumber", ""))
