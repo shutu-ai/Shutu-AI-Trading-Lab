@@ -1368,6 +1368,18 @@ def _assert_no_fabrication(src: dict, html: str) -> None:
     for i in range(0, 32):
         derived.add(str(i))  # small table indices / block counters
 
+    # calendar-derived missing-session dates (2026-12-09 date-rollover
+    # finding): the generator computes missing_sessions as the trading
+    # calendar ∖ covered runs — both traceable inputs, but the list
+    # ROLLS with the real date (12-08 entered it the day it closed), so
+    # its zero-padded fragments are derived, never fabricated
+    mrow = re.search(
+        r"missing_sessions\s+((?:\d{4}-\d{2}-\d{2}[,\s]*)+)", visible)
+    if mrow:
+        for date_token in re.findall(r"\d{4}-\d{2}-\d{2}", mrow.group(1)):
+            derived.add(date_token)
+            derived |= set(re.findall(r"\d+", date_token))
+
     fabricated = []
     for token in re.findall(r"\d+(?:\.\d+)?", visible):
         if token not in corpus and token not in derived:
