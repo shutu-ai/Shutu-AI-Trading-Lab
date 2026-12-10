@@ -81,12 +81,27 @@ SHARED_LEDGER_FILES = (
 )
 
 
-def _refuse_known_production_roots(resolved: Path) -> None:
-    """The ONE containment every construction pathway runs: a resolved
-    target under a known production root refuses, fail-closed (final
-    review #3 — the session guard is blind to the authorized subtree BY
+def _norm_production_path(path: Path) -> str:
+    """Platform-independent normalization for containment checks:
+    lowercased, backslashes folded to forward slashes, trailing slashes
+    stripped (same discipline as the pytest production guard's
+    exclusion matcher)."""
+    return str(path).lower().replace("\\", "/").rstrip("/")
+
+
+def _refuse_known_production_roots(candidate: Path) -> None:
+    """The ONE containment every construction pathway runs: a target
+    under a known production root refuses, fail-closed (final review
+    #3 — the session guard is blind to the authorized subtree BY
     DESIGN, so a production-rooted gate instance inside a test would
     have no refusing layer left: not bind, not a sink, not the guard)."""
+    try:
+        resolved = Path(candidate).resolve()
+    except OSError as exc:
+        raise DevRootError(
+            f"RESOLUTION_FAILED: refusing to evaluate the candidate "
+            f"{candidate} — containment is never skipped ({exc})") from exc
+    target = _norm_production_path(resolved)
     for prod in PRODUCTION_STATE_ROOTS:
         try:
             prod_resolved = prod.resolve()
@@ -95,7 +110,16 @@ def _refuse_known_production_roots(resolved: Path) -> None:
                 f"PRODUCTION_ROOT_RESOLUTION_FAILED: production root "
                 f"{prod} could not be resolved — refusing to evaluate "
                 f"containment (fail-closed) ({exc})") from exc
-        if _under(resolved, prod_resolved):
+        prod_norm = _norm_production_path(prod_resolved)
+        # normalized STRING containment, never Path.relative_to: the
+        # constants are WINDOWS literals, and on a POSIX host the
+        # backslashes are literal filename characters that never nest
+        # under Path semantics (the ubuntu CI run 48585416025 caught
+        # exactly that — the refusal silently did not fire). Resolving
+        # the TARGET first puts both sides in the same frame (on POSIX
+        # an unresolved literal would not join cwd and could dodge the
+        # comparison entirely).
+        if target == prod_norm or target.startswith(prod_norm + "/"):
             raise DevRootError(
                 f"PRODUCTION_ROOT_FORBIDDEN: {resolved} resolves under "
                 f"production root {prod} — no test or fixture may hold "
@@ -129,25 +153,28 @@ class ProductionStateRoot:
     tree. Duck-type compatible with ``DevStateRoot`` (``.root`` +
     ``resolve``) so the runtime takes either gate.
 
-    ``authorized`` marks the one legitimate production construction
-    (through :meth:`bind`); every OTHER pathway — the bare dataclass
-    constructor included — carries ``authorized=False`` and refuses any
-    production-rooted instance (final review #3: the session guard is
-    blind to the authorized subtree BY DESIGN, so a production-rooted
-    gate in a test would have no refusing layer left)."""
+    Construction discipline (final review #3 + the 12-10 directive's
+    no-bypass confirmation): ``__post_init__`` refuses production roots
+    UNCONDITIONALLY — every ``cls(...)`` pathway, ``authorized=True``
+    included, is closed. ``bind()`` is the ONLY production-rooted
+    construction (it assembles the instance privately, past
+    ``__init__``), so the pytest refusal and the fixed-root check cannot
+    be routed around by any caller."""
 
     root: Path
     authorized: bool = False
 
     def __post_init__(self) -> None:
-        if not self.authorized:
-            _refuse_known_production_roots(self.root)
+        _refuse_known_production_roots(self.root)
 
     @classmethod
     def bind(cls, root: str | Path | None = None) -> "ProductionStateRoot":
         """Official entry: pytest contexts refuse outright; otherwise the
         candidate is the FIXED authorized root (``None``) or must equal
-        it exactly."""
+        it exactly. The instance is assembled privately (``__new__``) —
+        past ``__init__``/``__post_init__`` — so this classmethod is the
+        single construction pathway to a production-rooted gate; no
+        public constructor argument can reproduce it."""
         if os.environ.get("PYTEST_CURRENT_TEST"):
             raise DevRootError(
                 "PRODUCTION_BIND_UNDER_PYTEST: a test context never "
@@ -156,7 +183,11 @@ class ProductionStateRoot:
                 "exists only for the real runtime process")
         candidate = R10_PRODUCTION_STATE_ROOT if root is None \
             else Path(root)
-        return cls(root=_authorize(candidate), authorized=True)
+        authorized_root = _authorize(candidate)
+        instance = cls.__new__(cls)
+        object.__setattr__(instance, "root", authorized_root)
+        object.__setattr__(instance, "authorized", True)
+        return instance
 
     @classmethod
     def _bind_for_tests(cls, root: str | Path) -> "ProductionStateRoot":

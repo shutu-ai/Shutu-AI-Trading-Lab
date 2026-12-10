@@ -89,6 +89,37 @@ def test_bare_constructor_refuses_production_roots(tmp_path: Path) -> None:
     assert gate.root == tmp_path / "sandbox"
 
 
+def test_authorized_marker_cannot_bypass_the_refusal(tmp_path: Path) -> None:
+    """12-10 directive §2 (no-bypass confirmation): `authorized=True`
+    through the PLAIN constructor must NOT reproduce bind()'s private
+    construction — __post_init__ refuses production roots
+    unconditionally, and only bind() (past __init__) assembles the real
+    gate. RED on the pre-fix code, where the marker skipped the check."""
+    with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+        pr.ProductionStateRoot(root=pr.R10_PRODUCTION_STATE_ROOT,
+                               authorized=True)
+    with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+        pr.ProductionStateRoot(root=Path(r"C:\shutu\state\daily_r4"),
+                               authorized=True)
+
+
+def test_production_root_refusal_is_platform_robust() -> None:
+    """12-10 directive §2 (ubuntu CI run 48585416025 RED): the refusal
+    must fire from normalized STRING containment — on a POSIX host the
+    Windows-literal constants are single filenames whose backslashes
+    never nest under Path semantics. Normalize both sides, compare as
+    strings (mirrors the guard's exclusion matcher)."""
+    refusal = pr._refuse_known_production_roots
+    with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+        refusal(pr.R10_PRODUCTION_STATE_ROOT)
+    with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+        refusal(pr.R10_PRODUCTION_STATE_ROOT / "runtime" / "heartbeat.json")
+    with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+        refusal(Path(r"C:\shutu\runs\production\acceptance_evidence.json"))
+    # non-production paths pass through untouched
+    refusal(Path(r"D:\other\tree"))
+
+
 def test_constants_exact() -> None:
     assert pr.R10_PRODUCTION_STATE_ROOT == Path(r"C:\shutu\state\r10")
     assert pr.R10_PRODUCTION_EVIDENCE_ROOT == Path(r"C:\shutu\runs\r10")
