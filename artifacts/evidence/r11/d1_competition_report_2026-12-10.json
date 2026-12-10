@@ -1,0 +1,603 @@
+{
+  "schema": "r11_d1_competition_report_v1",
+  "report_utc_date": "2026-12-10",
+  "state_root_dir": "C:\\shutu\\state\\shadow",
+  "discovery_problem": null,
+  "conventions": {
+    "equity_basis": "recorded per-cycle equity (completed_cycles[].equity); no reconstruction is performed \u2014 books without recorded equity yield null metrics with a reason",
+    "session": "completed_cycles[].session_date (fallback asof_date), sorted ascending",
+    "cumulative_return": "last_equity / first_equity - 1",
+    "annualization": "geometric: (1 + cumulative_return) ** (252 / observed_return_periods) - 1, observed_return_periods = equity points - 1; flagged LOW_SESSION_COUNT below 20 periods \u2014 an extrapolation, not a forecast",
+    "max_drawdown": "min over t of equity_t / running_peak_t - 1 (running peak starts at the first recorded point)",
+    "trade_count": "FILLED outcome rows with a fill_qty across completed_cycles[].execution[].outcomes"
+  },
+  "books": [
+    {
+      "book": "B1_buy_hold_50_50",
+      "group": "reference_buy_hold",
+      "state_path": "C:\\shutu\\state\\shadow\\B1_buy_hold_50_50\\daily_state.json",
+      "read_ok": true,
+      "read_error": null,
+      "account_id": "MOCK-ACCT-001",
+      "schema": "daily_workflow_state_v1",
+      "schema_matches_expected": true,
+      "workflow_version": "business-daily-v0.3",
+      "strategy_version": "V2",
+      "halted": null,
+      "halted_interpretation": "no halt record (null) \u2014 treated as running",
+      "completed_cycle_count": 6,
+      "initial_cash": 40000.0,
+      "fill_commissions_observed": [
+        "1.00"
+      ],
+      "equity_series": [
+        [
+          "2026-12-01",
+          40000.0
+        ],
+        [
+          "2026-12-02",
+          40168.07
+        ],
+        [
+          "2026-12-03",
+          40041.06
+        ],
+        [
+          "2026-12-04",
+          40222.61
+        ],
+        [
+          "2026-12-07",
+          39403.37
+        ],
+        [
+          "2026-12-08",
+          38899.28
+        ]
+      ],
+      "equity_points_used": 6,
+      "equity_points_excluded": 0,
+      "exclusion_reasons": [],
+      "duplicate_session_dates": [],
+      "first_equity": 40000.0,
+      "last_equity": 38899.28,
+      "first_session": "2026-12-01",
+      "last_session": "2026-12-08",
+      "cumulative_return": -0.027518,
+      "annualization_observed_periods": 5,
+      "annualization_quality": "LOW_SESSION_COUNT",
+      "max_drawdown": {
+        "value": -0.0329,
+        "peak_date": "2026-12-04",
+        "trough_date": "2026-12-08",
+        "definition": "min over t of equity_t / running_peak_t - 1"
+      },
+      "annualized_return": -0.754963,
+      "session_dates": [
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-07",
+        "2026-12-08"
+      ],
+      "session_count": 6,
+      "processed_sessions_count": 6,
+      "processed_matches_cycle_dates": true,
+      "blocked_cycle_count": 1,
+      "trade_count": {
+        "filled_legs": 2,
+        "acked_unfilled_legs": 2,
+        "refusals": 0,
+        "skipped_legs": 0,
+        "paper_execution_observed": true,
+        "definitions": "filled_legs = outcome rows with state FILLED and a fill_qty; acked_unfilled_legs = state ACKED rows (intent accepted, fill not recorded in the cycle)"
+      },
+      "current_weights": {
+        "asof_session": "2026-12-08",
+        "allocation": {
+          "QQQ": 0.5,
+          "SPY": 0.5
+        },
+        "cash_weight": 0.0,
+        "chosen_strategy": "B1_buy_hold_50_50",
+        "source": "completed_cycles[-1].target (last by session date)"
+      },
+      "pending_next_open_weights": {
+        "session_date": "2026-12-08",
+        "allocation": {
+          "QQQ": 0.5,
+          "SPY": 0.5
+        },
+        "chosen_strategy_id": "B1_buy_hold_50_50",
+        "source": "pending[0] (decision staged for the next session open)"
+      },
+      "last_equity_crosscheck": {
+        "recorded_last_equity": 38899.28,
+        "recomputed_cash_plus_marks": 38899.28,
+        "delta": 0.0,
+        "within_tolerance": true,
+        "mark_source": "tracker_prev_closes (top-level last recorded closes)",
+        "marks_used": {
+          "QQQ": 644.13,
+          "SPY": 721.09
+        }
+      },
+      "data_quality_observed": {
+        "data_quality": [
+          "HISTORICAL_EXPLORATORY"
+        ],
+        "research_admitted": [
+          "False"
+        ],
+        "source_mode": [
+          "historical"
+        ]
+      }
+    },
+    {
+      "book": "core_satellite_70_30",
+      "group": "A_fixed_quant",
+      "state_path": "C:\\shutu\\state\\shadow\\core_satellite_70_30\\daily_state.json",
+      "read_ok": true,
+      "read_error": null,
+      "account_id": "MOCK-ACCT-001",
+      "schema": "daily_workflow_state_v1",
+      "schema_matches_expected": true,
+      "workflow_version": "business-daily-v0.3",
+      "strategy_version": "V2",
+      "halted": null,
+      "halted_interpretation": "no halt record (null) \u2014 treated as running",
+      "completed_cycle_count": 6,
+      "initial_cash": 40000.0,
+      "fill_commissions_observed": [
+        "1.00"
+      ],
+      "equity_series": [
+        [
+          "2026-12-01",
+          40000.0
+        ],
+        [
+          "2026-12-02",
+          40136.53
+        ],
+        [
+          "2026-12-03",
+          40042.56
+        ],
+        [
+          "2026-12-04",
+          40172.62
+        ],
+        [
+          "2026-12-07",
+          39424.14
+        ],
+        [
+          "2026-12-08",
+          38957.45
+        ]
+      ],
+      "equity_points_used": 6,
+      "equity_points_excluded": 0,
+      "exclusion_reasons": [],
+      "duplicate_session_dates": [],
+      "first_equity": 40000.0,
+      "last_equity": 38957.45,
+      "first_session": "2026-12-01",
+      "last_session": "2026-12-08",
+      "cumulative_return": -0.026064,
+      "annualization_observed_periods": 5,
+      "annualization_quality": "LOW_SESSION_COUNT",
+      "max_drawdown": {
+        "value": -0.030249,
+        "peak_date": "2026-12-04",
+        "trough_date": "2026-12-08",
+        "definition": "min over t of equity_t / running_peak_t - 1"
+      },
+      "annualized_return": -0.735796,
+      "session_dates": [
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-07",
+        "2026-12-08"
+      ],
+      "session_count": 6,
+      "processed_sessions_count": 6,
+      "processed_matches_cycle_dates": true,
+      "blocked_cycle_count": 1,
+      "trade_count": {
+        "filled_legs": 2,
+        "acked_unfilled_legs": 2,
+        "refusals": 0,
+        "skipped_legs": 0,
+        "paper_execution_observed": true,
+        "definitions": "filled_legs = outcome rows with state FILLED and a fill_qty; acked_unfilled_legs = state ACKED rows (intent accepted, fill not recorded in the cycle)"
+      },
+      "current_weights": {
+        "asof_session": "2026-12-08",
+        "allocation": {
+          "QQQ": 0.35,
+          "SPY": 0.65
+        },
+        "cash_weight": 0.0,
+        "chosen_strategy": "core_satellite_70_30",
+        "source": "completed_cycles[-1].target (last by session date)"
+      },
+      "pending_next_open_weights": {
+        "session_date": "2026-12-08",
+        "allocation": {
+          "QQQ": 0.35,
+          "SPY": 0.65
+        },
+        "chosen_strategy_id": "core_satellite_70_30",
+        "source": "pending[0] (decision staged for the next session open)"
+      },
+      "last_equity_crosscheck": {
+        "recorded_last_equity": 38957.45,
+        "recomputed_cash_plus_marks": 38957.45,
+        "delta": 0.0,
+        "within_tolerance": true,
+        "mark_source": "tracker_prev_closes (top-level last recorded closes)",
+        "marks_used": {
+          "QQQ": 644.13,
+          "SPY": 721.09
+        }
+      },
+      "data_quality_observed": {
+        "data_quality": [
+          "HISTORICAL_EXPLORATORY"
+        ],
+        "research_admitted": [
+          "False"
+        ],
+        "source_mode": [
+          "historical"
+        ]
+      }
+    },
+    {
+      "book": "learning_blend",
+      "group": "C_adaptive",
+      "state_path": "C:\\shutu\\state\\shadow\\learning_blend\\daily_state.json",
+      "read_ok": true,
+      "read_error": null,
+      "account_id": "MOCK-ACCT-001",
+      "schema": "daily_workflow_state_v1",
+      "schema_matches_expected": true,
+      "workflow_version": "business-daily-v0.3",
+      "strategy_version": "V2",
+      "halted": null,
+      "halted_interpretation": "no halt record (null) \u2014 treated as running",
+      "completed_cycle_count": 6,
+      "initial_cash": 40000.0,
+      "fill_commissions_observed": [
+        "1.00"
+      ],
+      "equity_series": [
+        [
+          "2026-12-01",
+          40000.0
+        ],
+        [
+          "2026-12-02",
+          40080.1
+        ],
+        [
+          "2026-12-03",
+          40031.15
+        ],
+        [
+          "2026-12-04",
+          40095.55
+        ],
+        [
+          "2026-12-07",
+          39594.2
+        ],
+        [
+          "2026-12-08",
+          39277.7
+        ]
+      ],
+      "equity_points_used": 6,
+      "equity_points_excluded": 0,
+      "exclusion_reasons": [],
+      "duplicate_session_dates": [],
+      "first_equity": 40000.0,
+      "last_equity": 39277.7,
+      "first_session": "2026-12-01",
+      "last_session": "2026-12-08",
+      "cumulative_return": -0.018058,
+      "annualization_observed_periods": 5,
+      "annualization_quality": "LOW_SESSION_COUNT",
+      "max_drawdown": {
+        "value": -0.020398,
+        "peak_date": "2026-12-04",
+        "trough_date": "2026-12-08",
+        "definition": "min over t of equity_t / running_peak_t - 1"
+      },
+      "annualized_return": -0.600849,
+      "session_dates": [
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-07",
+        "2026-12-08"
+      ],
+      "session_count": 6,
+      "processed_sessions_count": 6,
+      "processed_matches_cycle_dates": true,
+      "blocked_cycle_count": 1,
+      "trade_count": {
+        "filled_legs": 2,
+        "acked_unfilled_legs": 2,
+        "refusals": 0,
+        "skipped_legs": 0,
+        "paper_execution_observed": true,
+        "definitions": "filled_legs = outcome rows with state FILLED and a fill_qty; acked_unfilled_legs = state ACKED rows (intent accepted, fill not recorded in the cycle)"
+      },
+      "current_weights": {
+        "asof_session": "2026-12-08",
+        "allocation": {
+          "QQQ": 0.16399382,
+          "SPY": 0.5507629
+        },
+        "cash_weight": 0.28524328,
+        "chosen_strategy": "learning_blend",
+        "source": "completed_cycles[-1].target (last by session date)"
+      },
+      "pending_next_open_weights": {
+        "session_date": "2026-12-08",
+        "allocation": {
+          "QQQ": 0.16399382,
+          "SPY": 0.5507629
+        },
+        "chosen_strategy_id": "learning_blend",
+        "source": "pending[0] (decision staged for the next session open)"
+      },
+      "last_equity_crosscheck": {
+        "recorded_last_equity": 39277.7,
+        "recomputed_cash_plus_marks": 39277.7,
+        "delta": 0.0,
+        "within_tolerance": true,
+        "mark_source": "tracker_prev_closes (top-level last recorded closes)",
+        "marks_used": {
+          "QQQ": 644.13,
+          "SPY": 721.09
+        }
+      },
+      "data_quality_observed": {
+        "data_quality": [
+          "HISTORICAL_EXPLORATORY"
+        ],
+        "research_admitted": [
+          "False"
+        ],
+        "source_mode": [
+          "historical"
+        ]
+      }
+    },
+    {
+      "book": "vol_target_10",
+      "group": "A_fixed_quant",
+      "state_path": "C:\\shutu\\state\\shadow\\vol_target_10\\daily_state.json",
+      "read_ok": true,
+      "read_error": null,
+      "account_id": "MOCK-ACCT-001",
+      "schema": "daily_workflow_state_v1",
+      "schema_matches_expected": true,
+      "workflow_version": "business-daily-v0.3",
+      "strategy_version": "V2",
+      "halted": null,
+      "halted_interpretation": "no halt record (null) \u2014 treated as running",
+      "completed_cycle_count": 6,
+      "initial_cash": 40000.0,
+      "fill_commissions_observed": [
+        "1.00"
+      ],
+      "equity_series": [
+        [
+          "2026-12-01",
+          40000.0
+        ],
+        [
+          "2026-12-02",
+          40037.72
+        ],
+        [
+          "2026-12-03",
+          40027.64
+        ],
+        [
+          "2026-12-04",
+          40033.56
+        ],
+        [
+          "2026-12-07",
+          39685.72
+        ],
+        [
+          "2026-12-08",
+          39459.48
+        ]
+      ],
+      "equity_points_used": 6,
+      "equity_points_excluded": 0,
+      "exclusion_reasons": [],
+      "duplicate_session_dates": [],
+      "first_equity": 40000.0,
+      "last_equity": 39459.48,
+      "first_session": "2026-12-01",
+      "last_session": "2026-12-08",
+      "cumulative_return": -0.013513,
+      "annualization_observed_periods": 5,
+      "annualization_quality": "LOW_SESSION_COUNT",
+      "max_drawdown": {
+        "value": -0.014442,
+        "peak_date": "2026-12-02",
+        "trough_date": "2026-12-08",
+        "definition": "min over t of equity_t / running_peak_t - 1"
+      },
+      "annualized_return": -0.496262,
+      "session_dates": [
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-07",
+        "2026-12-08"
+      ],
+      "session_count": 6,
+      "processed_sessions_count": 6,
+      "processed_matches_cycle_dates": true,
+      "blocked_cycle_count": 1,
+      "trade_count": {
+        "filled_legs": 1,
+        "acked_unfilled_legs": 1,
+        "refusals": 0,
+        "skipped_legs": 0,
+        "paper_execution_observed": true,
+        "definitions": "filled_legs = outcome rows with state FILLED and a fill_qty; acked_unfilled_legs = state ACKED rows (intent accepted, fill not recorded in the cycle)"
+      },
+      "current_weights": {
+        "asof_session": "2026-12-08",
+        "allocation": {
+          "SPY": 0.5994
+        },
+        "cash_weight": 0.4006,
+        "chosen_strategy": "vol_target_10",
+        "source": "completed_cycles[-1].target (last by session date)"
+      },
+      "pending_next_open_weights": {
+        "session_date": "2026-12-08",
+        "allocation": {
+          "SPY": 0.5994
+        },
+        "chosen_strategy_id": "vol_target_10",
+        "source": "pending[0] (decision staged for the next session open)"
+      },
+      "last_equity_crosscheck": {
+        "recorded_last_equity": 39459.48,
+        "recomputed_cash_plus_marks": 39459.48,
+        "delta": 0.0,
+        "within_tolerance": true,
+        "mark_source": "tracker_prev_closes (top-level last recorded closes)",
+        "marks_used": {
+          "SPY": 721.09
+        }
+      },
+      "data_quality_observed": {
+        "data_quality": [
+          "HISTORICAL_EXPLORATORY"
+        ],
+        "research_admitted": [
+          "False"
+        ],
+        "source_mode": [
+          "historical"
+        ]
+      }
+    }
+  ],
+  "group_mapping": [
+    {
+      "group": "A_fixed_quant",
+      "books": [
+        "core_satellite_70_30",
+        "vol_target_10"
+      ],
+      "present": true,
+      "caveat": "Fixed quantitative allocation books. Fair to compare against the other present groups on common sessions: same initial capital, same paper-execution and recorded-equity marking conventions."
+    },
+    {
+      "group": "B_c3_bridged",
+      "books": [],
+      "present": false,
+      "caveat": "MISSING today \u2014 NOT fabricated. The ops-chain DailyWorkflow state (see ops_chain_state_observation) shares the state schema but is not an ops-activated competing book; its recorded cycles show plain router decisions, not C3-bridged ones. No Group B metrics are produced until such a book exists."
+    },
+    {
+      "group": "C_adaptive",
+      "books": [
+        "learning_blend"
+      ],
+      "present": true,
+      "caveat": "Adaptive (learning-driven) book. Fair to compare against Group A on common sessions under the same conventions; adaptive weights make later-session divergence the treatment effect being observed."
+    },
+    {
+      "group": "reference_buy_hold",
+      "books": [
+        "B1_buy_hold_50_50"
+      ],
+      "present": true,
+      "caveat": "Buy&hold benchmark. Reference line only \u2014 not a competition group; no fairness claims attach to it."
+    },
+    {
+      "group": "unmapped",
+      "books": [],
+      "present": false,
+      "caveat": "Book present in the state root but not declared in GROUP_MAP \u2014 shown for completeness, excluded from group-level claims. (none present this run)"
+    }
+  ],
+  "comparison_fairness": {
+    "common_sessions": {
+      "count": 6,
+      "first": "2026-12-01",
+      "last": "2026-12-08",
+      "books_outside_common": {}
+    },
+    "initial_cash_by_book": {
+      "B1_buy_hold_50_50": 40000.0,
+      "core_satellite_70_30": 40000.0,
+      "learning_blend": 40000.0,
+      "vol_target_10": 40000.0
+    },
+    "initial_cash_equal": true,
+    "account_ids": [
+      "MOCK-ACCT-001"
+    ],
+    "paper_execution_observed": [
+      "True"
+    ],
+    "fill_commissions_observed": [
+      "1.00"
+    ],
+    "data_quality_values": [
+      "HISTORICAL_EXPLORATORY"
+    ],
+    "latest_recorded_session": "2026-12-08",
+    "note_wall_clock": "wall-clock time is deliberately unused inside the report body \u2014 series end at the latest recorded session; nothing is extended toward 'today'",
+    "a_vs_c_comparison": "VALID on common sessions (same initial capital, same paper-execution and recorded-equity marking conventions)",
+    "static_caveats": [
+      "Books are isolated state directories sharing one mock account id; executions are paper fills (PAPER: order-id prefix) \u2014 no real broker or funds involved.",
+      "Equity is the recorded per-cycle mark; where positions are open it is cross-checked against exec cash + tracker_prev_closes marks (per book: last_equity_crosscheck).",
+      "Recorded data_quality/source_mode flags (per book: data_quality_observed) mark these as exploratory records \u2014 not forward-performance claims."
+    ]
+  },
+  "ops_chain_state_observation": {
+    "path": "C:\\shutu\\state\\daily_r4\\daily_state.json",
+    "read_ok": true,
+    "read_error": null,
+    "schema": "daily_workflow_state_v1",
+    "account_id": "MOCK-ACCT-001",
+    "workflow_version": "business-daily-v0.3",
+    "session_count": 6,
+    "last_cycle_asof_date": "2026-12-08",
+    "last_cycle_chosen_strategy": "ma_cross_trend",
+    "last_cycle_allocation": {},
+    "last_cycle_cash_weight": 1.0,
+    "open_positions": [],
+    "note": "R5 DailyWorkflow ops-chain state \u2014 same state schema as the books, but it is the chain's own book, not an ops-activated competing book; therefore NOT counted as Group B (the missing group is reported, not fabricated)."
+  },
+  "honesty_notes": [
+    "Every number above traces to a recorded field in a daily_state.json; nothing is extrapolated beyond the recorded series.",
+    "Fields that cannot be derived are null with a *_null_reason / read_error \u2014 absence is reported, never filled.",
+    "Group B (C3-bridged decisions) is deliberately absent; see ops_chain_state_observation and the B_c3_bridged caveat."
+  ]
+}
