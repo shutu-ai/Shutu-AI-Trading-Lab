@@ -41,6 +41,7 @@ __all__ = [
     "BarIngestResult",
     "BarIngestStatus",
     "BarSemanticsError",
+    "CLOCK_SKEW_TOLERANCE_S",
     "INTERVAL_DURATION",
     "canonical_interval",
     "MinuteBarStore",
@@ -104,6 +105,17 @@ def bar_close_utc(bar: MarketBar) -> dt.datetime:
     return ts_event + duration
 
 
+#: Vendor clock-skew allowance for the COMPLETENESS check only (declared
+#: 2026-12-10). Live 12-09 evidence: the vendor delivers FINAL minute bars
+#: up to ~0.4s before the nominal close (78/390 SPY minutes would be
+#: permanently invisible under a strict >= close rule). A bar received
+#: within this window of its close is the vendor's complete bar, not a
+#: premature frame. The POINT-IN-TIME gate is NOT relaxed: such a bar
+#: becomes admissible exactly AT the nominal close (admissible_at), never
+#: at its early receipt instant.
+CLOCK_SKEW_TOLERANCE_S = 2.0
+
+
 @dataclass(frozen=True)
 class AdmissionDecision:
     bar_key: str
@@ -113,9 +125,10 @@ class AdmissionDecision:
 
 def admit(bar: MarketBar) -> AdmissionDecision:
     close = bar_close_utc(bar)
+    skew_floor = close - dt.timedelta(seconds=CLOCK_SKEW_TOLERANCE_S)
     return AdmissionDecision(
         bar_key=bar_key_of(bar),
-        complete=bar.ts_available_utc >= close,
+        complete=bar.ts_available_utc >= skew_floor,
         admissible_at=close,
     )
 
@@ -182,18 +195,20 @@ class MinuteBarStore:
     @staticmethod
     def _effective_version(slot: list[MarketBar],
                            asof_utc: dt.datetime) -> MarketBar | None:
-        """Latest version admissible at asof: complete, and its minute
-        closed by asof. Evaluated per version — a premature or
-        not-yet-admissible reviser leaves the previous admissible version
-        standing."""
+        """Latest version admissible at asof: complete (within the
+        declared clock-skew tolerance of its close), delivered, and its
+        minute closed by asof — the PIT gate stays NOMINAL. Evaluated
+        per version — a premature or not-yet-admissible reviser leaves
+        the previous admissible version standing."""
         best: MarketBar | None = None
         for bar in slot:
             close = bar_close_utc(bar)
-            if bar.ts_available_utc < close:      # premature: never visible
+            skew_floor = close - dt.timedelta(seconds=CLOCK_SKEW_TOLERANCE_S)
+            if bar.ts_available_utc < skew_floor:   # premature: never visible
                 continue
             if bar.ts_available_utc > asof_utc:   # not yet DELIVERED
                 continue
-            if close > asof_utc:                  # not yet admissible
+            if close > asof_utc:                  # not yet admissible (PIT)
                 continue
             best = bar                            # delivery order: later wins
         return best
