@@ -77,7 +77,14 @@ def main() -> int:
                                         for r in rows})[:8],
             }
         except Exception as exc:
-            report[label] = {"table": table, "refused": str(exc)[:200]}
+            # A4 (2026-12-10): exception text may embed the keyed URL —
+            # redact the key value (without printing it) before the
+            # report reaches stdout/session transcripts
+            key = os.environ.get("BEA_API_KEY") or ""
+            detail = str(exc)[:200]
+            if key:
+                detail = detail.replace(key, "[REDACTED]")
+            report[label] = {"table": table, "refused": detail}
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=1))
     return 0
 

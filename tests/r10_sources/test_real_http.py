@@ -197,3 +197,38 @@ def test_fetcher_refuses_prefix_shorter_than_canonical() -> None:
             authorization=_auth("fed_press", "www.federalreserve.gov",
                                 "/other/"),
             transport=lambda url, headers: "")
+
+
+# ---- credential-free error messages (A4, 2026-12-10) ----
+
+_FAKE_KEY = "K" * 36
+
+
+def test_gate_error_messages_never_carry_query_material() -> None:
+    """A4 regression: a keyed BEA-style URL's query (UserID=<key>) must
+    never surface in gate error strings — those strings reach
+    _last_error and the persisted heartbeat. The URL itself is a fake
+    (runtime-built); no real key material appears in this test."""
+    gate = HttpGate({"apps.bea.gov": ("/api/data",)})
+    keyed = f"https://apps.bea.gov/api/data?UserID={_FAKE_KEY}&x=1"
+    with pytest.raises(ValueError) as http_exc:
+        gate.check("http://" + keyed[len("https://"):])
+    assert _FAKE_KEY not in str(http_exc.value)
+    assert "UserID" not in str(http_exc.value)
+    with pytest.raises(ValueError) as path_exc:
+        gate.check(f"https://apps.bea.gov/other?UserID={_FAKE_KEY}")
+    assert _FAKE_KEY not in str(path_exc.value)
+    assert "UserID" not in str(path_exc.value)
+
+
+def test_interface_mismatch_message_never_carries_query() -> None:
+    from apps.info_gateway.real_http import _fetch_guarded
+    gate = HttpGate({"apps.bea.gov": ("/api/data",)})
+    auth = _auth("bea_api", "apps.bea.gov", "/api/data/v2")   # narrower
+    with pytest.raises(ValueError) as exc:
+        _fetch_guarded(
+            gate, auth,
+            f"https://apps.bea.gov/api/data?UserID={_FAKE_KEY}",
+            lambda url, headers: "{}")
+    assert _FAKE_KEY not in str(exc.value)
+    assert "UserID" not in str(exc.value)
