@@ -91,7 +91,10 @@ def _prev_availability_instants(snapshot_dir: Path,
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--snapshot-dir", required=True)
+    ap.add_argument("--snapshot-dir", default=None,
+                    help="required by the default and --session modes "
+                         "(NOT by --list-sessions or "
+                         "--last-session-on-or-before)")
     ap.add_argument("--calendar-config", required=True)
     ap.add_argument("--session", default=None,
                     help="derive the BOUNDED DECISION ASOF for this "
@@ -101,12 +104,13 @@ def main(argv=None) -> int:
                     help="emit the snapshot's session dates (bar event "
                          "dates, sorted, unique) as {\"sessions\": [...]} "
                          "— the wrapper's catch-up loop iterates this")
+    ap.add_argument("--last-session-on-or-before", default=None,
+                    metavar="YYYY-MM-DD",
+                    help="the newest calendar trading session on or "
+                         "before this date (the wrapper's collection-"
+                         "range END: the newest session whose close has "
+                         "passed). Calendar-only — no snapshot needed.")
     args = ap.parse_args(argv)
-
-    manifest = json.loads(
-        (Path(args.snapshot_dir) / "collection_manifest.json")
-        .read_text(encoding="utf-8"))
-    last_session = dt.date.fromisoformat(manifest["window"]["end"])
 
     from trading_lab.data.historical_calendar import VersionedMarketCalendar
     from trading_lab.data.historical_calendar_supply import (
@@ -114,6 +118,36 @@ def main(argv=None) -> int:
     )
     supply = load_supply_from_config(Path(args.calendar_config))
     calendar = VersionedMarketCalendar.from_supply(supply)
+
+    if args.last_session_on_or_before is not None:
+        requested = dt.date.fromisoformat(args.last_session_on_or_before)
+        found = None
+        day = requested
+        for _ in range(15):   # bounded backward scan; outside-supply
+            # dates are simply not sessions (same convention as the
+            # forward scan in the default mode)
+            try:
+                if calendar.is_trading_day(day):
+                    found = day
+                    break
+            except Exception:
+                pass
+            day -= dt.timedelta(days=1)
+        print(json.dumps({
+            "requested": requested.isoformat(),
+            "session": None if found is None else found.isoformat(),
+        }))
+        return 0
+
+    if not args.snapshot_dir:
+        # fail closed with the modes that actually need a snapshot
+        print(json.dumps({"error": "SNAPSHOT_DIR_REQUIRED",
+                          "modes": ["default", "--session"]}))
+        return 1
+    manifest = json.loads(
+        (Path(args.snapshot_dir) / "collection_manifest.json")
+        .read_text(encoding="utf-8"))
+    last_session = dt.date.fromisoformat(manifest["window"]["end"])
 
     if args.list_sessions:
         sessions = sorted({
