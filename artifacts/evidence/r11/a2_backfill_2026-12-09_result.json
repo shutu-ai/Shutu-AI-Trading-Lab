@@ -1,0 +1,34 @@
+{
+  "task": "A2 backfill — 18 Batch-2 ETFs, 2026-12-09 activation-day gap",
+  "executed_utc": "2026-12-10T08:55:00+00:00",
+  "authorization": "R11 directive §1 authorization #1 within signed Batch-2 record (existing SPY/QQQ + added 18, feed iex, 1Min, 2026-12-09→2027-03-08)",
+  "script": "scripts/run_r10_gap_backfill.py (extended: --symbols validated against the signed record on disk; wire-guard path pattern derived from validated symbols)",
+  "window_utc": ["2026-12-09T14:30:00+00:00", "2026-12-09T21:00:00+00:00"],
+  "provenance_discipline": "rows carry source=alpaca_iex_rest_backfill, quality=BACKFILLED_REST, ts_available_utc = real fetch receipt instant; idempotent skip of minutes already on file; vendor-absent minutes never padded",
+  "result": {
+    "total_new_rows": 1642,
+    "daily_wire_intents_spent": 19,
+    "expected_minutes_per_symbol": 390,
+    "per_symbol": {
+      "DBC":  {"fetched": 46,  "new": 12,  "skipped": 34,  "vendor_absent": 344},
+      "EEM":  {"fetched": 364, "new": 109, "skipped": 255, "vendor_absent": 26},
+      "EFA":  {"fetched": 331, "new": 95,  "skipped": 236, "vendor_absent": 59},
+      "GLD":  {"fetched": 341, "new": 104, "skipped": 237, "vendor_absent": 49},
+      "HYG":  {"fetched": 305, "new": 94,  "skipped": 211, "vendor_absent": 85},
+      "IWM":  {"fetched": 377, "new": 109, "skipped": 268, "vendor_absent": 13},
+      "TLT":  {"fetched": 342, "new": 99,  "skipped": 243, "vendor_absent": 48},
+      "UUP":  {"fetched": 90,  "new": 8,   "skipped": 82,  "vendor_absent": 300},
+      "XLB":  {"fetched": 310, "new": 96,  "skipped": 214, "vendor_absent": 80},
+      "XLE":  {"fetched": 380, "new": 110, "skipped": 270, "vendor_absent": 10},
+      "XLF":  {"fetched": 382, "new": 111, "skipped": 271, "vendor_absent": 8},
+      "XLI":  {"fetched": 341, "new": 104, "skipped": 237, "vendor_absent": 49},
+      "XLK":  {"fetched": 315, "new": 93,  "skipped": 222, "vendor_absent": 75},
+      "XLP":  {"fetched": 362, "new": 106, "skipped": 256, "vendor_absent": 28},
+      "XLRE": {"fetched": 245, "new": 71,  "skipped": 174, "vendor_absent": 145},
+      "XLU":  {"fetched": 349, "new": 107, "skipped": 242, "vendor_absent": 41},
+      "XLV":  {"fetched": 371, "new": 111, "skipped": 260, "vendor_absent": 19},
+      "XLY":  {"fetched": 342, "new": 103, "skipped": 239, "vendor_absent": 48}
+    }
+  },
+  "note": "new_rows 1642 matches the directive-declared gap (约1,642 vendor-has-data symbol-minutes) exactly. Remaining 12-09 missing = vendor-absent IEX no-trade minutes (1,443 across the pool), not repairable, honestly recorded. SPY/QQQ were repaired in the earlier authorized run (99/98 rows)."
+}

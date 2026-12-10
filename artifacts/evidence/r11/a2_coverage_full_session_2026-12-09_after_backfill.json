@@ -1,0 +1,190 @@
+{
+ "expected_minutes_per_symbol": 390,
+ "session_date": "2026-12-09",
+ "symbols": {
+  "DBC": {
+   "backfill_minutes": 12,
+   "merged_coverage": 0.1179,
+   "merged_minutes": 46,
+   "missing_minutes": 344,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.0872,
+   "realtime_minutes": 34
+  },
+  "EEM": {
+   "backfill_minutes": 109,
+   "merged_coverage": 0.9308,
+   "merged_minutes": 363,
+   "missing_minutes": 27,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6513,
+   "realtime_minutes": 254
+  },
+  "EFA": {
+   "backfill_minutes": 95,
+   "merged_coverage": 0.8462,
+   "merged_minutes": 330,
+   "missing_minutes": 60,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6026,
+   "realtime_minutes": 235
+  },
+  "GLD": {
+   "backfill_minutes": 104,
+   "merged_coverage": 0.8744,
+   "merged_minutes": 341,
+   "missing_minutes": 49,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6077,
+   "realtime_minutes": 237
+  },
+  "HYG": {
+   "backfill_minutes": 94,
+   "merged_coverage": 0.7821,
+   "merged_minutes": 305,
+   "missing_minutes": 85,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.541,
+   "realtime_minutes": 211
+  },
+  "IWM": {
+   "backfill_minutes": 109,
+   "merged_coverage": 0.9667,
+   "merged_minutes": 377,
+   "missing_minutes": 13,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6872,
+   "realtime_minutes": 268
+  },
+  "QQQ": {
+   "backfill_minutes": 99,
+   "merged_coverage": 0.9821,
+   "merged_minutes": 383,
+   "missing_minutes": 7,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.7333,
+   "realtime_minutes": 286
+  },
+  "SPY": {
+   "backfill_minutes": 98,
+   "merged_coverage": 0.9872,
+   "merged_minutes": 385,
+   "missing_minutes": 5,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.741,
+   "realtime_minutes": 289
+  },
+  "TLT": {
+   "backfill_minutes": 99,
+   "merged_coverage": 0.8744,
+   "merged_minutes": 341,
+   "missing_minutes": 49,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6205,
+   "realtime_minutes": 242
+  },
+  "UUP": {
+   "backfill_minutes": 8,
+   "merged_coverage": 0.2282,
+   "merged_minutes": 89,
+   "missing_minutes": 301,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.2077,
+   "realtime_minutes": 81
+  },
+  "XLB": {
+   "backfill_minutes": 96,
+   "merged_coverage": 0.7949,
+   "merged_minutes": 310,
+   "missing_minutes": 80,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.5487,
+   "realtime_minutes": 214
+  },
+  "XLE": {
+   "backfill_minutes": 110,
+   "merged_coverage": 0.9744,
+   "merged_minutes": 380,
+   "missing_minutes": 10,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6923,
+   "realtime_minutes": 270
+  },
+  "XLF": {
+   "backfill_minutes": 111,
+   "merged_coverage": 0.9795,
+   "merged_minutes": 382,
+   "missing_minutes": 8,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6949,
+   "realtime_minutes": 271
+  },
+  "XLI": {
+   "backfill_minutes": 104,
+   "merged_coverage": 0.8744,
+   "merged_minutes": 341,
+   "missing_minutes": 49,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6077,
+   "realtime_minutes": 237
+  },
+  "XLK": {
+   "backfill_minutes": 93,
+   "merged_coverage": 0.8077,
+   "merged_minutes": 315,
+   "missing_minutes": 75,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.5692,
+   "realtime_minutes": 222
+  },
+  "XLP": {
+   "backfill_minutes": 106,
+   "merged_coverage": 0.9282,
+   "merged_minutes": 362,
+   "missing_minutes": 28,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6564,
+   "realtime_minutes": 256
+  },
+  "XLRE": {
+   "backfill_minutes": 71,
+   "merged_coverage": 0.6282,
+   "merged_minutes": 245,
+   "missing_minutes": 145,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.4462,
+   "realtime_minutes": 174
+  },
+  "XLU": {
+   "backfill_minutes": 107,
+   "merged_coverage": 0.8949,
+   "merged_minutes": 349,
+   "missing_minutes": 41,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6205,
+   "realtime_minutes": 242
+  },
+  "XLV": {
+   "backfill_minutes": 111,
+   "merged_coverage": 0.9513,
+   "merged_minutes": 371,
+   "missing_minutes": 19,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6667,
+   "realtime_minutes": 260
+  },
+  "XLY": {
+   "backfill_minutes": 103,
+   "merged_coverage": 0.8769,
+   "merged_minutes": 342,
+   "missing_minutes": 48,
+   "note": "realtime_coverage ≠ merged_coverage — 补采不冒充实时",
+   "realtime_coverage": 0.6128,
+   "realtime_minutes": 239
+  }
+ },
+ "window_utc": [
+  "2026-12-09T14:30:00+00:00",
+  "2026-12-09T21:00:00+00:00"
+ ]
+}
