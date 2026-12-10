@@ -114,11 +114,61 @@ attempted; nothing remediated (nothing to remediate).
 
 1. 06:30 firing verifies §6 (collect [12-09..12-10], first fill,
    cross-process fill, group books B/C+twin activate from the 12-09
-   anchor, C3 view consumption).
+   anchor, C3 view consumption; check whether IEX stream frames flow —
+   see the evening disclosure below).
 2. AFTER that run verifies: add the evening ~23:30 CalendarTrigger to
    `\ShutuDailyRun` (D-0 steady state — rationale + command shape in
    the plan ledger; adding it earlier would have turned the 12-11
-   morning run into a NO_OP).
+   morning run into a NO_OP). Directive 12-10 evening §5 grants this
+   without further sign-off.
 3. Evening: verify the first NORMAL same-day D-0 decision; refresh
-   the cockpit; write the closing gates report (5 gates remain
-   PENDING_FORWARD until then).
+   the cockpit; extend the closing gates report (5 gates remain
+   PENDING_FORWARD until then). Then STOP concentrated dev closure —
+   long-term observation only (directive §6).
+
+## Evening addendum — CI fix + controlled switchover (17:30-17:40Z)
+
+**CI failure found independently (directive §2)**: ubuntu run
+48585416025 FAILED — both fix-pass constructor tests
+(`DID NOT RAISE DevRootError`). Root cause: the production-root
+refusal compared Windows-literal constants with `Path.relative_to` —
+on POSIX the backslashes are literal filename characters that never
+nest, and an unresolved target dodged the cwd-joined production root.
+**Fix (PR #33, merged → be31a1f)**: fail-closed target resolve +
+normalized STRING containment (mirrors the guard's exclusion matcher);
+verified in BOTH frames locally before push (posix-resolve model +
+real Windows). No test skipped, no assertion lowered, isolation
+strengthened: `__post_init__` refuses production roots
+UNCONDITIONALLY — `authorized=True` through the plain constructor is
+powerless (pinned); only `bind()` assembles the real gate privately
+via `__new__`.
+
+**Switchover**: tree frozen @ be31a1f (clean); `\ShutuDailyRun` Ready
+@ be31a1f; `\ShutuR10Runtime` switched via the CONTROLLED path
+(STOP stopfile → graceful exit verified → action update → STOP
+removed → Start) — ~2 min gap, zero dual connections. New instance
+pid 37072 (lock takeover verified), heartbeat live IN_SESSION,
+analysis provenance REAL.
+
+**Incidents, honestly recorded**:
+1. ~16:58Z: updating the task action with `Set-ScheduledTask` while
+   the task was RUNNING terminated the instance (result 0xC000013A);
+   restart-on-failure did NOT fire for an external termination; the
+   orphaned python kept ticking ~20 min into a transient DNS-failure
+   window (getaddrinfo failed — the SDK reconnect loop recorded it)
+   then exited. Runtime DOWN ~17:18-17:24Z; recovered by Start-
+   ScheduledTask at 17:22Z (stale-lock takeover, single instance).
+   LESSON: never `Set-ScheduledTask` a Running task — the controlled
+   stop-update-start path above is the standing procedure.
+2. The new instance's stream diagnostics honestly self-report
+   `NO_BARS_SINCE_OPEN` (SUBSCRIBED in-session, zero vendor frames
+   since start; frame counters reset per process — whether the
+   pre-16:58Z instance received frames is unknown from current
+   counters). The runtime's own honesty label stands; IEX frame flow
+   is a 12-11 morning acceptance check. The daily chain's REST bar
+   path is unaffected.
+
+VerifyOnly @ be31a1f: daily 12/12 PASS (target 2026-12-09); R10 12/13
+— the single failing check is the single-instance lock held by the
+LIVE production instance (the control correctly refusing a second
+launch).
