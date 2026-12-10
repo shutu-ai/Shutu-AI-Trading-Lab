@@ -231,10 +231,13 @@ def _single_instance_guard(state_root: Path) -> None:
     lock.write_text(str(os.getpid()), encoding="utf-8")
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state-root", default=str(
-        REPO_ROOT / "artifacts" / "r10_state"))
+    # DEFAULT NONE — never the dev path: a production launch must not
+    # mistake the argparse default for an operator-supplied --state-root
+    # (the 12-10 live probe hit exactly that; the dev default is applied
+    # by _launch_paths, keeping dev behavior identical)
+    parser.add_argument("--state-root", default=None)
     parser.add_argument("--auth-dir", default=str(
         REPO_ROOT / "docs" / "auth" / "sources"))
     parser.add_argument("--stream-auth-record", default=None,
@@ -248,7 +251,11 @@ def main() -> int:
                              "(C:\\shutu\\state\\r10) — the dev gate stays "
                              "refused for anything under C:\\shutu")
     parser.add_argument("--interval-s", type=float, default=60.0)
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
 
     settings = resolve_launch_settings(args)
     state_root = settings.state_root

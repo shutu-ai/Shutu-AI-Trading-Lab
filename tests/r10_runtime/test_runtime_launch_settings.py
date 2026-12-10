@@ -99,5 +99,31 @@ def test_guard_accessor_uses_the_bound_root(tmp_path: Path) -> None:
         "fallback")
 
 
+def test_argparser_production_defaults_do_not_trigger_conflict() -> None:
+    """THROUGH THE REAL argparse: `--production` alone must NOT hit
+    CONFLICTING_ROOT_FLAGS. The 12-10 live probe caught exactly that —
+    an argparse DEFAULT --state-root is not an operator-supplied one,
+    so the conflict check must see None unless the operator passed the
+    flag. (Hand-built Namespaces in the tests above bypass parser
+    defaults; this one does not.)"""
+    parser = _cli().build_parser()
+    args = parser.parse_args(["--production"])
+    # under pytest the BIND itself refuses (Task 1's guard) — reaching
+    # THAT refusal (not CONFLICTING_ROOT_FLAGS) proves the conflict
+    # check passed for an unparsed-default --state-root
+    with pytest.raises(DevRootError,
+                       match="PRODUCTION_BIND_UNDER_PYTEST") as no_root:
+        _cli().resolve_launch_settings(args)
+    assert "CONFLICTING_ROOT_FLAGS" not in str(no_root.value)
+    with pytest.raises(DevRootError, match="CONFLICTING_ROOT_FLAGS"):
+        _cli().resolve_launch_settings(
+            parser.parse_args(["--production", "--state-root", "C:/x"]))
+    args_dev = parser.parse_args([])
+    paths = _cli()._launch_paths(args_dev)
+    assert paths.state_root_arg == str(
+        REPO_ROOT / "artifacts" / "r10_state")   # dev default unchanged
+    assert paths.production is False
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))
