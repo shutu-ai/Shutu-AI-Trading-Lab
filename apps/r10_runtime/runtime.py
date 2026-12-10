@@ -318,13 +318,15 @@ class R10Runtime:
                 self._inner = inner_analyzer
                 self._texts = text_map
 
-            def analyze(self, event, *, pre_context_bars):
+            def analyze(self, event, *, pre_context_bars,
+                        market_context=None):
                 licensed = self._texts.get(
                     (event.source_id, event.source_url))
                 try:
                     return self._inner.analyze(
                         event, pre_context_bars=pre_context_bars,
-                        licensed_text=licensed)
+                        licensed_text=licensed,
+                        market_context=market_context)
                 except TypeError:
                     return self._inner.analyze(
                         event, pre_context_bars=pre_context_bars)
@@ -496,23 +498,32 @@ class R10Runtime:
 
         guard_factory = lambda: AuthorizationGuardTransport(   # noqa: E731
             transport_factory(), authorization)
-        stream = ReconnectingStream(
-            StreamConfig(symbols=self._symbols), guard_factory,
-            clock=self._clock, sleep=self._sleep, pump=_pump_with_count)
+
+        def _new_stream() -> ReconnectingStream:
+            return ReconnectingStream(
+                StreamConfig(symbols=self._symbols), guard_factory,
+                clock=self._clock, sleep=self._sleep, pump=_pump_with_count)
 
         backfill = _NoWireBackfill()
+        runtime_self = self   # closure for the lifecycle handle below
 
         class _Handle:
             def start(self) -> None:
-                pass
+                # a lifecycle-stopped stream can never resume (step()
+                # returns a terminal False) — every SESSION_START binds
+                # a FRESH stream over the same collector
+                runtime_self._stream = _new_stream()
 
             def stop(self) -> None:
-                inner = getattr(stream, "_transport", None)
-                if inner is not None:
-                    inner.close()
+                # the PUBLIC lifecycle stop — a raw transport close would
+                # be lazily reconnected by the next pump (found live
+                # 12-09→10: bars flowed 46min past close because
+                # _Handle.stop closed ReconnectingStream._transport
+                # behind its back)
+                runtime_self._stream.stop(reason="SESSION_CLOSE")
 
         self._collector = collector
-        self._stream = stream
+        self._stream = _new_stream()
         self._runner = SessionRunner(
             self._calendar, lambda: _Handle(), collector, backfill,
             self._state_root, clock=self._clock, symbols=self._symbols)
@@ -564,15 +575,35 @@ class R10Runtime:
             except Exception as exc:   # session lifecycle errors are honest
                 phase = f"RUNNER_ERROR:{type(exc).__name__}"
                 self._last_error = f"runner: {exc}"
-            try:
-                stream_events = self._pump_stream()
+            session_phase = phase   # health/analysis judge the SESSION phase
+            if self._runner.session_active:
+                try:
+                    stream_events = self._pump_stream()
+                    stream_state = self._stream_state_label()
+                except Exception as exc:
+                    # a stream-side crash stops the STREAM module only —
+                    # never the process (review fix 7)
+                    stream_events = 0
+                    stream_state = f"ERROR:{type(exc).__name__}"
+                    self._last_error = f"stream: {exc}"
+            else:
+                # read-only label while the session is closed — pumping
+                # here would lazily reconnect the swept-close stop
                 stream_state = self._stream_state_label()
+            try:
+                recovery = self._runner.sweep_missed_close(now)
             except Exception as exc:
-                # a stream-side crash stops the STREAM module only —
-                # never the process (review fix 7)
-                stream_events = 0
-                stream_state = f"ERROR:{type(exc).__name__}"
-                self._last_error = f"stream: {exc}"
+                self._last_error = f"recovery_sweep: {exc}"
+            else:
+                if recovery is not None:
+                    # report the sweep as the phase only while the
+                    # session is quiet — a SESSION_START/IN_SESSION tick
+                    # keeps its session phase (the sweep's evidence is
+                    # the coverage file, not the heartbeat phase)
+                    if session_phase not in ("SESSION_START", "IN_SESSION",
+                                             "SESSION_END"):
+                        phase = "RECOVERY_SWEEP"
+                    self._mark_day_persisted(recovery.session_date)
             try:
                 self._classify_health(phase, now)
             except Exception as exc:
@@ -765,6 +796,36 @@ class R10Runtime:
             self._bars_persisted_cumulative += written
             self._last_bar_persist_at = self._clock()
         return written
+
+    def _mark_day_persisted(self, day: dt.date | None) -> None:
+        """After a recovery sweep hydrated a day's persisted bars into
+        the in-memory store, seed the persistence dedup set from the
+        SAME file — otherwise the next ``_persist_new_bars`` would
+        append every hydrated row straight back (duplicate lines in the
+        daily jsonl)."""
+        if day is None:
+            return
+        path = self._state_root.resolve(
+            f"stream/bars/{day.isoformat()}.jsonl")
+        if not path.exists():
+            return
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            self._last_error = f"persist_seed: {exc}"
+            return
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                ts = dt.datetime.fromisoformat(
+                    str(row["ts_event_utc"]).replace("Z", "+00:00"))
+                self._persisted_bar_keys.add((
+                    row["asset_id"],
+                    ts.astimezone(dt.timezone.utc).isoformat()))
+            except (ValueError, KeyError):
+                continue
 
     def _load_analysis_state(self) -> None:
         """§4: analyzed events + cooldown survive process restarts —
@@ -979,12 +1040,20 @@ class R10Runtime:
         # mega-burst of per-event calls
         fresh = fresh[:_MAX_EVENTS_PER_SYNTHESIS]
         try:
+            # C4 (2026-12-10): the runtime's own persisted macro
+            # (BLS/BEA) + fundamentals facts join the synthesis context —
+            # bounded, provenance-tagged; lazy import breaks the
+            # fused_synthesis ↔ runtime module cycle
+            from apps.r10_runtime.fused_synthesis import load_market_context
+            market_context = load_market_context(self._state_root)
+            extra = ({"market_context": market_context}
+                     if market_context is not None else {})
             assessment = run_unified_synthesis(
                 events=fresh,
                 bar_store=self._collector.store
                 if self._collector is not None else MinuteBarStore(),
                 llm=self._llm, asof_utc=now, symbols=self._symbols,
-                llm_licensed_sources=_LLM_LICENSED_SOURCES)
+                llm_licensed_sources=_LLM_LICENSED_SOURCES, **extra)
         except Exception as exc:
             # honest refusal (e.g. REPLY_UNPARSABLE) + refusal COOLDOWN
             # (review fix 6): the next attempt waits for the interval —
