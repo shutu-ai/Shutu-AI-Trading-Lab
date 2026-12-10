@@ -1,0 +1,1112 @@
+{
+ "date_convention": "报告日期按 UTC 日选取（r10 runtime 心跳/视图均为 UTC 记录）；生产链记录使用其内嵌的 ET 会话日（asof_date/session_date），按记录原样引用。",
+ "generated_at_utc": "2026-12-10T09:31:57+00:00",
+ "honesty_labels": {
+  "AI_PROVIDER": "REAL:DEEPSEEK:deepseek-chat (budget=$20.00, cap=1000 calls)",
+  "BROKER_BEHAVIOR": "MOCK_ONLY",
+  "EXECUTION_BACKEND": "FAKE_BROKER",
+  "data": "OFFLINE_LOCAL_SNAPSHOT_ONLY",
+  "performance": "MOCK_ACCOUNT_ONLY — never backtest equity, never strategy effectiveness"
+ },
+ "report_date": "2026-12-10",
+ "schema": "r11_daily_business_report_v1",
+ "sections": {
+  "s1_market_events": {
+   "assessment_outcome_count": 3,
+   "assessment_status": "PRESENT",
+   "connection": "STALE",
+   "coverage_days": [
+    "2026-12-10"
+   ],
+   "licensed_outcome_count": 3,
+   "llm_transmission_evidence": {
+    "fed_press": "PROMPTED",
+    "gdelt_doc": "PROMPTED"
+   },
+   "market_read": "Synthesis over 3 licensed outcome(s) from fed_press, gdelt_doc: majority per-asset read SPY=UNCERTAIN, QQQ=UNCERTAIN, XLK=NEUTRAL, XLF=NEUTRAL, XLE=NEUTRAL, XLV=NEUTRAL, XLY=NEUTRAL, XLP=NEUTRAL, XLI=NEUTRAL, XLB=NEUTRAL, XLU=NEUTRAL, XLRE=NEUTRAL, GLD=NEUTRAL, TLT=NEUTRAL, HYG=NEUTRAL, DBC=NEUTRAL, UUP=NEUTRAL, IWM=NEUTRAL, EFA=NEUTRAL, EEM=NEUTRAL.",
+   "provenance_by_source": {
+    "alpaca_news": "REAL",
+    "bea_api": "REAL",
+    "bls_bd": "REAL",
+    "edgar": "REAL",
+    "edgar_xbrl": "REAL",
+    "fed_press": "REAL",
+    "gdelt_doc": "REAL"
+   },
+   "source_ledger_report_date": {
+    "counts": {
+     "bea_api": 0,
+     "bls_bd": 1,
+     "edgar": 0,
+     "fed_press": 36,
+     "gdelt_doc": 29
+    },
+    "date": "2026-12-10"
+   },
+   "source_ledger_totals": {
+    "bea_api": 1,
+    "bls_bd": 2,
+    "edgar": 200,
+    "fed_press": 732,
+    "gdelt_doc": 229
+   },
+   "source_status": {
+    "alpaca_news": "SKIPPED",
+    "bea_api": "CADENCE_WAIT",
+    "bls_bd": "CADENCE_WAIT",
+    "edgar": "CADENCE_WAIT",
+    "edgar_xbrl": "CADENCE_WAIT",
+    "fed_press": "CADENCE_WAIT",
+    "gdelt_doc": "Too Many Requests"
+   },
+   "sources_cited": [
+    "fed_press",
+    "gdelt_doc"
+   ],
+   "view_generated_at": "2026-12-10 09:31:07.728243+00:00",
+   "view_path": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\artifacts\\r10_state\\runtime\\view_latest.json"
+  },
+  "s2_market_understanding": {
+   "assessment_meta": {
+    "assessment_id": "8610e5f2d53228238fdbb0097cf6760c1ed296fbd43f626c1c989d17a0e642c4",
+    "conflicts": 0,
+    "contradictions": 5,
+    "facts": 21,
+    "inferences": 8,
+    "llm_transmission_evidence": {
+     "fed_press": "PROMPTED",
+     "gdelt_doc": "PROMPTED"
+    },
+    "locked_at": "2026-12-10 00:39:24.715980+00:00",
+    "outcomes": 3,
+    "sources_cited": [
+     "fed_press",
+     "gdelt_doc"
+    ],
+    "unknowns": 12
+   },
+   "direction_tally": {
+    "NEUTRAL": 18,
+    "UNCERTAIN": 2
+   },
+   "impacts": [
+    {
+     "asset": "SPY",
+     "confidence": 0.2,
+     "direction": "UNCERTAIN",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 2
+    },
+    {
+     "asset": "QQQ",
+     "confidence": 0.2,
+     "direction": "UNCERTAIN",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 2
+    },
+    {
+     "asset": "XLK",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "XLF",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "XLE",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "XLV",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "XLY",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "XLP",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "XLI",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "XLB",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "XLU",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "XLRE",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "GLD",
+     "confidence": 0.35,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 1
+    },
+    {
+     "asset": "TLT",
+     "confidence": 0.275,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 2
+    },
+    {
+     "asset": "HYG",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "DBC",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "UUP",
+     "confidence": 0.35,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 1
+    },
+    {
+     "asset": "IWM",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "EFA",
+     "confidence": 0.0,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 0
+    },
+    {
+     "asset": "EEM",
+     "confidence": 0.35,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 1
+    }
+   ],
+   "non_zero_vote_assets": [
+    {
+     "asset": "SPY",
+     "confidence": 0.2,
+     "direction": "UNCERTAIN",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 2
+    },
+    {
+     "asset": "QQQ",
+     "confidence": 0.2,
+     "direction": "UNCERTAIN",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 2
+    },
+    {
+     "asset": "GLD",
+     "confidence": 0.35,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 1
+    },
+    {
+     "asset": "TLT",
+     "confidence": 0.275,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 2
+    },
+    {
+     "asset": "UUP",
+     "confidence": 0.35,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 1
+    },
+    {
+     "asset": "EEM",
+     "confidence": 0.35,
+     "direction": "NEUTRAL",
+     "source_ids": [
+      "fed_press",
+      "gdelt_doc"
+     ],
+     "votes": 1
+    }
+   ],
+   "zero_vote_neutral_assets": [
+    "XLK",
+    "XLF",
+    "XLE",
+    "XLV",
+    "XLY",
+    "XLP",
+    "XLI",
+    "XLB",
+    "XLU",
+    "XLRE",
+    "HYG",
+    "DBC",
+    "IWM",
+    "EFA"
+   ]
+  },
+  "s3_strategy_choice": {
+   "data_admission": {
+    "admission_blockers": [
+     "ADMISSION_NOT_RELEASED",
+     "LICENSE_NOT_VERIFIED",
+     "PIT_ASSUMED_NOT_VERIFIED"
+    ],
+    "data_cut_utc": {
+     "QQQ": "2026-12-07T21:00:00+00:00",
+     "SPY": "2026-12-07T21:00:00+00:00"
+    },
+    "data_quality": "HISTORICAL_EXPLORATORY",
+    "dataset_hash": "e48d74d6a1dc800b7b8310df44377ab9529becc63a6873fcdefe5c3b49b7a052",
+    "last_snapshot_session": "2026-12-08",
+    "research_admitted": false,
+    "source_mode": "historical"
+   },
+   "record": {
+    "account_id": "MOCK-ACCT-001",
+    "action": "PENDING",
+    "asof_date": "2026-12-08",
+    "asof_utc": "2026-12-08T14:30:00+00:00",
+    "cash": "40000.00",
+    "chosen_strategy": "ma_cross_trend",
+    "cycle_id": "dcy-3d7475e31eb3f5a6",
+    "cycle_number": 6,
+    "decision_status": "PENDING",
+    "equity": "40000.00",
+    "execution": [
+     {
+      "decision_session": "2026-12-07",
+      "fill_session": "2026-12-08",
+      "fills": 0,
+      "outcomes": [],
+      "pending_cycle_id": "dcy-87480cba00b8d45e",
+      "reasons": [],
+      "refusals": 0,
+      "skipped_legs": {}
+     }
+    ],
+    "info_events": [],
+    "info_status": "NO_USABLE_EVENTS_AT_ASOF",
+    "positions": {},
+    "reasons": [
+     "PENDING_NEXT_SESSION_OPEN"
+    ],
+    "regime_labels": [
+     "TREND_DOWN"
+    ],
+    "session_date": "2026-12-08",
+    "target": {
+     "allocation": {},
+     "cash_weight": "1",
+     "decision_hash": "93c65cd2295df91cc03f46787c473d828334c49cc21c42359630c5d85905ba24"
+    },
+    "workflow_version": "business-daily-v0.3"
+   },
+   "record_source_path": "C:\\shutu\\runs\\production\\daily_cycle_20261210_043002\\sessions\\2026-12-08\\summary.json",
+   "shadow_books": {
+    "B1_buy_hold_50_50": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "105.95",
+     "chosen_strategy": "B1_buy_hold_50_50",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\B1_buy_hold_50_50\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-1100.72",
+     "derived_pnl_pct": "-2.7518",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "38899.28",
+     "positions": {
+      "QQQ": "30",
+      "SPY": "27"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "QQQ": "0.5",
+      "SPY": "0.5"
+     },
+     "target_cash_weight": "0.0"
+    },
+    "core_satellite_70_30": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "192.57",
+     "chosen_strategy": "core_satellite_70_30",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\core_satellite_70_30\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-1042.55",
+     "derived_pnl_pct": "-2.6064",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "38957.45",
+     "positions": {
+      "QQQ": "21",
+      "SPY": "35"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "QQQ": "0.35",
+      "SPY": "0.65"
+     },
+     "target_cash_weight": "0.00"
+    },
+    "learning_blend": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "11203.70",
+     "chosen_strategy": "learning_blend",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\learning_blend\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-722.30",
+     "derived_pnl_pct": "-1.8058",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "39277.70",
+     "positions": {
+      "QQQ": "10",
+      "SPY": "30"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "QQQ": "0.16399382",
+      "SPY": "0.55076290"
+     },
+     "target_cash_weight": "0.28524328"
+    },
+    "vol_target_10": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "16384.60",
+     "chosen_strategy": "vol_target_10",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\vol_target_10\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-540.52",
+     "derived_pnl_pct": "-1.3513",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "39459.48",
+     "positions": {
+      "SPY": "32"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "SPY": "0.5994"
+     },
+     "target_cash_weight": "0.4006"
+    }
+   }
+  },
+  "s4_plan_vs_actual": {
+   "idempotent_replay": true,
+   "pending_open": 1,
+   "record": {
+    "account_id": "MOCK-ACCT-001",
+    "action": "PENDING",
+    "asof_date": "2026-12-08",
+    "asof_utc": "2026-12-08T14:30:00+00:00",
+    "cash": "40000.00",
+    "chosen_strategy": "ma_cross_trend",
+    "cycle_id": "dcy-3d7475e31eb3f5a6",
+    "cycle_number": 6,
+    "decision_status": "PENDING",
+    "equity": "40000.00",
+    "execution": [
+     {
+      "decision_session": "2026-12-07",
+      "fill_session": "2026-12-08",
+      "fills": 0,
+      "outcomes": [],
+      "pending_cycle_id": "dcy-87480cba00b8d45e",
+      "reasons": [],
+      "refusals": 0,
+      "skipped_legs": {}
+     }
+    ],
+    "info_events": [],
+    "info_status": "NO_USABLE_EVENTS_AT_ASOF",
+    "positions": {},
+    "reasons": [
+     "PENDING_NEXT_SESSION_OPEN"
+    ],
+    "regime_labels": [
+     "TREND_DOWN"
+    ],
+    "session_date": "2026-12-08",
+    "target": {
+     "allocation": {},
+     "cash_weight": "1",
+     "decision_hash": "93c65cd2295df91cc03f46787c473d828334c49cc21c42359630c5d85905ba24"
+    },
+    "workflow_version": "business-daily-v0.3"
+   },
+   "record_source_path": "C:\\shutu\\runs\\production\\daily_cycle_20261210_043002\\sessions\\2026-12-08\\summary.json",
+   "shadow_books": {
+    "B1_buy_hold_50_50": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "105.95",
+     "chosen_strategy": "B1_buy_hold_50_50",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\B1_buy_hold_50_50\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-1100.72",
+     "derived_pnl_pct": "-2.7518",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "38899.28",
+     "positions": {
+      "QQQ": "30",
+      "SPY": "27"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "QQQ": "0.5",
+      "SPY": "0.5"
+     },
+     "target_cash_weight": "0.0"
+    },
+    "core_satellite_70_30": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "192.57",
+     "chosen_strategy": "core_satellite_70_30",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\core_satellite_70_30\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-1042.55",
+     "derived_pnl_pct": "-2.6064",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "38957.45",
+     "positions": {
+      "QQQ": "21",
+      "SPY": "35"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "QQQ": "0.35",
+      "SPY": "0.65"
+     },
+     "target_cash_weight": "0.00"
+    },
+    "learning_blend": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "11203.70",
+     "chosen_strategy": "learning_blend",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\learning_blend\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-722.30",
+     "derived_pnl_pct": "-1.8058",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "39277.70",
+     "positions": {
+      "QQQ": "10",
+      "SPY": "30"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "QQQ": "0.16399382",
+      "SPY": "0.55076290"
+     },
+     "target_cash_weight": "0.28524328"
+    },
+    "vol_target_10": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "16384.60",
+     "chosen_strategy": "vol_target_10",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\vol_target_10\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-540.52",
+     "derived_pnl_pct": "-1.3513",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "39459.48",
+     "positions": {
+      "SPY": "32"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "SPY": "0.5994"
+     },
+     "target_cash_weight": "0.4006"
+    }
+   },
+   "timing": {
+    "availability_rule": "ASSUMED next-open: a session close becomes information-available at the NEXT session open — never backfilled",
+    "decision_instant_utc": "2026-12-08T14:30:00+00:00",
+    "decision_session": "2026-12-08",
+    "execution_policy": "PENDING decisions execute only at a strictly later session's open via the persistent mock account; no same-stamp fill"
+   }
+  },
+  "s5_strategy_pnl_risk": {
+   "books": {
+    "B1_buy_hold_50_50": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "105.95",
+     "chosen_strategy": "B1_buy_hold_50_50",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\B1_buy_hold_50_50\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-1100.72",
+     "derived_pnl_pct": "-2.7518",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "38899.28",
+     "positions": {
+      "QQQ": "30",
+      "SPY": "27"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "QQQ": "0.5",
+      "SPY": "0.5"
+     },
+     "target_cash_weight": "0.0"
+    },
+    "core_satellite_70_30": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "192.57",
+     "chosen_strategy": "core_satellite_70_30",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\core_satellite_70_30\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-1042.55",
+     "derived_pnl_pct": "-2.6064",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "38957.45",
+     "positions": {
+      "QQQ": "21",
+      "SPY": "35"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "QQQ": "0.35",
+      "SPY": "0.65"
+     },
+     "target_cash_weight": "0.00"
+    },
+    "learning_blend": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "11203.70",
+     "chosen_strategy": "learning_blend",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\learning_blend\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-722.30",
+     "derived_pnl_pct": "-1.8058",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "39277.70",
+     "positions": {
+      "QQQ": "10",
+      "SPY": "30"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "QQQ": "0.16399382",
+      "SPY": "0.55076290"
+     },
+     "target_cash_weight": "0.28524328"
+    },
+    "vol_target_10": {
+     "action": "PENDING",
+     "blocked_cycles": 1,
+     "cash": "16384.60",
+     "chosen_strategy": "vol_target_10",
+     "completed_cycles": 6,
+     "daily_state_path": "C:\\shutu\\state\\shadow\\vol_target_10\\daily_state.json",
+     "decision_status": "PENDING",
+     "derivation_note": "推算（重构）：最新记录权益 − 首笔完成记录初始资金；均取自 daily_state.json 原文",
+     "derived_pnl": "-540.52",
+     "derived_pnl_pct": "-1.3513",
+     "equity_points": 6,
+     "info_status": "NO_INFORMATION",
+     "initial_asof": "2026-12-01",
+     "initial_cash": "40000.00",
+     "latest_asof": "2026-12-08",
+     "latest_equity": "39459.48",
+     "positions": {
+      "SPY": "32"
+     },
+     "reasons": [
+      "PENDING_NEXT_SESSION_OPEN"
+     ],
+     "regime_labels": [
+      "TREND_DOWN"
+     ],
+     "target_allocation": {
+      "SPY": "0.5994"
+     },
+     "target_cash_weight": "0.4006"
+    }
+   },
+   "ledger_ok": {
+    "B1_buy_hold_50_50": true,
+    "core_satellite_70_30": true,
+    "vol_target_10": true
+   },
+   "performance_label": "MOCK_ACCOUNT_ONLY — never backtest equity, never strategy effectiveness"
+  },
+  "s6_ai_influence": {
+   "bridge": {
+    "assessment_fields_in_record": [],
+    "bridge_module": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\src\\trading_lab\\business\\r10_bridge.py",
+    "reached_production": false,
+    "record_keys_scanned": true
+   },
+   "llm": {
+    "actual_cost_usd_committed": {
+     "actual_cost_usd_sum": "0.144806",
+     "committed_rows": 171,
+     "path": "C:\\shutu\\state\\llm\\budget.sqlite3"
+    },
+    "budget_call_cap": "1000",
+    "budget_cap_usd": "20.00",
+    "calls_by_day": {
+     "2026-12-01": 1,
+     "2026-12-02": 1,
+     "2026-12-08": 113,
+     "2026-12-09": 38,
+     "2026-12-10": 6
+    },
+    "last_authorization_ref": "R10-directive-2026-12-08 §5 (AUTH-B-R10 真实AI分析)",
+    "last_call_ts": "2026-12-10T00:39:58.214143+00:00",
+    "ledger_path": "C:\\shutu\\state\\llm\\llm_calls.jsonl",
+    "ledger_spent_after_last": "0.144806",
+    "report_date_calls": 6,
+    "report_date_est_cost_usd": "0.008177",
+    "total_calls": 159,
+    "total_est_cost_usd": "0.128118"
+   },
+   "llm_transmission": {
+    "fed_press": "PROMPTED",
+    "gdelt_doc": "PROMPTED"
+   }
+  },
+  "s7_research_learning": {
+   "challenger": {
+    "as_of": "2026-12-08",
+    "challenger": {
+     "id": "learning_blend",
+     "sharpe": -0.365216,
+     "version": "496489236af3a3eb"
+    },
+    "comparison_window": [
+     "2026-11-10",
+     "2026-12-08"
+    ],
+    "evaluation_days": 20,
+    "incumbent": {
+     "id": "core_satellite_70_30",
+     "sharpe": -0.742842
+    },
+    "status": "CHALLENGER_LEADING"
+   },
+   "degradation_daily": {
+    "as_of": "2026-12-08",
+    "rules_not_evaluable": [
+     "NEGATIVE_SHARPE_STREAK:insufficient applied data (5d; needs window+streak-1 = 39d for a full judgement)",
+     "DRAWDOWN_EXCEEDS_PREVIOUS:no previous version application-period stream recorded (first version — the comparison baseline does not exist yet)"
+    ],
+    "status": "NOT_EVALUABLE",
+    "version": "496489236af3a3eb"
+   },
+   "degradation_last": "DEGRADED",
+   "last_train_end": "2026-11-30",
+   "last_version": "496489236af3a3eb",
+   "learning_method": "inverse_vol_weights",
+   "trigger_log": {
+    "last_line": "[learning-daily] verdict=NOT_DUE wrote=False versions_recorded=75",
+    "path": "C:\\shutu\\runs\\production\\daily_cycle_20261210_043002\\logs\\learning_trigger.log"
+   },
+   "updated_at": "2026-12-01T21:46:11+00:00",
+   "versions_count": 75,
+   "versions_path": "C:\\shutu\\state\\learning\\versions.json"
+  },
+  "s8_sources_health": {
+   "bars_sessions": [
+    "2026-12-08",
+    "2026-12-09"
+   ],
+   "bls": {
+    "probe_evidence": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\artifacts\\evidence\\r11\\a3_bls_probe_2026-12-10.md",
+    "probe_verdict": "BLOCKED_EGRESS (vendor-side IP denial of this machine's egress exit)",
+    "source_status": "CADENCE_WAIT"
+   },
+   "coverage_digest": {
+    "backfill_error": null,
+    "closed_at": "2026-12-10T09:12:05.781241+00:00",
+    "covered_minutes": {
+     "DBC": 46,
+     "EEM": 363,
+     "EFA": 330,
+     "GLD": 341,
+     "HYG": 305,
+     "IWM": 377,
+     "QQQ": 383,
+     "SPY": 385,
+     "TLT": 341,
+     "UUP": 89,
+     "XLB": 310,
+     "XLE": 380,
+     "XLF": 382,
+     "XLI": 341,
+     "XLK": 315,
+     "XLP": 362,
+     "XLRE": 245,
+     "XLU": 349,
+     "XLV": 371,
+     "XLY": 342
+    },
+    "expected_total": 390,
+    "hydrated_from_disk": 6393,
+    "path": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\artifacts\\r10_state\\stream\\coverage\\2026-12-09.json",
+    "recovered_after_restart": true,
+    "still_missing": {
+     "DBC": 344,
+     "EEM": 27,
+     "EFA": 60,
+     "GLD": 49,
+     "HYG": 85,
+     "IWM": 13,
+     "QQQ": 7,
+     "SPY": 5,
+     "TLT": 49,
+     "UUP": 301,
+     "XLB": 80,
+     "XLE": 10,
+     "XLF": 8,
+     "XLI": 49,
+     "XLK": 75,
+     "XLP": 28,
+     "XLRE": 145,
+     "XLU": 41,
+     "XLV": 19,
+     "XLY": 48
+    }
+   },
+   "coverage_full": {
+    "avg_merged_coverage": "0.8150",
+    "avg_note": "均值/最差为对 coverage_full_session_*.json 已记录值的推算汇总",
+    "expected_minutes_per_symbol": 390,
+    "path": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\artifacts\\r10_state\\stream\\coverage_full_session_2026-12-09.json",
+    "worst_symbols": [
+     [
+      "DBC",
+      "0.1179"
+     ],
+     [
+      "EEM",
+      "0.9308"
+     ],
+     [
+      "EFA",
+      "0.8462"
+     ]
+    ]
+   },
+   "coverage_session": "2026-12-09",
+   "heartbeat_path": "C:\\dev-projects\\Shutu-AI-Trading-Lab\\.claude\\worktrees\\business-mvp-v01\\artifacts\\r10_state\\runtime\\heartbeat.json",
+   "last_error": "gdelt_doc: HTTP Error 429: Too Many Requests",
+   "last_tick_utc": "2026-12-10T09:31:23.198065+00:00",
+   "phase": "PRE_OPEN",
+   "pid": 28776,
+   "provenance": {
+    "alpaca_news": "REAL",
+    "bea_api": "REAL",
+    "bls_bd": "REAL",
+    "edgar": "REAL",
+    "edgar_xbrl": "REAL",
+    "fed_press": "REAL",
+    "gdelt_doc": "REAL"
+   },
+   "source_status": {
+    "alpaca_news": "SKIPPED",
+    "bea_api": "CADENCE_WAIT",
+    "bls_bd": "CADENCE_WAIT",
+    "edgar": "CADENCE_WAIT",
+    "edgar_xbrl": "CADENCE_WAIT",
+    "fed_press": "CADENCE_WAIT",
+    "gdelt_doc": "Too Many Requests"
+   },
+   "stream_counters": {
+    "bars_ingested": 0,
+    "bars_persisted_cumulative": 0,
+    "reconnects": 0,
+    "stop_reason": null,
+    "transport_errors": 0
+   },
+   "stream_health": {
+    "detail": "session_phase=PRE_OPEN",
+    "label": "EXPECTED_QUIET"
+   },
+   "stream_state": "DISCONNECTED",
+   "tick_index": 20
+  },
+  "s9_next_day_plan": {
+   "cockpit": {
+    "index_freshness": {
+     "mtime_utc": "2026-12-10T04:30:14.675636+00:00",
+     "size_bytes": 209010
+    },
+    "schedule_snapshot": {
+     "next_run_iso": "2026-12-08T06:30:00",
+     "query_utc": "2026-12-07T10:16:15Z",
+     "status": "Ready"
+    }
+   },
+   "coverage_beyond_chain": "2026-12-09",
+   "coverage_session_latest": "2026-12-09",
+   "last_chain_session": "2026-12-08",
+   "next_session_after_last": {
+    "date": "2026-12-09",
+    "rule": "周末规则推算（MarketCalendar，节假日表未供给 — 无授权供应商日历）"
+   },
+   "schedule": {
+    "last_result": "0",
+    "last_run_time": "12/10/2026 06:30:01",
+    "missed_runs": "0",
+    "next_run_time": "12/11/2026 06:30:00",
+    "query": "OK (Get-ScheduledTaskInfo via WinPS 5.1)",
+    "state": "Ready"
+   }
+  }
+ }
+}
