@@ -419,6 +419,12 @@ def _recovery_chain(shim: ShimPython, *, sessions: list[str],
             {"exit": 0, "stdout": json.dumps({"verdict": "DUE"})}],
         "run_learning_shadow.py": [
             {"exit": 0, "stdout": "ok"} for _ in range(n_blend)],
+        "run_ai_group_books.py": [
+            {"exit": 0, "stdout": '{"groups": ["group_b_ai_fixed", '
+                                  '"group_c_ai_adaptive"]}'}
+            for _ in range(max(n_shadow, n_blend, 1))],
+        "run_daily_business_report.py": [
+            {"exit": 0, "stdout": '{"status": "OK"}'}],
         "generate.py": [{"exit": 0, "stdout": "ok"}],
     })
 
@@ -605,6 +611,12 @@ def test_recovery_asof_failure_is_partial_not_abort(tmp_path):
             {"exit": 0, "stdout": json.dumps({"verdict": "DUE"})}],
         "run_learning_shadow.py": [
             {"exit": 0, "stdout": "ok"} for _ in range(3)],
+        "run_ai_group_books.py": [
+            {"exit": 0, "stdout": '{"groups": ["group_b_ai_fixed", '
+                                  '"group_c_ai_adaptive"]}'}
+            for _ in range(3)],
+        "run_daily_business_report.py": [
+            {"exit": 0, "stdout": '{"status": "OK"}'}],
         "generate.py": [{"exit": 0, "stdout": "ok"}],
     })
     run = _run(tmp_path, shim, now="2026-12-05T04:30:00Z")

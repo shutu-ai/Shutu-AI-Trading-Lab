@@ -78,6 +78,7 @@ param(
     [string]$OutRoot = "C:\shutu\runs\production",
     [string]$SecretsDir = "C:\shutu\secrets",
     [string]$LlmStateDir = "C:\shutu\state\llm",
+    [string]$R10ViewPath = "",
     [string]$Python = "",
     [string]$ExpectedRepoSha = "",
     [datetime]$NowUtc = [datetime]::MinValue
@@ -108,6 +109,11 @@ if ($env:PYTEST_CURRENT_TEST) {
 }
 if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
 if (-not $Python) { $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe" }
+# C3 (R11 wave-2 §2.3): production R10 fused view consumed by the daily
+# chain through the gate-preserving bridge
+if (-not $R10ViewPath) {
+    $R10ViewPath = Join-Path $StateRoot "r10\runtime\assessment_latest.json"
+}
 function UtcNow {
     if ($NowUtc -ne [datetime]::MinValue) { $NowUtc.ToUniversalTime() }
     else { (Get-Date).ToUniversalTime() }
@@ -136,6 +142,7 @@ $S = @{
     decision_asof = ""; information_available_at = ""; availability_basis = ""
     market_data_cutoff = $null; pending_execution_session = $null
     collect_start = $null; collect_end = $null
+    r10_view = $null
     sessions_decided = @(); auth_ref = $null; info_status = "NONE"
     business_result = $null; learning_verdict = $null
     shadow_sessions = @(); learning_blend_sessions = @()
@@ -158,6 +165,7 @@ function Write-Evidence {
         market_data_cutoff = $S.market_data_cutoff
         pending_execution_session = $S.pending_execution_session
         collect_window = @{ start = $S.collect_start; end = $S.collect_end }
+        r10_view = $S.r10_view
         sessions_decided = $S.sessions_decided
         shadow_sessions = $S.shadow_sessions
         learning_blend_sessions = $S.learning_blend_sessions
@@ -581,6 +589,16 @@ if ($InfoArgs.Count -eq 0) {
         $S.info_status = "NONE"
     }
 }
+# ---- C3 (R11 wave-2 §2.3): the R10 fused view joins EVERY decision cycle
+# when the production view file exists; a missing file bridges NOTHING
+# (the flag stays unset — honest degradation, disclosed in the evidence)
+$R10Args = @()
+if (Test-Path $R10ViewPath) {
+    $R10Args = @("--r10-view-path", $R10ViewPath)
+    $S.r10_view = @{ status = "WIRED"; path = $R10ViewPath }
+} else {
+    $S.r10_view = @{ status = "FILE_MISSING_DEGRADED"; path = $R10ViewPath }
+}
 # the LLM analyzer travels WITH its information file — the workflow
 # refuses an activation without events, and dropping them together
 # turns an information outage into a MOCK-fallback cycle instead of a
@@ -652,7 +670,7 @@ foreach ($sIso in @($allSessions)) {
         "--mode", "daily", "--asof", $asofS,
         "--snapshot-dir", $MergedDir,
         "--state-dir", $StateDir, "--output-dir", $sOut
-    ) + $InfoArgs + $LlmArgs
+    ) + $InfoArgs + $LlmArgs + $R10Args
     $rcCycle = Invoke-Stage "daily_cycle_$sIso" $false $cycleArgv
     if ($rcCycle -ne 0) { Abort "daily_cycle_$sIso" $rcCycle "CYCLE_FAILED" }
     $S.sessions_decided += $sIso
@@ -675,7 +693,7 @@ if (-not $targetSummaryDir) {
             "--mode", "daily", "--asof", $asofS,
             "--snapshot-dir", $MergedDir,
             "--state-dir", $StateDir, "--output-dir", $sOut
-        ) + $InfoArgs + $LlmArgs
+        ) + $InfoArgs + $LlmArgs + $R10Args
         $rcCycle = Invoke-Stage "daily_cycle_$DecisionTargetIso" $false $cycleArgv
         if ($rcCycle -ne 0) { Abort "daily_cycle_$DecisionTargetIso" $rcCycle "CYCLE_FAILED" }
         $S.sessions_decided += $DecisionTargetIso
@@ -868,6 +886,42 @@ if ($script:RecoveryAsofFailed.Count -gt 0) {
     Add-Stage "learning_blend_shadow" $blendWorst $true
 }
 
+# ---- Group B/C books (OPTIONAL; R11 wave-2 §4): one invocation per
+# DECIDED session — the fair-competition forward experiment advances
+# with the chain. INTERNAL_SHADOW mock accounts; a missing R10 view
+# degrades Group B honestly inside the runner.
+$groupWorst = 0
+$groupLog = Join-Path $LogDir "group_books.log"
+foreach ($sIso in $S.sessions_decided) {
+    if (-not $sessionAsof.ContainsKey($sIso)) { continue }
+    New-Item -ItemType Directory -Force $LogDir | Out-Null
+    & $Python (Join-Path $RepoRoot "scripts\run_ai_group_books.py") `
+        --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --output-root (Join-Path $RunDir "groups\$sIso") `
+        --r10-view-path $R10ViewPath *>> $groupLog
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { $groupWorst = $rc }
+}
+Add-Stage "group_books" $groupWorst $true
+
+# ---- daily business report (OPTIONAL; R11 wave-2 §9/§10): the E4
+# nine-investor-answers report regenerates EVERY night from real records
+# into the ops state tree (never the frozen worktree). The schedule
+# query is skipped under an injected clock (test seam — the sandbox must
+# not touch the real Task Scheduler).
+$CockpitOutDir = Join-Path $StateRoot "cockpit"
+$ReportArgs = @(
+    (Join-Path $RepoRoot "scripts\run_daily_business_report.py"),
+    "--out-dir", (Join-Path $CockpitOutDir "reports"),
+    "--production-root", $OutRoot,
+    "--shadow-root", (Join-Path $StateRoot "shadow"),
+    "--r10-state-root", (Join-Path $StateRoot "r10"),
+    "--state-root", $StateRoot,
+    "--cockpit-dir", $CockpitOutDir)
+if ($NowUtc -ne [datetime]::MinValue) { $ReportArgs += "--no-schedule-query" }
+$rcReport = Invoke-Stage "daily_business_report" $true $ReportArgs
+
 # ---- Cockpit refresh (OPTIONAL) ---------------------------------------------
 # M9: the dashboard and its schedule snapshot are OPERATIONAL OUTPUT —
 # they are generated into the ops state tree (<StateRoot>\cockpit), NOT
@@ -886,7 +940,7 @@ $replayArgv = @(
     "--mode", "daily", "--asof", $S.decision_asof,
     "--snapshot-dir", $MergedDir,
     "--state-dir", $StateDir, "--output-dir", $ReplayDir
-) + $InfoArgs + $LlmArgs
+) + $InfoArgs + $LlmArgs + $R10Args
 $rcReplay = Invoke-Stage "idempotent_replay" $true $replayArgv
 
 # ---- final status per the declared contract (§4): never unconditional ------

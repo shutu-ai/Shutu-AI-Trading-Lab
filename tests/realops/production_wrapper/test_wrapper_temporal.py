@@ -351,3 +351,108 @@ def test_verify_only_checks_scope_and_invokes_no_stage(tmp_path):
     secrets2 = _secrets(tmp_path, record=record)
     run2 = _run(tmp_path, shim, secrets2, ["-VerifyOnly"])
     assert run2.returncode == 5, run2.output
+
+
+# ---------------------------------------------------------------------------
+# R11 wave-2 §2.3: C3 production wiring — the wrapper passes the R10
+# fused view into EVERY decision cycle when the production view file
+# exists, and discloses the degradation when it does not
+# ---------------------------------------------------------------------------
+
+
+def test_r10_view_passed_to_cycles_when_present(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-03", BOUNDED_1203), "2026-12-03", BOUNDED_1203,
+        list_sessions=["2026-12-03"],
+        session_asofs={"2026-12-03": BOUNDED_1203}))
+    secrets = _secrets(tmp_path)
+    state_root = tmp_path / "state"
+    view = state_root / "r10" / "runtime" / "assessment_latest.json"
+    view.parent.mkdir(parents=True)
+    view.write_text(json.dumps({
+        "assessment_id": "r10-prod-1",
+        "locked_at": "2026-12-03T13:30:00+00:00",
+        "asset_impacts": []}), encoding="utf-8")
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    cycle = _calls(shim, "run_business_mvp.py")[0]
+    argv = cycle["argv"]
+    assert argv[argv.index("--r10-view-path") + 1] == str(view), \
+        "the wired view reaches the decision cycle verbatim"
+    assert run.evidence["r10_view"]["status"] == "WIRED"
+    assert run.evidence["r10_view"]["path"] == str(view)
+
+
+def test_r10_view_missing_degrades_and_discloses(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-03", BOUNDED_1203), "2026-12-03", BOUNDED_1203,
+        list_sessions=["2026-12-03"],
+        session_asofs={"2026-12-03": BOUNDED_1203}))
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    cycle = _calls(shim, "run_business_mvp.py")[0]
+    assert "--r10-view-path" not in cycle["argv"], \
+        "a missing view bridges NOTHING (the flag is not passed)"
+    assert run.evidence["r10_view"]["status"] == "FILE_MISSING_DEGRADED"
+    assert run.evidence["r10_view"]["path"].replace("/", "\\").endswith(
+        "r10\\runtime\\assessment_latest.json")
+
+
+# ---------------------------------------------------------------------------
+# R11 wave-2 §9/§10: the daily business report (E4) runs as an OPTIONAL
+# stage against the same sandboxed roots — the automatic daily report
+# gate's evidence path
+# ---------------------------------------------------------------------------
+
+
+def test_daily_business_report_stage_runs_sandboxed(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-03", BOUNDED_1203), "2026-12-03", BOUNDED_1203,
+        list_sessions=["2026-12-03"],
+        session_asofs={"2026-12-03": BOUNDED_1203}))
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    reports = _calls(shim, "run_daily_business_report.py")
+    assert len(reports) == 1, "one E4 report invocation per run"
+    joined = " ".join(reports[0]["argv"])
+    assert "C:\\shutu" not in joined and "C:/shutu" not in joined, \
+        "the report stage writes only into the sandboxed state roots"
+    assert run.evidence["stages"]["daily_business_report"]["exit"] == 0
+
+
+# ---------------------------------------------------------------------------
+# R11 wave-2 §4: the Group B/C books advance with the nightly chain as
+# an OPTIONAL stage (fair-competition forward experiment)
+# ---------------------------------------------------------------------------
+
+
+def test_group_books_stage_runs_per_decided_session(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-04", BOUNDED_1204), "2026-12-04", BOUNDED_1204,
+        list_sessions=["2026-12-03", "2026-12-04"],
+        session_asofs={"2026-12-03": BOUNDED_1203,
+                       "2026-12-04": BOUNDED_1204}))
+    secrets = _secrets(tmp_path)
+    state_dir = tmp_path / "state" / "daily_r4"
+    state_dir.mkdir(parents=True)
+    (state_dir / "daily_state.json").write_text(json.dumps({
+        "schema": "daily_workflow_state_v1",
+        "processed_sessions": ["2026-11-30", "2026-12-01", "2026-12-02"],
+        "halted": None}), encoding="utf-8")
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    groups = _calls(shim, "run_ai_group_books.py")
+    assert len(groups) == 2, \
+        "one invocation per DECIDED session (12-03, 12-04)"
+    for call in groups:
+        argv = call["argv"]
+        asof = argv[argv.index("--asof") + 1]
+        assert asof in (BOUNDED_1203, BOUNDED_1204)
+        assert "C:\\shutu" not in " ".join(argv)
+    assert run.evidence["stages"]["group_books"]["exit"] == 0
