@@ -37,6 +37,14 @@ _RUN_OUTPUT_FRESH_SECONDS = 30 * 60     # runs/production activity < 30 min
 _DAILY_STATE_FRESH_SECONDS = 10 * 60    # daily_state.json touched < 10 min
 
 
+def _norm_production_path(path: Path) -> str:
+    """Platform-independent normalization for containment checks: the
+    constants are Windows literals, and PurePath case/separator
+    semantics differ per OS (the ubuntu CI caught a case-sensitive
+    compare) — compare on lowercased forward-slash strings instead."""
+    return str(path).lower().replace("\\", "/").rstrip("/")
+
+
 def is_excluded_production_path(path: Path) -> bool:
     """True when ``path`` is inside the R10 production runtime's
     AUTHORIZED write set (its state/evidence roots — subtree level) or
@@ -51,15 +59,13 @@ def is_excluded_production_path(path: Path) -> bool:
     ``C:\\shutu`` still diffs (the daily chain, shadow books, cockpit,
     and any unexpected directory).
     """
-    path = Path(path)
+    target = _norm_production_path(path)
     for root in R10_PRODUCTION_WRITES:
-        try:
-            path.relative_to(root)
+        root_norm = _norm_production_path(root)
+        if target == root_norm or target.startswith(root_norm + "/"):
             return True
-        except ValueError:
-            continue
     for ledger_file in SHARED_LEDGER_FILES:
-        if path == ledger_file:
+        if target == _norm_production_path(ledger_file):
             return True
     return False
 
