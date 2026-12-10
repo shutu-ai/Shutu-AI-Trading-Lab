@@ -113,7 +113,8 @@ class RealLLMAnalyzer:
         self._licensed_sources = licensed_sources
 
     def analyze(self, event: Any, *, pre_context_bars: tuple[Any, ...],
-                licensed_text: str | None = None) -> RealLLMResponse:
+                licensed_text: str | None = None,
+                market_context: Any = None) -> RealLLMResponse:
         # scope gate FIRST — before the client's licensed-event cache
         manifest_licensed = (
             self._licensed_sources is not None
@@ -125,7 +126,8 @@ class RealLLMAnalyzer:
                 f"event {event.event_id} from {event.source_id} is not "
                 "licensed for LLM transmission — nothing sent, nothing "
                 "cached")
-        prompt = self._build_prompt(event, pre_context_bars, licensed_text)
+        prompt = self._build_prompt(event, pre_context_bars, licensed_text,
+                                    market_context=market_context)
         reply_text = self._client.complete(prompt)
         record = self._parse_reply(reply_text, event)
         return RealLLMResponse(payload=record,
@@ -135,7 +137,8 @@ class RealLLMAnalyzer:
     # -- internals ---------------------------------------------------------------
 
     def _build_prompt(self, event: Any, bars: tuple[Any, ...],
-                      licensed_text: str | None) -> dict[str, Any]:
+                      licensed_text: str | None,
+                      market_context: Any = None) -> dict[str, Any]:
         by_symbol: dict[str, list[Any]] = {}
         for bar in bars:
             by_symbol.setdefault(str(bar.asset_id), []).append(bar)
@@ -168,7 +171,7 @@ class RealLLMAnalyzer:
             # ONLY the licensed text the caller explicitly passes (e.g.
             # the Fed RSS title/description) — never third-party bodies
             event_block["licensed_text"] = str(licensed_text)
-        return {
+        prompt = {
             "task": (
                 "Analyze this licensed public market event for a research "
                 "journal. Respond with ONLY one JSON object matching the "
@@ -188,6 +191,12 @@ class RealLLMAnalyzer:
                     "the input does not determine"),
             },
         }
+        # C4 (2026-12-10): bounded macro/fundamentals structured facts
+        # from the runtime's persisted state — absent keys stay absent,
+        # the block never fabricates context
+        if market_context:
+            prompt["market_context"] = dict(market_context)
+        return prompt
 
     def _parse_reply(self, reply_text: str,
                      event: Any) -> RealAnalysisRecord:

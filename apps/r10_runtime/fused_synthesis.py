@@ -85,16 +85,83 @@ class _TextEnriched:
         self._inner = inner
         self._texts = texts
 
-    def analyze(self, event: Any, *, pre_context_bars: Any) -> Any:
+    def analyze(self, event: Any, *, pre_context_bars: Any,
+                market_context: Any = None) -> Any:
         licensed = self._texts.get(
             (str(event.source_id), str(event.source_url)))
         try:
             return self._inner.analyze(event,
                                        pre_context_bars=pre_context_bars,
-                                       licensed_text=licensed)
+                                       licensed_text=licensed,
+                                       market_context=market_context)
         except TypeError:
             return self._inner.analyze(event,
                                        pre_context_bars=pre_context_bars)
+
+
+def load_market_context(state_root: Any,
+                        *, max_series: int = 12) -> dict[str, Any] | None:
+    """Bounded macro/fundamentals context for the synthesis prompt
+    (C4, 2026-12-10: the runtime already collects and persists BLS/BEA
+    structured facts + fundamentals, but they never reached the LLM —
+    data present in the store is not data consumed by the business).
+
+    Per macro series ONLY the latest row travels (bounded batches
+    discipline — macro_latest.json alone is ~12MB on disk), each entry
+    carrying its source, series label, retrieved instant and the
+    CURRENT_VINTAGE pit restriction so the model cannot mistake a
+    revised value for a point-in-time fact. Inputs absent from disk are
+    listed under ``absent`` — never padded, never fabricated. Returns
+    None when the runtime holds no context at all (no kwarg is then
+    passed, keeping existing callers unchanged)."""
+    runtime_dir = Path(str(getattr(state_root, "path", state_root))) \
+        / "runtime"
+    macro_path = runtime_dir / "macro_latest.json"
+    fundamentals_path = runtime_dir / "fundamentals_latest.json"
+    macro_facts: list[dict[str, Any]] = []
+    absent: list[str] = []
+    try:
+        macro_doc = json.loads(
+            macro_path.read_text(encoding="utf-8")) if macro_path.exists() \
+            else None
+    except (OSError, ValueError):
+        macro_doc = None
+    if isinstance(macro_doc, dict):
+        for source_id, series_map in sorted(macro_doc.items()):
+            if not isinstance(series_map, dict):
+                continue
+            for series_label, doc in sorted(series_map.items()):
+                if len(macro_facts) >= max_series:
+                    break
+                rows = doc.get("rows") if isinstance(doc, dict) else None
+                if not rows:
+                    continue
+                entry: dict[str, Any] = {
+                    "source": str(source_id),
+                    "series": str(series_label),
+                    "retrieved_utc": str(doc.get("retrieved_utc", "")),
+                    "pit_restriction": str(doc.get("pit_restriction", "")),
+                }
+                latest = rows[-1]
+                if isinstance(latest, dict):
+                    entry["latest_period"] = str(
+                        latest.get("TimePeriod",
+                                   latest.get("period", "")))
+                    entry["latest_values"] = {
+                        str(k): str(v)[:60]
+                        for k, v in list(latest.items())[:4]
+                        if str(k) not in ("TimePeriod", "period")}
+                macro_facts.append(entry)
+    else:
+        absent.append("macro")
+    if not fundamentals_path.exists():
+        absent.append("fundamentals")
+    if not macro_facts:
+        return None   # no facts at all → no kwarg, no all-absent noise
+    context: dict[str, Any] = {"macro_facts": macro_facts}
+    if absent:
+        context["absent"] = [a for a in absent if a != "macro"]
+    return context
 
 
 def run_fused_synthesis(*, state_root: Any, now: dt.datetime,
@@ -137,7 +204,8 @@ def run_fused_synthesis(*, state_root: Any, now: dt.datetime,
     enriched = _TextEnriched(analyzer, load_licensed_texts(state_root))
     assessment = run_unified_synthesis(
         events=batch, bar_store=bar_store, llm=enriched, asof_utc=now,
-        symbols=symbols, llm_licensed_sources=_LLM_LICENSED_SOURCES)
+        symbols=symbols, llm_licensed_sources=_LLM_LICENSED_SOURCES,
+        market_context=load_market_context(state_root))
     out_path = state_root.resolve("runtime/assessment_latest.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_suffix(".json.tmp")
