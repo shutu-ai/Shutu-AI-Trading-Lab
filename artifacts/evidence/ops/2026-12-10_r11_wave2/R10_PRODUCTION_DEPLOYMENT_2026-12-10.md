@@ -90,3 +90,35 @@ autonomous-operations clause (调度包技术步骤不再逐项交还操作者).
       (migrated assessment id `8610e5f2…` — the 12-11 chain's C3
       bridge consumes it; the live runtime refreshes it on the next
       real synthesis trigger).
+
+## Final review + fix pass (same evening)
+
+An independent whole-branch review (56aca07..7864f50) returned
+Critical: none; Important: 4 (3 as-graded + 1 re-graded by effect);
+Minor: 8 (deferred, recorded in the plan ledger). All four Important
+findings fixed RED→GREEN, full suite exit 0, PR #32 merged → main
+**3e30a27**, frozen (`status --porcelain` = 0), BOTH task actions
+updated (`\ShutuDailyRun` Ready, `\ShutuR10Runtime` Running @ 3e30a27
+— the RUNNING runtime process predates the swap; the fix pass touched
+no runtime-module code, so its in-memory behavior is identical; the
+new code loads at the next process start).
+
+VerifyOnly @ 3e30a27: daily wrapper 12/12 PASS (target 2026-12-09);
+R10 wrapper 12/13 — the only failing check is
+`no_live_single_instance_lock`, held by LIVE pid 34932: that IS the
+legitimate production instance, i.e. the control correctly refuses a
+second concurrent launch while the deployment is live. No re-launch
+attempted; nothing remediated (nothing to remediate).
+
+## 12-11 continuation (ordered)
+
+1. 06:30 firing verifies §6 (collect [12-09..12-10], first fill,
+   cross-process fill, group books B/C+twin activate from the 12-09
+   anchor, C3 view consumption).
+2. AFTER that run verifies: add the evening ~23:30 CalendarTrigger to
+   `\ShutuDailyRun` (D-0 steady state — rationale + command shape in
+   the plan ledger; adding it earlier would have turned the 12-11
+   morning run into a NO_OP).
+3. Evening: verify the first NORMAL same-day D-0 decision; refresh
+   the cockpit; write the closing gates report (5 gates remain
+   PENDING_FORWARD until then).
