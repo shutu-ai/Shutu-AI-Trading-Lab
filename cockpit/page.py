@@ -319,8 +319,8 @@ def render_page(blocks: list[str], generated_at: str,
     turned into ECharts options by the inline init script. ECharts itself
     is the LOCAL echarts.min.js next to this file — no CDN."""
     title = "Shutu Trading Cockpit"
-    wide = {"accounts", "learning", "ai-research", "competition",
-            "milestones", "alerts", "report-index"}
+    wide = {"business-overview", "accounts", "learning", "ai-research",
+            "competition", "milestones", "alerts", "report-index"}
     sections = []
     for sec in blocks:
         for bid in wide:
