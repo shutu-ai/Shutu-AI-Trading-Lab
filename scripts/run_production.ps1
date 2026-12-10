@@ -930,15 +930,27 @@ foreach ($sIso in $groupDerived) {
         --r10-view-path $R10ViewPath *>> $groupLog
     $rc = $LASTEXITCODE
     if ($rc -ne 0) { $groupWorst = $rc }
-    # §7 matched no-AI control (directive 2026-12-10): the SAME runner
-    # writes group_b_no_ai WITHOUT the view — Group B's exact baseline —
-    # so B(view) − B_no_ai is the AI influence alone (B−A is NOT: the
-    # Group A books run fixed rules, a different baseline). Idempotent
-    # per session like every book.
+}
+# §7 matched no-AI control (directive 2026-12-10): the SAME runner
+# writes group_b_no_ai WITHOUT the view — Group B's exact baseline —
+# so B(view) − B_no_ai is the AI influence alone (B−A is NOT: the
+# Group A books run fixed rules, a different baseline). Final-review
+# fixes: (1) its OWN output tree — the runner writes
+# <output-root>\<session>\group_summary.json, so a shared root would
+# have the twin overwrite the AI books' summary; (2) ITS OWN recovery
+# set from ITS OWN daily_state.json — a twin failure must catch up the
+# next night, never a permanent hole behind the AI book's progress.
+$noaiHave = Get-BookStateSessions `
+    (Join-Path $StateRoot "shadow\group_b_no_ai")
+$noaiNeeded = @($candidates | Where-Object {
+    @($noaiHave) -notcontains $_ -and $_ -ge $GroupBooksStart })
+$noaiDerived = @(Complete-SessionAsof $noaiNeeded)
+foreach ($sIso in $noaiDerived) {
+    New-Item -ItemType Directory -Force $LogDir | Out-Null
     & $Python (Join-Path $RepoRoot "scripts\run_ai_group_books.py") `
         --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
         --state-root (Join-Path $StateRoot "shadow") `
-        --output-root (Join-Path $RunDir "groups\$sIso") `
+        --output-root (Join-Path $RunDir "groups_noai\$sIso") `
         --b-book-name group_b_no_ai --skip-group-c *>> $groupLog
     $rc = $LASTEXITCODE
     if ($rc -ne 0) { $groupWorst = $rc }

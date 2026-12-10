@@ -264,6 +264,36 @@ def test_credentials_resolve_from_secrets_dir_value_blind(tmp_path):
     assert "placeholder-fixture-key-id" not in proc.output
 
 
+def test_freeze_gate_fails_closed_when_git_status_fails(tmp_path):
+    """Final-review #4: an operational freeze gate that reads a FAILED
+    `git status --porcelain` as CLEAN is a broken lock (the daily
+    wrapper fails closed with REPO_UNREADABLE). A corrupted .git/index
+    makes rev-parse answer (HEAD SHA intact) while status dies with
+    exit 128 — the gate must BLOCK, not run on an unverifiable tree."""
+    repo = _fixture_repo(tmp_path)
+    (repo / ".git" / "index").write_bytes(b"garbage")
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short",
+                           "HEAD"], capture_output=True, text=True,
+                          env=_GIT_ENV).stdout.strip()
+    assert head, "fixture repo must answer rev-parse despite the index"
+    status_rc = subprocess.run(["git", "-C", str(repo), "status",
+                                "--porcelain"], capture_output=True,
+                               env=_GIT_ENV).returncode
+    assert status_rc != 0, "scenario precondition: status must fail"
+    state = _state_root(tmp_path)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    shim = ShimPython(tmp_path)   # would exit 9 if invoked — must NOT be
+    proc = run_wrapper(
+        repo,
+        _args(repo, state, runs, shim, "-Once", "-ExpectedRepoSha", head,
+              secrets=make_secrets(tmp_path)),
+        sandbox=tmp_path, shim=shim, wrapper=WRAPPER)
+    assert proc.returncode == 5, proc.output
+    assert "REPO_UNREADABLE" in proc.output
+    assert shim.invocations() == [], "python must not run past a broken git"
+
+
 def test_missing_secrets_dir_fails_preflight(tmp_path):
     repo = _fixture_repo(tmp_path)
     state = _state_root(tmp_path)
