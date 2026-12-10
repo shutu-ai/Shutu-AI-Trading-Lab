@@ -125,6 +125,36 @@ class RuntimeTickReport:
     last_error: str | None = None
 
 
+@dataclass(frozen=True)
+class _NoWireFetchResult:
+    """The empty fetch result the close sweep reads when no backfill is
+    wired: zero rows, zero spend."""
+
+    rows: tuple = ()
+    requests_spent: int = 0
+
+
+class _NoWireBackfill:
+    """The runtime does not backfill on the wire this round — the
+    stream's live minute bars are the record; missing slots stay
+    honestly missing until an authorized REST window (the D4 one-shot
+    script performs authorized repairs).
+
+    FOUND LIVE 2026-12-09→10: this class used to implement only
+    ``fetch_missing`` — a method the sweep never calls — so the 21:00Z
+    close sweep died on ``AttributeError: requests_spent`` and the
+    runtime's own daily coverage summary never existed. It now
+    implements the exact ``MinuteBackfillClient`` surface
+    ``backfill_session`` touches: ``requests_spent`` and
+    ``fetch_minute_bars`` returning an EMPTY result — the sweep then
+    writes the honest all-missing summary instead of crashing."""
+
+    requests_spent = 0
+
+    def fetch_minute_bars(self, *args: Any, **kwargs: Any) -> _NoWireFetchResult:
+        return _NoWireFetchResult()
+
+
 class R10Runtime:
     """The R10 always-on composition. Everything is injectable for
     offline verification; the real wiring activates only with operator
@@ -469,14 +499,6 @@ class R10Runtime:
         stream = ReconnectingStream(
             StreamConfig(symbols=self._symbols), guard_factory,
             clock=self._clock, sleep=self._sleep, pump=_pump_with_count)
-
-        class _NoWireBackfill:
-            """The runtime does not backfill on the wire this round — the
-            stream's live minute bars are the record; missing slots stay
-            honestly missing until an authorized REST window."""
-
-            def fetch_missing(self, *args: Any, **kwargs: Any) -> dict:
-                return {}
 
         backfill = _NoWireBackfill()
 
