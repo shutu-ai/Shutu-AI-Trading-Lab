@@ -24,6 +24,7 @@ param(
     [string]$RepoRoot = "",
     [string]$StateRoot = "C:\shutu\state\r10",
     [string]$RunsRoot = "C:\shutu\runs\r10",
+    [string]$SecretsDir = "C:\shutu\secrets",
     [string]$Python = "",
     [string]$ExpectedRepoSha = "",
     [datetime]$NowUtc = [datetime]::MinValue
@@ -32,7 +33,7 @@ $ErrorActionPreference = "Continue"
 # M6-equivalent: a test context never runs the wrapper against
 # production-shaped roots (same discipline as the daily wrapper)
 if ($env:PYTEST_CURRENT_TEST) {
-    $prodShaped = @($StateRoot, $RunsRoot) |
+    $prodShaped = @($StateRoot, $RunsRoot, $SecretsDir) |
         Where-Object { $_ -like "C:\shutu*" -or $_ -like "C:/shutu*" }
     if ($prodShaped.Count -gt 0) {
         Write-Error ("TEST_CONTEXT_WITH_PRODUCTION_PATHS: refusing to run " +
@@ -44,6 +45,16 @@ if ($env:PYTEST_CURRENT_TEST) {
 }
 if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
 if (-not $Python) { $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe" }
+# credentials travel ONLY through environment variables (value-blind):
+# a scheduled task starts with a bare environment, so the wrapper
+# dot-sources the operator's secret loaders BEFORE anything runs.
+# Values are never printed, echoed, or logged.
+if (Test-Path (Join-Path $SecretsDir "alpaca.env.ps1")) {
+    . (Join-Path $SecretsDir "alpaca.env.ps1")
+}
+if (Test-Path (Join-Path $SecretsDir "deepseek.env.ps1")) {
+    . (Join-Path $SecretsDir "deepseek.env.ps1")
+}
 
 function UtcNow {
     if ($NowUtc -ne [datetime]::MinValue) { $NowUtc.ToUniversalTime() }
@@ -123,6 +134,10 @@ function Write-Evidence {
 # reads ONLY existence + STRUCTURE (key names) — never any credential value
 function Test-Preflight {
     $checks = [ordered]@{}
+    $checks.alpaca_creds_env_names = (
+        (Test-Path Env:APCA_API_KEY_ID) -and
+        (Test-Path Env:APCA_API_SECRET_KEY))
+    $checks.deepseek_creds_env_name = (Test-Path Env:DEEPSEEK_API_KEY)
     $checks.python_exists = Test-Path $Python
     $checks.state_parent_exists = (Test-Path (Split-Path -Parent $StateRoot))
     $checks.stream_auth_record_present = Test-Path $StreamRecord
@@ -143,8 +158,11 @@ function Test-Preflight {
             $shapeOk = ($scopeProps -contains "symbols") -or
                 (($scopeProps -contains "existing") -and
                  ($scopeProps -contains "added"))
+            $refOk = ($props -contains "authorization_ref") -or
+                ($props -contains "schema")   # batch-2 carries a schema
+                                                  # marker, not a flat ref
             $checks.stream_auth_record_structure =
-                ($props -contains "authorization_ref") -and
+                $refOk -and
                 ($props -contains "scope") -and
                 $shapeOk -and
                 ($scopeProps -contains "feed") -and

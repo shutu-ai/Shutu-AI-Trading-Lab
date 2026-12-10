@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from .fixtures import make_secrets
 from .harness import (
     ShimPython,
     available_shell,
@@ -77,10 +78,12 @@ def _state_root(tmp_path: Path, *, with_record: bool = True) -> Path:
 
 
 def _args(repo: Path, state: Path, runs: Path, shim: ShimPython | None,
-          *extra: str) -> list[str]:
+          *extra: str, secrets: Path | None = None) -> list[str]:
     argv = ["-RepoRoot", str(repo), "-StateRoot", str(state),
             "-RunsRoot", str(runs),
             "-Python", shim.exe if shim else sys.executable]
+    if secrets is not None:
+        argv += ["-SecretsDir", str(secrets)]
     return argv + list(extra)
 
 
@@ -89,7 +92,8 @@ def test_verify_only_green_writes_nothing(tmp_path: Path) -> None:
     state = _state_root(tmp_path)
     runs = tmp_path / "runs"
     runs.mkdir()
-    proc = run_wrapper(repo, _args(repo, state, runs, None, "-VerifyOnly"),
+    proc = run_wrapper(repo, _args(repo, state, runs, None, "-VerifyOnly",
+                       secrets=make_secrets(tmp_path)),
                        sandbox=tmp_path, shim=None, wrapper=WRAPPER)
     assert proc.returncode == 0, proc.output
     assert "VERIFY_ONLY: PASS" in proc.output
@@ -103,7 +107,8 @@ def test_verify_only_missing_record_fails(tmp_path: Path) -> None:
     state = _state_root(tmp_path, with_record=False)
     runs = tmp_path / "runs"
     runs.mkdir()
-    proc = run_wrapper(repo, _args(repo, state, runs, None, "-VerifyOnly"),
+    proc = run_wrapper(repo, _args(repo, state, runs, None, "-VerifyOnly",
+                       secrets=make_secrets(tmp_path)),
                        sandbox=tmp_path, shim=None, wrapper=WRAPPER)
     assert proc.returncode == 5
     assert "stream_auth_record_present = False" in proc.output
@@ -117,7 +122,8 @@ def test_verify_only_live_pid_lock_fails(tmp_path: Path) -> None:
         str(os.getpid()), encoding="utf-8")   # THIS pytest process is live
     runs = tmp_path / "runs"
     runs.mkdir()
-    proc = run_wrapper(repo, _args(repo, state, runs, None, "-VerifyOnly"),
+    proc = run_wrapper(repo, _args(repo, state, runs, None, "-VerifyOnly",
+                       secrets=make_secrets(tmp_path)),
                        sandbox=tmp_path, shim=None, wrapper=WRAPPER)
     assert proc.returncode == 5
     assert "ALREADY_RUNNING" in proc.output
@@ -137,7 +143,8 @@ def test_once_probe_writes_evidence_v1(tmp_path: Path) -> None:
             "phase": "MARKET_OPEN", "stream_state": "CONNECTED",
             "analyses_triggered": 1, "tick_index": 1, "stops": []}),
         "exit": 0}]})
-    proc = run_wrapper(repo, _args(repo, state, runs, shim, "-Once"),
+    proc = run_wrapper(repo, _args(repo, state, runs, shim, "-Once",
+                       secrets=make_secrets(tmp_path)),
                        sandbox=tmp_path, shim=shim, wrapper=WRAPPER)
     assert proc.returncode == 0, proc.output
     invocations = shim.invocations()
@@ -164,7 +171,8 @@ def test_once_probe_unparsable_stdout_records_null_tick(tmp_path: Path) -> None:
     runs.mkdir()
     shim = ShimPython(tmp_path)
     shim.configure({"run_r10_runtime.py": [{"stdout": "", "exit": 0}]})
-    proc = run_wrapper(repo, _args(repo, state, runs, shim, "-Once"),
+    proc = run_wrapper(repo, _args(repo, state, runs, shim, "-Once",
+                       secrets=make_secrets(tmp_path)),
                        sandbox=tmp_path, shim=shim, wrapper=WRAPPER)
     assert proc.returncode == 0
     ev = json.loads(
@@ -182,7 +190,7 @@ def test_freeze_gate_blocks_sha_mismatch_before_python(tmp_path: Path) -> None:
     proc = run_wrapper(
         repo,
         _args(repo, state, runs, shim, "-Once", "-ExpectedRepoSha",
-              "deadbee"),
+              "deadbee", secrets=make_secrets(tmp_path)),
         sandbox=tmp_path, shim=shim, wrapper=WRAPPER)
     assert proc.returncode == 5
     assert "REPO_SHA_MISMATCH" in proc.output
@@ -209,10 +217,14 @@ def test_verify_only_accepts_batch2_record_shape(tmp_path: Path) -> None:
     accept both shapes (the python parser validates the real scope)."""
     repo = _fixture_repo(tmp_path)
     state = _state_root(tmp_path, with_record=False)
+    # the REAL production record shape (mirrored from the migrated
+    # batch-2 record — top level carries schema/batch/approval keys, NOT
+    # authorization_ref; value-blind: key names only)
     batch2 = {
-        "authorization_ref": "AUTH-A-RT-B2",
-        "approved_by": "owner", "approved_at_utc": "2026-12-09",
         "schema": "auth_a_rt_batch2_record_v1", "batch": 2,
+        "approved_by": "owner", "approved_at_utc": "2026-12-09",
+        "activation": {"kind": "STREAM"},
+        "separation": {"note": "test"},
         "scope": {"start": "2026-12-09", "end": "2027-03-08",
                   "feed": "iex", "timeframe": "1Min", "limit": 1,
                   "existing": ["SPY", "QQQ"], "added": ["XLF"],
@@ -222,11 +234,49 @@ def test_verify_only_accepts_batch2_record_shape(tmp_path: Path) -> None:
         json.dumps(batch2), encoding="utf-8")
     runs = tmp_path / "runs"
     runs.mkdir()
-    proc = run_wrapper(repo, _args(repo, state, runs, None, "-VerifyOnly"),
+    proc = run_wrapper(repo, _args(repo, state, runs, None, "-VerifyOnly",
+                       secrets=make_secrets(tmp_path)),
                        sandbox=tmp_path, shim=None, wrapper=WRAPPER)
     assert proc.returncode == 0, proc.output
     assert "stream_auth_record_structure = True" in proc.output
 
+
+def test_credentials_resolve_from_secrets_dir_value_blind(tmp_path):
+    """The runtime process reads credentials from ENVIRONMENT VARIABLES
+    only; scheduled tasks get a bare environment — the wrapper must
+    dot-source the secrets loaders (values never printed) and the
+    preflight must report their PRESENCE (names only)."""
+    repo = _fixture_repo(tmp_path)
+    state = _state_root(tmp_path)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    secrets = make_secrets(tmp_path)
+    proc = run_wrapper(
+        repo,
+        ["-VerifyOnly", "-RepoRoot", str(repo), "-StateRoot", str(state),
+         "-RunsRoot", str(runs), "-Python", sys.executable,
+         "-SecretsDir", str(secrets)],
+        sandbox=tmp_path, shim=None, wrapper=WRAPPER)
+    assert proc.returncode == 0, proc.output
+    assert "alpaca_creds_env_names = True" in proc.output
+    assert "deepseek_creds_env_name = True" in proc.output
+    # value-blind: the fixture's placeholder VALUES never reach stdout
+    assert "placeholder-fixture-key-id" not in proc.output
+
+
+def test_missing_secrets_dir_fails_preflight(tmp_path):
+    repo = _fixture_repo(tmp_path)
+    state = _state_root(tmp_path)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    proc = run_wrapper(
+        repo,
+        ["-VerifyOnly", "-RepoRoot", str(repo), "-StateRoot", str(state),
+         "-RunsRoot", str(runs), "-Python", sys.executable,
+         "-SecretsDir", str(tmp_path / "no_such_secrets")],
+        sandbox=tmp_path, shim=None, wrapper=WRAPPER)
+    assert proc.returncode == 5
+    assert "alpaca_creds_env_names = False" in proc.output
 
 
 if __name__ == "__main__":  # pragma: no cover
