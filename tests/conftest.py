@@ -20,6 +20,7 @@ import pytest
 from helpers_m2 import stack  # noqa: F401  (pytest fixture re-export)
 from helpers_production_guard import (
     diff_snapshots,
+    is_excluded_production_path,
     production_run_active,
     snapshot_tree,
 )
@@ -48,12 +49,32 @@ def production_state_guard():
     yield
     after = snapshot_tree(PRODUCTION_STATE_ROOT)
     diffs = diff_snapshots(before, after)
-    if diffs:
+    # the R10 production runtime's AUTHORIZED write set (its state/
+    # evidence roots + the shared budget ledger files) is excluded from
+    # the diff: directive 2026-12-10 §3 keeps it CONTINUOUSLY live, and
+    # its legitimate writes are not test contamination. Keyed on the
+    # ProductionStateRoot gate's own constants — drift fails the scope
+    # tests (tests/test_production_guard_scope.py). Everything else
+    # under C:\shutu still fails the session.
+    unauthorized = [
+        line for line in diffs
+        if not is_excluded_production_path(
+            PRODUCTION_STATE_ROOT / _diff_relpath(line))
+    ]
+    if unauthorized:
         pytest.fail(
             "TEST_PRODUCTION_ISOLATION_GATE: this test session CHANGED the "
             f"official operations tree {PRODUCTION_STATE_ROOT} "
-            f"({len(diffs)} path(s); first 20):\n  " + "\n  ".join(diffs[:20])
+            f"({len(unauthorized)} path(s); first 20):\n  "
+            + "\n  ".join(unauthorized[:20])
             + "\nA test wrote to production state — redirect it to tmp_path. "
               "(If a REAL nightly run executed concurrently, that activity "
               "shows here truthfully; re-run tests when it is idle.)",
             pytrace=False)
+
+
+def _diff_relpath(line: str) -> str:
+    """The relative path from a ``diff_snapshots`` line — ``ADDED <rel>``
+    / ``DELETED <rel>`` / ``CHANGED <rel> (size a->b)``."""
+    parts = line.split(" ", 2)
+    return parts[1] if len(parts) > 1 else line

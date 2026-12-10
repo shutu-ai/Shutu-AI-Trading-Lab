@@ -20,11 +20,54 @@ import hashlib
 import time
 from pathlib import Path
 
-__all__ = ["snapshot_tree", "diff_snapshots", "production_run_active"]
+from trading_lab.data.production_root import (
+    R10_PRODUCTION_WRITES,
+    SHARED_LEDGER_FILES,
+)
+
+__all__ = [
+    "snapshot_tree",
+    "diff_snapshots",
+    "production_run_active",
+    "is_excluded_production_path",
+]
 
 #: freshness windows for the §7 active-run test ban
 _RUN_OUTPUT_FRESH_SECONDS = 30 * 60     # runs/production activity < 30 min
 _DAILY_STATE_FRESH_SECONDS = 10 * 60    # daily_state.json touched < 10 min
+
+
+def _norm_production_path(path: Path) -> str:
+    """Platform-independent normalization for containment checks: the
+    constants are Windows literals, and PurePath case/separator
+    semantics differ per OS (the ubuntu CI caught a case-sensitive
+    compare) — compare on lowercased forward-slash strings instead."""
+    return str(path).lower().replace("\\", "/").rstrip("/")
+
+
+def is_excluded_production_path(path: Path) -> bool:
+    """True when ``path`` is inside the R10 production runtime's
+    AUTHORIZED write set (its state/evidence roots — subtree level) or
+    IS one of the shared DeepSeek budget ledger files (file level).
+
+    Directive 2026-12-10 §3 keeps the runtime CONTINUOUSLY live, so its
+    legitimate writes (heartbeat, poll state, assessment, budget
+    appends) land in the tree while tests run; the session guard
+    excludes exactly this set — keyed on the SAME constants the
+    ``ProductionStateRoot`` gate enforces, so the gate's grant and the
+    guard's blind spot can never drift. Everything else under
+    ``C:\\shutu`` still diffs (the daily chain, shadow books, cockpit,
+    and any unexpected directory).
+    """
+    target = _norm_production_path(path)
+    for root in R10_PRODUCTION_WRITES:
+        root_norm = _norm_production_path(root)
+        if target == root_norm or target.startswith(root_norm + "/"):
+            return True
+    for ledger_file in SHARED_LEDGER_FILES:
+        if target == _norm_production_path(ledger_file):
+            return True
+    return False
 
 
 def production_run_active(root: Path, *,

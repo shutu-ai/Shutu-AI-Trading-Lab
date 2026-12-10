@@ -102,7 +102,8 @@ _ROOT_FLAGS = ("-RepoRoot", "-DataRoot", "-StateDir", "-StateRoot",
 
 def run_wrapper(fixture_repo: Path, args: list[str], *, sandbox: Path,
                 shim: "ShimPython | None" = None,
-                allow_production_shaped: bool = False) -> WrapperRun:
+                allow_production_shaped: bool = False,
+                wrapper: Path | None = None) -> WrapperRun:
     """Invoke the canonical wrapper with ``args`` under a real shell,
     then diff the sandbox. ``shim`` (when given) gets ``SHUTU_SHIM_DIR``
     exported so its dispatcher can find config/log. Refuses to run on a
@@ -134,7 +135,7 @@ def run_wrapper(fixture_repo: Path, args: list[str], *, sandbox: Path,
     before = _tree(sandbox)
     proc = subprocess.run(
         [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
-         "Bypass", "-File", str(WRAPPER), *args],
+         "Bypass", "-File", str(wrapper or WRAPPER), *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         env=env, timeout=600)
     after = _tree(sandbox)

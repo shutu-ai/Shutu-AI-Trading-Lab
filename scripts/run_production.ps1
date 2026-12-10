@@ -930,6 +930,18 @@ foreach ($sIso in $groupDerived) {
         --r10-view-path $R10ViewPath *>> $groupLog
     $rc = $LASTEXITCODE
     if ($rc -ne 0) { $groupWorst = $rc }
+    # §7 matched no-AI control (directive 2026-12-10): the SAME runner
+    # writes group_b_no_ai WITHOUT the view — Group B's exact baseline —
+    # so B(view) − B_no_ai is the AI influence alone (B−A is NOT: the
+    # Group A books run fixed rules, a different baseline). Idempotent
+    # per session like every book.
+    & $Python (Join-Path $RepoRoot "scripts\run_ai_group_books.py") `
+        --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
+        --state-root (Join-Path $StateRoot "shadow") `
+        --output-root (Join-Path $RunDir "groups\$sIso") `
+        --b-book-name group_b_no_ai --skip-group-c *>> $groupLog
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { $groupWorst = $rc }
 }
 if ($script:RecoveryAsofFailed.Count -gt 0) {
     $groupWorst = 8

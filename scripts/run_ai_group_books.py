@@ -4,9 +4,15 @@
 Group B (``group_b_ai_fixed``): the SAME DailyWorkflow pipeline as the
 production chain — same config, symbols, costs, decision instants,
 next-open fills, risk chain — with the R10 fused view wired through the
-C3 bridge and NOTHING else (no Fed info file, no LLM analyzer). Its
-delta versus the Group A fixed-rule shadows is the R10 AI influence
-alone.
+C3 bridge and NOTHING else (no Fed info file, no LLM analyzer).
+
+Fair-comparison honesty (directive 2026-12-10 §7): B's baseline is the
+PLAIN PIPELINE, while the Group A books run FIXED RULES — different
+baselines, so **B−A is NOT the AI increment**. The matched no-AI
+control is ``group_b_no_ai`` (same runner, no view,
+``--b-book-name group_b_no_ai --skip-group-c``), which the nightly
+chain runs beside B every session; **B(view) − B_no_ai** isolates the
+R10 AI influence alone.
 
 Group C (``group_c_ai_adaptive``): a deterministic blend of the Group B
 pipeline target and the Group D learning-blend target at the SAME asof
@@ -131,6 +137,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--alpha", default="0.5",
                     help="Group C blend weight on the Group B target "
                          "(recorded; the rest rides the Group D blend)")
+    ap.add_argument("--b-book-name", default=GROUP_B,
+                    help="the B book's directory name. The §7 matched "
+                         "no-AI control (directive 2026-12-10) invokes "
+                         "this runner WITHOUT --r10-view-path and with "
+                         "--b-book-name group_b_no_ai --skip-group-c: "
+                         "the SAME pipeline with the view as the ONLY "
+                         "difference, so B(view) − B_no_ai is the AI "
+                         "influence alone (B−A is NOT — Group A runs "
+                         "fixed rules, a different baseline)")
+    ap.add_argument("--skip-group-c", action="store_true",
+                    help="run ONLY the B book (the no-AI twin never "
+                         "blends)")
     args = ap.parse_args(argv)
     # review M-2: validate the blend weight at the CLI boundary — a
     # non-numeric or out-of-range alpha must refuse BEFORE any account
@@ -146,6 +164,10 @@ def main(argv: list[str] | None = None) -> int:
         # is_finite FIRST: an ordered comparison with NaN itself raises
         print(f"REFUSED: --alpha {args.alpha} outside [0, 1]",
               file=sys.stderr)
+        return 2
+    if args.b_book_name == GROUP_C:
+        print(f"REFUSED: --b-book-name {args.b_book_name!r} collides with "
+              "Group C's book", file=sys.stderr)
         return 2
     asof = dt.datetime.fromisoformat(
         args.asof.replace("Z", "+00:00")).astimezone(dt.timezone.utc)
@@ -169,14 +191,15 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     # ---- Group B: the pipeline + R10 bridge (nothing else) -------------
-    b_state = state_root / GROUP_B
+    b_book = args.b_book_name
+    b_state = state_root / b_book
     wf_b = DailyWorkflow.open(
         config=config, snapshot_dir=Path(args.snapshot_dir),
         state_dir=b_state, r10_view_path=r10_view)
     result_b = wf_b.run_daily_cycle(asof=asof)
     close_b = wf_b.close()
     rec_b = result_b.record
-    summary["accounts"][GROUP_B] = {
+    summary["accounts"][b_book] = {
         "replayed": result_b.replayed,
         "action": rec_b.get("action"),
         "decision_status": rec_b.get("decision_status"),
@@ -189,12 +212,16 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     # ---- Group C: alpha-blend of B's target and D's blend target -------
+    # (skipped entirely for the §7 no-AI twin — it never blends)
     alpha = Decimal(str(args.alpha))
     c_state = state_root / GROUP_C
-    b_target = _latest_cycle_target(b_state, session_iso)
-    d_target = _latest_cycle_target(state_root / "learning_blend",
-                                    session_iso)
-    if b_target is None:
+    b_target = None if args.skip_group_c \
+        else _latest_cycle_target(b_state, session_iso)
+    d_target = None if args.skip_group_c \
+        else _latest_cycle_target(state_root / "learning_blend", session_iso)
+    if args.skip_group_c:
+        pass   # the twin invocation carries no Group C book
+    elif b_target is None:
         summary["accounts"][GROUP_C] = {
             "status": "SKIPPED_NO_GROUP_B_PENDING",
             "note": "Group C never fabricates a decision: B has no "

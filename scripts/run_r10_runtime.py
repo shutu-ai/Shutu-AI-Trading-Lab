@@ -16,7 +16,9 @@ import argparse
 import datetime as dt
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -32,12 +34,16 @@ from apps.market_gateway.collection_session import (  # noqa: E402
 from apps.info_gateway.source_authorization import (  # noqa: E402
     parse_source_authorization,
 )
-from trading_lab.data.dev_root import DevStateRoot  # noqa: E402
+from trading_lab.data.dev_root import DevRootError, DevStateRoot  # noqa: E402
 from trading_lab.data.historical_calendar import (  # noqa: E402
     VersionedMarketCalendar,
 )
 from trading_lab.data.historical_calendar_supply import (  # noqa: E402
     load_supply_from_config,
+)
+from trading_lab.data.production_root import (  # noqa: E402
+    ProductionStateRoot,
+    R10_PRODUCTION_STATE_ROOT,
 )
 
 
@@ -99,6 +105,97 @@ class _OfflineCalendarStub:
     BLOCKED_ENV without credentials; should_poll does not consult it)."""
 
 
+@dataclass(frozen=True)
+class LaunchPaths:
+    """Raw path resolution BEFORE binding (pure — safe for tests)."""
+
+    state_root_arg: str
+    auth_dir: Path
+    stream_auth_record: Path | None
+    deepseek_activation: Path
+    production: bool
+
+
+def _launch_paths(args) -> "LaunchPaths":
+    """Pure path resolution (no binding, no filesystem writes): dev mode
+    keeps the pre-production defaults byte-identical; production mode
+    derives every path from the AUTHORIZED root — never from an
+    operator-supplied argument (directive 2026-12-10 §2)."""
+    if args.production:
+        root = R10_PRODUCTION_STATE_ROOT
+        auth_dir = root / "auth" / "sources"
+        stream_auth_record = root / "auth" / "stream_auth_a_rt_batch2_record.json"
+        deepseek_activation = (Path(args.deepseek_activation)
+                               if args.deepseek_activation
+                               else REPO_ROOT / "configs"
+                               / "provider_activation_r10.yaml")
+        return LaunchPaths(
+            state_root_arg=str(root), auth_dir=auth_dir,
+            stream_auth_record=stream_auth_record,
+            deepseek_activation=deepseek_activation, production=True)
+    return LaunchPaths(
+        state_root_arg=(args.state_root
+                        or str(REPO_ROOT / "artifacts" / "r10_state")),
+        auth_dir=(Path(args.auth_dir) if args.auth_dir
+                  else REPO_ROOT / "docs" / "auth" / "sources"),
+        stream_auth_record=(Path(args.stream_auth_record)
+                            if args.stream_auth_record else None),
+        deepseek_activation=(Path(args.deepseek_activation)
+                             if args.deepseek_activation
+                             else REPO_ROOT / "configs"
+                             / "provider_activation_r10.yaml"),
+        production=False)
+
+
+@dataclass(frozen=True)
+class LaunchSettings:
+    """Bound launch: the gate instance plus the resolved paths the
+    runtime consumes. ``state_root`` is a DevStateRoot OR a
+    ProductionStateRoot (duck-compatible: ``.root`` + ``resolve``)."""
+
+    state_root: Any
+    auth_dir: Path
+    stream_auth_record: Path | None
+    deepseek_activation: Path
+    production: bool
+
+
+def resolve_launch_settings(args) -> LaunchSettings:
+    """Bind the state gate for this launch. Production mode refuses an
+    explicit ``--state-root`` (the authorized root is fixed) and the
+    production bind itself refuses under pytest — a test context can
+    never construct production settings."""
+    paths = _launch_paths(args)
+    if paths.production:
+        if args.state_root:
+            raise DevRootError(
+                f"CONFLICTING_ROOT_FLAGS: --state-root ({args.state_root}) "
+                "cannot combine with --production — the production mode "
+                "writes exactly the authorized root "
+                f"{R10_PRODUCTION_STATE_ROOT}, never a chosen one")
+        return LaunchSettings(
+            state_root=ProductionStateRoot.bind(),
+            auth_dir=paths.auth_dir,
+            stream_auth_record=paths.stream_auth_record,
+            deepseek_activation=paths.deepseek_activation,
+            production=True)
+    return LaunchSettings(
+        state_root=DevStateRoot.bind(paths.state_root_arg),
+        auth_dir=paths.auth_dir,
+        stream_auth_record=paths.stream_auth_record,
+        deepseek_activation=paths.deepseek_activation,
+        production=False)
+
+
+def _guard_root(bound, fallback: Path) -> Path:
+    """The single-instance guard needs the BOUND root path. Both gates
+    carry ``.root``; the pre-2026-12-10 code read ``state_root.path``
+    (never an attribute of either gate) and silently fell back to the
+    UNRESOLVED CLI argument — fixed here for both gate types."""
+    root = getattr(bound, "root", None)
+    return root if isinstance(root, Path) else fallback
+
+
 def _single_instance_guard(state_root: Path) -> None:
     """2026-12-09 directive §2/§3: ONE collection instance per account —
     a pid-file lock; a second launcher exits before any wire.
@@ -139,15 +236,21 @@ def main() -> int:
         REPO_ROOT / "configs" / "provider_activation_r10.yaml"))
     parser.add_argument("--once", action="store_true",
                         help="one tick then exit (offline verification)")
+    parser.add_argument("--production", action="store_true",
+                        help="bind the AUTHORIZED production state root "
+                             "(C:\\shutu\\state\\r10) — the dev gate stays "
+                             "refused for anything under C:\\shutu")
     parser.add_argument("--interval-s", type=float, default=60.0)
     args = parser.parse_args()
 
-    state_root = DevStateRoot.bind(args.state_root)
-    _single_instance_guard(state_root.path if hasattr(state_root, 'path') else Path(args.state_root))
-    authorizations = _load_source_authorizations(Path(args.auth_dir))
+    settings = resolve_launch_settings(args)
+    state_root = settings.state_root
+    _single_instance_guard(_guard_root(state_root, Path(args.state_root
+                                                       or settings.auth_dir)))
+    authorizations = _load_source_authorizations(settings.auth_dir)
     calendar = _fallback_calendar()
     stream_authorization = None
-    if args.stream_auth_record:
+    if settings.stream_auth_record:
         if calendar is None:
             print(json.dumps({"stream": (
                 "BLOCKED_ENV: a trusted operator calendar supply is "
@@ -157,7 +260,7 @@ def main() -> int:
         else:
             try:
                 stream_authorization = _load_stream_authorization(
-                    Path(args.stream_auth_record))
+                    settings.stream_auth_record)
             except (AdapterRefused, ValueError, KeyError) as exc:
                 print(json.dumps({"stream": f"BLOCKED_ENV: {exc}"}))
                 stream_authorization = None
@@ -167,7 +270,7 @@ def main() -> int:
         calendar=calendar if calendar is not None else _OfflineCalendarStub(),
         source_authorizations=authorizations,
         stream_authorization=stream_authorization,
-        deepseek_activation_path=Path(args.deepseek_activation),
+        deepseek_activation_path=settings.deepseek_activation,
     )
     if args.once:
         report = runtime.tick()

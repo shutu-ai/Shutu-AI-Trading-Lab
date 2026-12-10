@@ -469,15 +469,24 @@ def test_group_books_stage_runs_per_decided_session(tmp_path):
                now="2026-12-05T04:30:00Z")
     assert run.returncode == 0, run.output
     groups = _calls(shim, "run_ai_group_books.py")
-    assert len(groups) == 2, \
-        "one invocation per session the books lack within the start " \
-        "anchor (12-03, 12-04); the pre-anchor history (11-30..12-02) " \
-        "is NEVER backfilled into the experiment books"
-    for call in groups:
+    assert len(groups) == 4, \
+        "TWO invocations per session the books lack within the start " \
+        "anchor (12-03, 12-04): the AI book AND its §7 matched no-AI " \
+        "twin; the pre-anchor history (11-30..12-02) is NEVER backfilled"
+    ai = [c for c in groups if "--r10-view-path" in c["argv"]]
+    twin = [c for c in groups if "--b-book-name" in c["argv"]]
+    assert len(ai) == 2 and len(twin) == 2, \
+        "per session: one AI-book invocation + one no-AI twin invocation"
+    for call in twin:
         argv = call["argv"]
-        asof = argv[argv.index("--asof") + 1]
+        assert argv[argv.index("--b-book-name") + 1] == "group_b_no_ai"
+        assert "--skip-group-c" in argv
+        assert "--r10-view-path" not in argv, \
+            "the twin runs the plain pipeline (no view) — the §7 control"
+    for call in groups:
+        asof = call["argv"][call["argv"].index("--asof") + 1]
         assert asof in (BOUNDED_1203, BOUNDED_1204)
-        assert "C:\\shutu" not in " ".join(argv)
+        assert "C:\\shutu" not in " ".join(call["argv"])
     assert run.evidence["stages"]["group_books"]["exit"] == 0
     assert run.evidence["group_books_start"] == "2026-12-03"
 
