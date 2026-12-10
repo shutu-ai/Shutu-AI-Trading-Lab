@@ -9,13 +9,16 @@ same-day vs no-op are deterministic on any machine.
 
 Pinned contracts:
 - future target -> NO_OP (exit 0), zero stage invocations;
-- catch-up firing (Saturday for the missed Wednesday): update window is
-  the TARGET session only (AUTH-A pacing), the decision cycle runs at
-  the helper's BOUNDED asof, run_mode/decision_asof/
-  information_available_at land in the evidence, per-stamp evidence
-  file + compat copy written;
-- catch-up with unprocessed sessions decides OLDEST FIRST (12-03 before
-  12-04), one data collection (the target) only;
+- catch-up firing (R11 wave-2 §5): the update collects the WHOLE gap in
+  ONE range request [--start collect-anchor .. --end last-published]
+  (same AUTH-A budget: a range fetch is one request per symbol); the
+  DECISION target is re-derived from the MERGED view's window.end; every
+  recovered session decides OLDEST FIRST at the helper's BOUNDED asof;
+  run_mode/decision_asof/information_available_at/collect_window land
+  in the evidence, per-stamp evidence file + compat copy written;
+- same-day evening firing (after close+publication): the decision
+  target is TODAY at the REAL clock frame — fresh info events can
+  legally enter (received_at <= asof);
 - CURRENT_DATA_AUTHORIZED is set ONLY after the operator record's scope
   is verified value-blind against the target: missing record / wrong
   kind / uncovered window / insufficient per-day budget each BLOCK
@@ -56,10 +59,12 @@ def _run(tmp_path: Path, shim: ShimPython, secrets: Path,
 
 def _success_responses(deriv_ans: str, cycle_session: str, cycle_asof: str,
                        list_sessions: list[str] | None = None,
-                       session_asofs: dict[str, str] | None = None) -> dict:
+                       session_asofs: dict[str, str] | None = None,
+                       **kwargs) -> dict:
     """Shared success chain (see fixtures.success_responses)."""
     return success_responses(
-        deriv_ans, cycle_session, cycle_asof, list_sessions, session_asofs)
+        deriv_ans, cycle_session, cycle_asof, list_sessions, session_asofs,
+        **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +102,8 @@ def test_catchup_binds_cycle_asof_to_bounded_target_frame(tmp_path):
     shim.configure(_success_responses(
         _deriv("2026-12-03", BOUNDED_1203), "2026-12-03", BOUNDED_1203,
         list_sessions=["2026-12-03"],
-        session_asofs={"2026-12-03": BOUNDED_1203}))
+        session_asofs={"2026-12-03": BOUNDED_1203},
+        collect_end="2026-12-04", merged_end="2026-12-03"))
     secrets = _secrets(tmp_path)
     run = _run(tmp_path, shim, secrets, [],
                now="2026-12-05T04:30:00Z")   # Saturday firing
@@ -107,9 +113,22 @@ def test_catchup_binds_cycle_asof_to_bounded_target_frame(tmp_path):
     assert len(update) == 1, "one data collection per run (AUTH-A pacing)"
     argv = update[0]["argv"]
     assert argv[argv.index("--start") + 1] == "2026-12-03"
-    assert argv[argv.index("--end") + 1] == "2026-12-03"
+    assert argv[argv.index("--end") + 1] == "2026-12-04", \
+        "the range END is the newest PUBLISHED session (Friday), not " \
+        "the collect anchor — a catch-up fills the whole gap in one run"
     assert update[0]["env"]["CURRENT_DATA_AUTHORIZED"] == "SIGNED", \
         "the stage saw the signed environment (set only after the check)"
+
+    # I-3 (review): pin the collect-end BOUNDARY — the helper must be
+    # invoked with rawEnd = today-1 on a pre-21:15Z firing (Saturday
+    # 04:30Z -> 12-04), not the raw today
+    helper = [c for c in _calls(shim, "next_trading_day.py")
+              if "--last-session-on-or-before" in c["argv"]]
+    assert len(helper) == 1, "exactly one collect-end derivation"
+    assert helper[0]["argv"][
+        helper[0]["argv"].index("--last-session-on-or-before") + 1] \
+        == "2026-12-04", \
+        "rawEnd on a Saturday-morning firing is Friday (today-1)"
 
     cycle = _calls(shim, "run_business_mvp.py")[0]
     assert cycle["argv"][cycle["argv"].index("--asof") + 1] == BOUNDED_1203, \
@@ -117,7 +136,10 @@ def test_catchup_binds_cycle_asof_to_bounded_target_frame(tmp_path):
 
     ev = run.evidence
     assert ev["run_mode"] == "CATCHUP"
-    assert ev["target_session"] == "2026-12-03"
+    assert ev["target_session"] == "2026-12-03", \
+        "the DECISION target is re-derived from the merged view"
+    assert ev["collect_window"] == {"start": "2026-12-03",
+                                    "end": "2026-12-04"}
     assert ev["decision_asof"] == BOUNDED_1203
     assert ev["information_available_at"] == BOUNDED_1203
     assert ev["authorization_ref"] == "AUTH-A-CONTINUOUS-20261130"
@@ -153,7 +175,9 @@ def test_catchup_backfill_loop_decides_oldest_first(tmp_path):
 
     update = _calls(shim, "update_market_data.py")
     assert update[0]["argv"][update[0]["argv"].index("--start") + 1] == "2026-12-04", \
-        "only the TARGET session is collected (12-03 already merged)"
+        "the collect ANCHOR is the next session after the base view"
+    assert update[0]["argv"][update[0]["argv"].index("--end") + 1] == "2026-12-04", \
+        "the range END is the newest published session"
 
     cycles = _calls(shim, "run_business_mvp.py")
     asofs = [c["argv"][c["argv"].index("--asof") + 1] for c in cycles[:2]]
@@ -164,9 +188,117 @@ def test_catchup_backfill_loop_decides_oldest_first(tmp_path):
 
     ev = run.evidence
     assert ev["sessions_decided"] == ["2026-12-03", "2026-12-04"]
+    assert ev["target_session"] == "2026-12-04", \
+        "the decision target is the MERGED view's end (re-derived)"
+    assert ev["collect_window"] == {"start": "2026-12-04",
+                                    "end": "2026-12-04"}
     assert ev["decision_asof"] == BOUNDED_1204, \
         "run-level decision frame is the TARGET session's"
     assert ev["business_result"]["session_date"] == "2026-12-04"
+
+
+# ---------------------------------------------------------------------------
+# R11 wave-2 §5: a far-behind chain jumps the WHOLE gap in ONE run —
+# collect [anchor..last published], decide every recovered session
+# oldest-first at its own bounded frame (this is the D-2 lag fix)
+# ---------------------------------------------------------------------------
+
+
+def test_catchup_collects_full_gap_through_last_published(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    responses = _success_responses(
+        _deriv("2026-12-03", BOUNDED_1203), "2026-12-04", BOUNDED_1204,
+        list_sessions=["2026-12-03", "2026-12-04"],
+        session_asofs={"2026-12-03": BOUNDED_1203,
+                       "2026-12-04": BOUNDED_1204},
+        collect_end="2026-12-04", merged_end="2026-12-04")
+    shim.configure(responses)
+    secrets = _secrets(tmp_path)
+    # production-shaped persistent state: the chain stopped at 11-28 —
+    # 12-03 AND 12-04 are both missing
+    state_dir = tmp_path / "state" / "daily_r4"
+    state_dir.mkdir(parents=True)
+    (state_dir / "daily_state.json").write_text(json.dumps({
+        "schema": "daily_workflow_state_v1",
+        "processed_sessions": ["2026-11-25", "2026-11-27", "2026-11-28"],
+        "halted": None}), encoding="utf-8")
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+
+    update = _calls(shim, "update_market_data.py")
+    argv = update[0]["argv"]
+    assert argv[argv.index("--start") + 1] == "2026-12-03"
+    assert argv[argv.index("--end") + 1] == "2026-12-04", \
+        "ONE range collection covers the whole gap (AUTH-A budget " \
+        "unchanged: a range fetch is one request per symbol)"
+
+    cycles = _calls(shim, "run_business_mvp.py")
+    asofs = [c["argv"][c["argv"].index("--asof") + 1] for c in cycles[:2]]
+    assert asofs == [BOUNDED_1203, BOUNDED_1204], \
+        "both recovered sessions decided oldest-first at their own " \
+        "bounded frames (no lookahead, no fabricated frame)"
+
+    ev = run.evidence
+    assert ev["run_mode"] == "CATCHUP"
+    assert ev["target_session"] == "2026-12-04"
+    assert ev["collect_window"] == {"start": "2026-12-03",
+                                    "end": "2026-12-04"}
+    assert ev["sessions_decided"] == ["2026-12-03", "2026-12-04"]
+    assert ev["business_result"]["session_date"] == "2026-12-04"
+
+
+# ---------------------------------------------------------------------------
+# Same-day evening firing (after close+publication): the decision target
+# is TODAY, decided at the REAL clock frame — fresh info events can
+# legally enter (received_at <= asof)
+# ---------------------------------------------------------------------------
+
+
+def test_same_day_evening_decides_today_at_real_clock(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-04", BOUNDED_1204), "2026-12-04", "",
+        list_sessions=["2026-12-04"],
+        session_asofs={},   # empty = NORMAL real-clock-only night
+        collect_end="2026-12-04", merged_end="2026-12-04"))
+    secrets = _secrets(tmp_path)
+    state_dir = tmp_path / "state" / "daily_r4"
+    state_dir.mkdir(parents=True)
+    (state_dir / "daily_state.json").write_text(json.dumps({
+        "schema": "daily_workflow_state_v1",
+        "processed_sessions": ["2026-11-30", "2026-12-01", "2026-12-02",
+                               "2026-12-03"],
+        "halted": None}), encoding="utf-8")
+    run = _run(tmp_path, shim, secrets, [],
+               now="2026-12-04T21:20:00Z")   # after close+publication
+    assert run.returncode == 0, run.output
+
+    update = _calls(shim, "update_market_data.py")
+    argv = update[0]["argv"]
+    assert argv[argv.index("--start") + 1] == "2026-12-04"
+    assert argv[argv.index("--end") + 1] == "2026-12-04"
+
+    cycle = _calls(shim, "run_business_mvp.py")[0]
+    assert cycle["argv"][cycle["argv"].index("--asof") + 1] \
+        == "2026-12-04T21:20:00Z", \
+        "the same-day decision runs at the REAL clock (now past the " \
+        "close+publication instant) — no bounded frame tonight"
+
+    # I-3 (review): after 21:15Z the collect-end boundary flips to TODAY
+    helper = [c for c in _calls(shim, "next_trading_day.py")
+              if "--last-session-on-or-before" in c["argv"]]
+    assert helper[0]["argv"][
+        helper[0]["argv"].index("--last-session-on-or-before") + 1] \
+        == "2026-12-04", \
+        "rawEnd on a post-publication same-day firing is today itself"
+
+    ev = run.evidence
+    assert ev["run_mode"] == "NORMAL"
+    assert ev["target_session"] == "2026-12-04"
+    assert ev["collect_window"] == {"start": "2026-12-04",
+                                    "end": "2026-12-04"}
+    assert ev["decision_asof"] == "2026-12-04T21:20:00Z"
+    assert ev["sessions_decided"] == ["2026-12-04"]
 
 
 # ---------------------------------------------------------------------------
@@ -238,3 +370,166 @@ def test_verify_only_checks_scope_and_invokes_no_stage(tmp_path):
     secrets2 = _secrets(tmp_path, record=record)
     run2 = _run(tmp_path, shim, secrets2, ["-VerifyOnly"])
     assert run2.returncode == 5, run2.output
+
+
+# ---------------------------------------------------------------------------
+# R11 wave-2 §2.3: C3 production wiring — the wrapper passes the R10
+# fused view into EVERY decision cycle when the production view file
+# exists, and discloses the degradation when it does not
+# ---------------------------------------------------------------------------
+
+
+def test_r10_view_passed_to_cycles_when_present(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-03", BOUNDED_1203), "2026-12-03", BOUNDED_1203,
+        list_sessions=["2026-12-03"],
+        session_asofs={"2026-12-03": BOUNDED_1203}))
+    secrets = _secrets(tmp_path)
+    state_root = tmp_path / "state"
+    view = state_root / "r10" / "runtime" / "assessment_latest.json"
+    view.parent.mkdir(parents=True)
+    view.write_text(json.dumps({
+        "assessment_id": "r10-prod-1",
+        "locked_at": "2026-12-03T13:30:00+00:00",
+        "asset_impacts": []}), encoding="utf-8")
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    cycle = _calls(shim, "run_business_mvp.py")[0]
+    argv = cycle["argv"]
+    assert argv[argv.index("--r10-view-path") + 1] == str(view), \
+        "the wired view reaches the decision cycle verbatim"
+    assert run.evidence["r10_view"]["status"] == "WIRED"
+    assert run.evidence["r10_view"]["path"] == str(view)
+
+
+def test_r10_view_missing_degrades_and_discloses(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-03", BOUNDED_1203), "2026-12-03", BOUNDED_1203,
+        list_sessions=["2026-12-03"],
+        session_asofs={"2026-12-03": BOUNDED_1203}))
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    cycle = _calls(shim, "run_business_mvp.py")[0]
+    assert "--r10-view-path" not in cycle["argv"], \
+        "a missing view bridges NOTHING (the flag is not passed)"
+    assert run.evidence["r10_view"]["status"] == "FILE_MISSING_DEGRADED"
+    assert run.evidence["r10_view"]["path"].replace("/", "\\").endswith(
+        "r10\\runtime\\assessment_latest.json")
+
+
+# ---------------------------------------------------------------------------
+# R11 wave-2 §9/§10: the daily business report (E4) runs as an OPTIONAL
+# stage against the same sandboxed roots — the automatic daily report
+# gate's evidence path
+# ---------------------------------------------------------------------------
+
+
+def test_daily_business_report_stage_runs_sandboxed(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-03", BOUNDED_1203), "2026-12-03", BOUNDED_1203,
+        list_sessions=["2026-12-03"],
+        session_asofs={"2026-12-03": BOUNDED_1203}))
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    reports = _calls(shim, "run_daily_business_report.py")
+    assert len(reports) == 1, "one E4 report invocation per run"
+    joined = " ".join(reports[0]["argv"])
+    assert "C:\\shutu" not in joined and "C:/shutu" not in joined, \
+        "the report stage writes only into the sandboxed state roots"
+    assert run.evidence["stages"]["daily_business_report"]["exit"] == 0
+
+
+# ---------------------------------------------------------------------------
+# R11 wave-2 §4: the Group B/C books advance with the nightly chain as
+# an OPTIONAL stage (fair-competition forward experiment)
+# ---------------------------------------------------------------------------
+
+
+def test_group_books_stage_runs_per_decided_session(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-04", BOUNDED_1204), "2026-12-04", BOUNDED_1204,
+        list_sessions=["2026-12-03", "2026-12-04"],
+        session_asofs={"2026-12-03": BOUNDED_1203,
+                       "2026-12-04": BOUNDED_1204}))
+    secrets = _secrets(tmp_path)
+    state_dir = tmp_path / "state" / "daily_r4"
+    state_dir.mkdir(parents=True)
+    (state_dir / "daily_state.json").write_text(json.dumps({
+        "schema": "daily_workflow_state_v1",
+        "processed_sessions": ["2026-11-30", "2026-12-01", "2026-12-02"],
+        "halted": None}), encoding="utf-8")
+    run = _run(tmp_path, shim, secrets,
+               ["-GroupBooksStart", "2026-12-03"],
+               now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    groups = _calls(shim, "run_ai_group_books.py")
+    assert len(groups) == 2, \
+        "one invocation per session the books lack within the start " \
+        "anchor (12-03, 12-04); the pre-anchor history (11-30..12-02) " \
+        "is NEVER backfilled into the experiment books"
+    for call in groups:
+        argv = call["argv"]
+        asof = argv[argv.index("--asof") + 1]
+        assert asof in (BOUNDED_1203, BOUNDED_1204)
+        assert "C:\\shutu" not in " ".join(argv)
+    assert run.evidence["stages"]["group_books"]["exit"] == 0
+    assert run.evidence["group_books_start"] == "2026-12-03"
+
+
+# ---------------------------------------------------------------------------
+# I-4 (review): the new fail-closed paths MUST each have a failing test
+# if deleted — collection-range end outside scope, no published session
+# in supply, collect end before the anchor
+# ---------------------------------------------------------------------------
+
+
+def test_collect_end_outside_scope_blocks_before_update(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure({"next_trading_day.py": [
+        {"exit": 0, "stdout": _deriv("2026-12-03", BOUNDED_1203)},
+        # the range END derives OUTSIDE the operator's signed window
+        {"exit": 0, "stdout": json.dumps({"requested": "2026-12-04",
+                                          "session": "2027-01-05"})}]})
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 5, run.output
+    assert run.evidence["status"] == "BLOCKED"
+    assert run.evidence["stages"]["authorization_range"]["reason"] \
+        == "AUTH_SCOPE_NOT_COVERED", \
+        "the RANGE end is value-blind scope-checked like the anchor"
+    assert _calls(shim, "update_market_data.py") == [], \
+        "no collection runs when the range end is out of scope"
+
+
+def test_no_published_session_in_supply_aborts(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure({"next_trading_day.py": [
+        {"exit": 0, "stdout": _deriv("2026-12-03", BOUNDED_1203)},
+        {"exit": 0, "stdout": json.dumps({"requested": "2026-12-04",
+                                          "session": None})}]})
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 6, run.output
+    assert run.evidence["status"] == "ABORTED"
+    assert run.evidence["stages"]["collect_end"]["reason"] \
+        == "NO_PUBLISHED_SESSION_IN_SUPPLY"
+    assert _calls(shim, "update_market_data.py") == []
+
+
+def test_collect_end_before_anchor_aborts(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure({"next_trading_day.py": [
+        {"exit": 0, "stdout": _deriv("2026-12-03", BOUNDED_1203)},
+        {"exit": 0, "stdout": json.dumps({"requested": "2026-12-04",
+                                          "session": "2026-12-02"})}]})
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 6, run.output
+    assert run.evidence["stages"]["collect_end"]["reason"] \
+        == "COLLECT_END_BEFORE_ANCHOR"

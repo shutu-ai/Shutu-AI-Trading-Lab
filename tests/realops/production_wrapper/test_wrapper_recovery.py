@@ -134,7 +134,7 @@ def test_normal_mode_cycle_failure_recovers_next_firing(tmp_path):
     # the merge advanced the data view to 12-03 (what the real merge did
     # before the crash); business progress still ends 12-02
     merged2 = tmp_path / "data" / "merged" / "production_20261203_212000"
-    merged2.mkdir(parents=True)
+    merged2.mkdir(parents=True, exist_ok=True)
     (merged2 / "collection_manifest.json").write_text(json.dumps({
         "schema": "collection_manifest_v1",
         "window": {"start": "2020-07-27", "end": "2026-12-03"}}),
@@ -179,7 +179,7 @@ def test_crash_after_merge_recovers_business_without_double_collection(tmp_path)
     # data progress HAS advanced (merge produced the new merged view):
     # the test advances the sandbox the way the real merge would
     merged2 = tmp_path / "data" / "merged" / "production_20261205_043000"
-    merged2.mkdir(parents=True)
+    merged2.mkdir(parents=True, exist_ok=True)
     (merged2 / "collection_manifest.json").write_text(json.dumps({
         "schema": "collection_manifest_v1",
         "window": {"start": "2020-07-27", "end": "2026-12-03"}}),
@@ -302,7 +302,7 @@ def test_advanced_data_and_business_progress_target_next_session(tmp_path):
     # real progress advance: merged view now ends 12-03 AND the workflow
     # state processed 12-03 (both tracks advanced)
     merged2 = tmp_path / "data" / "merged" / "production_20261205_043000"
-    merged2.mkdir(parents=True)
+    merged2.mkdir(parents=True, exist_ok=True)
     (merged2 / "collection_manifest.json").write_text(json.dumps({
         "schema": "collection_manifest_v1",
         "window": {"start": "2020-07-27", "end": "2026-12-03"}}),
@@ -367,12 +367,15 @@ def _recovery_chain(shim: ShimPython, *, sessions: list[str],
                     asof_order: list[tuple[str, str]], n_shadow: int,
                     n_blend: int, last: str = "2026-12-03") -> None:
     """One success chain with an EXPLICIT next_trading_day queue order:
-    [main deriv, list-sessions, --session entries in call order]. The
-    cycle's target --session call happens BEFORE the recovery stages'
-    derivations, so the queue must mirror that exact order (the fixture
-    helper's sorted-by-date order does not)."""
+    [main deriv, collect-end, list-sessions, --session entries in call
+    order]. The cycle's target --session call happens BEFORE the recovery
+    stages' derivations, so the queue must mirror that exact order (the
+    fixture helper's sorted-by-date order does not)."""
     deriv_entries = [
         {"exit": 0, "stdout": deriv("2026-12-04", _B04, last=last)},
+        # --last-session-on-or-before (the collection-range END; R11 §5)
+        {"exit": 0, "stdout": json.dumps({"requested": "2026-12-05",
+                                          "session": "2026-12-04"})},
         {"exit": 0, "stdout": json.dumps({"sessions": sessions})},
     ]
     for iso, asof in asof_order:
@@ -392,7 +395,13 @@ def _recovery_chain(shim: ShimPython, *, sessions: list[str],
                        "content": {"status": "COLLECTED", "symbols": {
                            "SPY": {"row_count": 1},
                            "QQQ": {"row_count": 1}}}}}],
-        "merge_market_data.py": [{"exit": 0, "stdout": '{"status": "MERGED"}'}],
+        "merge_market_data.py": [
+            {"exit": 0, "stdout": '{"status": "MERGED"}',
+             "write": {"argv_flag": "--output-dir",
+                       "filename": "collection_manifest.json",
+                       "content": {"schema": "collection_manifest_v1",
+                                   "window": {"start": "2020-07-27",
+                                              "end": "2026-12-04"}}}}],
         "fetch_info_events.py": [
             {"exit": 0, "stdout": "", "write": {
                 "argv_flag": "--output-dir", "filename": "events.jsonl",
@@ -410,6 +419,12 @@ def _recovery_chain(shim: ShimPython, *, sessions: list[str],
             {"exit": 0, "stdout": json.dumps({"verdict": "DUE"})}],
         "run_learning_shadow.py": [
             {"exit": 0, "stdout": "ok"} for _ in range(n_blend)],
+        "run_ai_group_books.py": [
+            {"exit": 0, "stdout": '{"groups": ["group_b_ai_fixed", '
+                                  '"group_c_ai_adaptive"]}'}
+            for _ in range(max(n_shadow, n_blend, 1))],
+        "run_daily_business_report.py": [
+            {"exit": 0, "stdout": '{"status": "OK"}'}],
         "generate.py": [{"exit": 0, "stdout": "ok"}],
     })
 
@@ -470,8 +485,8 @@ def test_caught_up_books_invoke_target_session_only(tmp_path):
     assert _asofs_of(shim, "run_learning_shadow.py") == [_B04]
     assert run.evidence["shadow_sessions"] == ["2026-12-04"]
     derivs = calls(shim, "next_trading_day.py")
-    assert len(derivs) == 3, \
-        "main deriv + list-sessions + the target's bounded derivation only"
+    assert len(derivs) == 4, \
+        "main deriv + collect-end + list-sessions + the target bounded deriv"
 
 
 def test_blend_recovers_while_fixed_shadows_are_caught_up(tmp_path):
@@ -536,6 +551,9 @@ def test_recovery_asof_failure_is_partial_not_abort(tmp_path):
     _state_with_processed(tmp_path, ["2026-12-01", "2026-12-02", "2026-12-03"])
     deriv_entries = [
         {"exit": 0, "stdout": deriv("2026-12-04", _B04, last="2026-12-03")},
+        # --last-session-on-or-before (the collection-range END; R11 §5)
+        {"exit": 0, "stdout": json.dumps({"requested": "2026-12-05",
+                                          "session": "2026-12-04"})},
         {"exit": 0, "stdout": json.dumps(
             {"sessions": ["2026-12-01", "2026-12-02", "2026-12-03",
                           "2026-12-04"]})},
@@ -569,7 +587,13 @@ def test_recovery_asof_failure_is_partial_not_abort(tmp_path):
                        "content": {"status": "COLLECTED", "symbols": {
                            "SPY": {"row_count": 1},
                            "QQQ": {"row_count": 1}}}}}],
-        "merge_market_data.py": [{"exit": 0, "stdout": '{"status": "MERGED"}'}],
+        "merge_market_data.py": [
+            {"exit": 0, "stdout": '{"status": "MERGED"}',
+             "write": {"argv_flag": "--output-dir",
+                       "filename": "collection_manifest.json",
+                       "content": {"schema": "collection_manifest_v1",
+                                   "window": {"start": "2020-07-27",
+                                              "end": "2026-12-04"}}}}],
         "fetch_info_events.py": [
             {"exit": 0, "stdout": "", "write": {
                 "argv_flag": "--output-dir", "filename": "events.jsonl",
@@ -587,6 +611,12 @@ def test_recovery_asof_failure_is_partial_not_abort(tmp_path):
             {"exit": 0, "stdout": json.dumps({"verdict": "DUE"})}],
         "run_learning_shadow.py": [
             {"exit": 0, "stdout": "ok"} for _ in range(3)],
+        "run_ai_group_books.py": [
+            {"exit": 0, "stdout": '{"groups": ["group_b_ai_fixed", '
+                                  '"group_c_ai_adaptive"]}'}
+            for _ in range(3)],
+        "run_daily_business_report.py": [
+            {"exit": 0, "stdout": '{"status": "OK"}'}],
         "generate.py": [{"exit": 0, "stdout": "ok"}],
     })
     run = _run(tmp_path, shim, now="2026-12-05T04:30:00Z")

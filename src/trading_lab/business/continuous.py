@@ -121,6 +121,15 @@ class ContinuousMockRunner:
         return {
             "session_index": self._session_index,
             "intent_seq": getattr(self._stack, "_intent_seq", 0),
+            # the FAKE BROKER's event counter must survive restarts too:
+            # a resumed process that re-mints EVT-1-FILL collides with
+            # the durable OMS journal's duplicate protection and the
+            # next cross-process drain refuses its own fills (found live
+            # 2026-12-10, R11 wave-2 — production had simply never
+            # filled twice across processes before)
+            "broker_event_seq": getattr(
+                getattr(getattr(self._stack, "_refs", None),
+                        "broker", None), "_event_seq", 0),
             "initial_cash": str(ledger.initial_cash),
             "cash": str(ledger.cash),
             "positions": {k: str(v)
@@ -151,6 +160,24 @@ class ContinuousMockRunner:
         # the persisted journal (the journal's duplicate protection stays
         # the safety net behind this).
         self._stack._intent_seq = int(state.get("intent_seq") or 0)  # noqa: SLF001
+        broker = getattr(getattr(self._stack, "_refs", None),
+                         "broker", None)
+        if broker is not None and hasattr(broker, "_event_seq"):
+            raw_seq = state.get("broker_event_seq")
+            if raw_seq is None and state.get("fill_log"):
+                # review M-1: a PRE-FIX state file that already filled
+                # cannot be resumed safely — the counter is unknowable
+                # from the export alone and a guessed 0 would re-mint
+                # EVT ids the durable OMS journal refuses, wedging the
+                # book on every retry. Fail loudly instead.
+                raise RuntimeError(
+                    "state file predates broker_event_seq persistence "
+                    "but carries fills — refusing to guess the broker "
+                    "event counter (a resumed process would re-mint "
+                    "EVT ids the OMS journal already refuses). Set "
+                    "broker_event_seq in the state file to the "
+                    "journal's max EVT-n, or start a fresh account.")
+            broker._event_seq = int(raw_seq or 0)  # noqa: SLF001
         self._hydrated = True
 
     # -- the per-session step ------------------------------------------------

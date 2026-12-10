@@ -221,3 +221,59 @@ def test_list_sessions_emits_sorted_event_dates(tmp_path):
     rc, out = _run(tmp_path, snap, cal, "--list-sessions")
     assert rc == 0
     assert out["sessions"] == ["2026-12-01", "2026-12-02", "2026-12-03"]
+
+
+# ---------------------------------------------------------------------------
+# --last-session-on-or-before (R11 wave-2 §5): the wrapper's collection-
+# range END — the newest calendar trading session whose close+publication
+# has passed. Calendar-only: no snapshot manifest is needed.
+# ---------------------------------------------------------------------------
+
+
+def _run_last(tmp_path: Path, cal: Path, *extra: str):
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = ntd.main(["--calendar-config", str(cal), *extra])
+    return rc, json.loads(buf.getvalue())
+
+
+def test_last_session_on_or_before_hits_the_day_itself(tmp_path):
+    """A trading day resolves to itself."""
+    cal = _calendar(tmp_path, valid_from="2026-12-01", valid_until="2026-12-31")
+    rc, out = _run_last(tmp_path, cal,
+                        "--last-session-on-or-before", "2026-12-04")
+    assert rc == 0
+    assert out["requested"] == "2026-12-04"
+    assert out["session"] == "2026-12-04"   # Friday: itself
+
+
+def test_last_session_on_or_before_snaps_weekend_back(tmp_path):
+    """A Saturday resolves to the previous Friday (the last session whose
+    close has published by then)."""
+    cal = _calendar(tmp_path, valid_from="2026-12-01", valid_until="2026-12-31")
+    rc, out = _run_last(tmp_path, cal,
+                        "--last-session-on-or-before", "2026-12-05")
+    assert rc == 0
+    assert out["session"] == "2026-12-04"
+
+
+def test_last_session_on_or_before_skips_holiday(tmp_path):
+    """A holiday resolves to the previous trading session."""
+    cal = _calendar(tmp_path, valid_from="2026-12-01", valid_until="2026-12-31",
+                    holidays=("2026-12-25",))
+    rc, out = _run_last(tmp_path, cal,
+                        "--last-session-on-or-before", "2026-12-25")
+    assert rc == 0
+    assert out["session"] == "2026-12-24"
+
+
+def test_last_session_on_or_before_before_supply_start_is_null(tmp_path):
+    """Nothing publishable within the calendar supply -> null (the
+    wrapper treats that as nothing-to-collect, honestly)."""
+    cal = _calendar(tmp_path, valid_from="2026-12-10", valid_until="2026-12-31")
+    rc, out = _run_last(tmp_path, cal,
+                        "--last-session-on-or-before", "2026-12-09")
+    assert rc == 0
+    assert out["session"] is None
