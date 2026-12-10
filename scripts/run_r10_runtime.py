@@ -21,7 +21,14 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT))
+# src layout: the FROZEN ops venv carries NO trading_lab install (no
+# editable install by freeze discipline) — the package must resolve
+# from the tree's src/ exactly as the other frozen-tree entries do
+# (run_ai_group_books.py pattern; found by the live 12-10 probe, whose
+# ModuleNotFoundError is the RED evidence)
+for _p in (str(REPO_ROOT / "src"), str(REPO_ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from apps.r10_runtime.runtime import R10Runtime  # noqa: E402
 from apps.market_gateway.alpaca_stream_adapter import (  # noqa: E402
