@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -47,11 +48,60 @@ from trading_lab.data.dev_root import DevStateRoot  # noqa: E402
 
 SYMBOLS = ("SPY", "QQQ")
 
+_STREAM_AUTH_RECORD = "auth/stream_auth_a_rt_batch2_record.json"
+
+
+class BackfillScopeRefused(ValueError):
+    """The requested symbols are not covered by the signed record —
+    or the record itself is missing/malformed. Fail closed."""
+
+
+def authorized_symbols_or_refuse(requested: list[str],
+                                 record_path) -> list[str]:
+    """Validate requested symbols against the SIGNED stream authorization
+    record on disk (directive A2, 2026-12-10: 补齐必须在 Batch-2 签批 REST
+    范围内). Returns the deduplicated, order-preserved list; raises
+    :class:`BackfillScopeRefused` before any wire intent when a symbol is
+    outside the scope or the record cannot be trusted."""
+    from pathlib import Path as _Path
+    path = _Path(record_path)
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        scope = record["scope"]
+        signed = {str(s) for s in
+                  tuple(scope.get("existing") or ())
+                  + tuple(scope.get("added") or ())}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise BackfillScopeRefused(
+            f"BACKFILL_SCOPE_RECORD_UNREADABLE: {exc}") from exc
+    if not signed:
+        raise BackfillScopeRefused("BACKFILL_SCOPE_RECORD_EMPTY")
+    seen: set[str] = set()
+    validated: list[str] = []
+    for symbol in requested:
+        if symbol not in signed:
+            raise BackfillScopeRefused(
+                f"SYMBOL_OUTSIDE_SIGNED_SCOPE: {symbol} not in "
+                f"{sorted(signed)}")
+        if symbol not in seen:
+            seen.add(symbol)
+            validated.append(symbol)
+    return validated
+
+
+def _bars_path_pattern(symbols: tuple[str, ...] | list[str]) -> str:
+    """The wire-guard path pattern over EXACTLY the validated symbol set
+    — the signed record is the single source of truth, never a
+    hardcoded Batch-1 regex (found live 2026-12-10: the hardcoded
+    SPY|QQQ pattern refused the Batch-2 ETFs the record authorizes)."""
+    joined = "|".join(re.escape(s) for s in symbols)
+    return rf"^/v2/stocks/({joined})/bars$"
+
 
 class _LiveTransport:
     """The guarded GET transport against data.alpaca.markets only."""
 
-    def __init__(self) -> None:
+    def __init__(self, symbols: tuple[str, ...] | list[str] = SYMBOLS) -> None:
         import os
         key = os.environ.get("APCA_API_KEY_ID")
         secret = os.environ.get("APCA_API_SECRET_KEY")
@@ -62,7 +112,7 @@ class _LiveTransport:
         self._headers = market_data_headers(key, secret)
         self._client = GuardedGetClient(
             allowed_hosts=("data.alpaca.markets",),
-            allowed_paths=(r"^/v2/stocks/(SPY|QQQ)/bars$",),
+            allowed_paths=(_bars_path_pattern(symbols),),
             timeout_seconds=30.0)
 
     def get_json(self, *, host: str, path: str,
@@ -96,6 +146,10 @@ def main() -> int:
                         help="window start (aware ISO-8601, inclusive)")
     parser.add_argument("--end-utc", required=True,
                         help="window end (aware ISO-8601, exclusive)")
+    parser.add_argument("--symbols", default="",
+                        help="comma list; default SPY,QQQ — EVERY symbol "
+                             "is validated against the signed Batch-2 "
+                             "record on disk before any wire intent")
     args = parser.parse_args()
 
     start = _parse_utc(args.start_utc, "--start-utc")
@@ -109,6 +163,14 @@ def main() -> int:
              "detail": "a backfill window must already have happened"}))
 
     state_root = DevStateRoot.bind(args.state_root)
+    try:
+        symbols = authorized_symbols_or_refuse(
+            [s.strip().upper() for s in args.symbols.split(",")
+             if s.strip()] or list(SYMBOLS),
+            state_root.resolve(_STREAM_AUTH_RECORD))
+    except BackfillScopeRefused as exc:
+        print(json.dumps({"backfill": f"REFUSED: {exc}"}))
+        return 2
     out = state_root.resolve(f"stream/bars/{args.date}.jsonl")
 
     def _slot(row_ts: str) -> str:
@@ -133,7 +195,7 @@ def main() -> int:
 
     try:
         client = MinuteBackfillClient(
-            _LiveTransport(),
+            _LiveTransport(symbols),
             BackfillBudget(max_per_minute=120,
                            daily_cap=AUTH_A_RT_DAILY_REST_CAP),
             state_root,
@@ -153,7 +215,7 @@ def main() -> int:
     }
     total_new = 0
     try:
-        for symbol in SYMBOLS:
+        for symbol in symbols:
             received_at = dt.datetime.now(dt.timezone.utc)
             fetch = client.fetch_minute_bars(
                 symbol=symbol, start=start, end=end,

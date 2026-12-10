@@ -173,9 +173,12 @@ def _default_specs(qqq_from: int = 1) -> dict[str, list[MarketBar]]:
 
 @contextmanager
 def workflow(state_dir: Path, snapshot: Path,
-             info_file: Path | None = None) -> Iterator[DailyWorkflow]:
+             info_file: Path | None = None,
+             r10_view_path: Path | None = None
+             ) -> Iterator[DailyWorkflow]:
     wf = DailyWorkflow.open(config=daily_config(), snapshot_dir=snapshot,
-                            state_dir=state_dir, info_file=info_file)
+                            state_dir=state_dir, info_file=info_file,
+                            r10_view_path=r10_view_path)
     try:
         yield wf
     finally:
@@ -599,3 +602,55 @@ class TestPendingToDecisionQuantization:
         for w in legs.values():
             scaled = w / quantum
             assert scaled == scaled.to_integral_value()
+
+
+# ---------------------------------------------------------------------------
+# C3 (2026-12-10): the R10 fused view joins decision inputs via the bridge
+
+def test_r10_bearish_view_blocks_equity_via_info_veto(
+        tmp_path: Path, snapshot: Path) -> None:
+    """END-TO-END C3 proof: a BEARISH high-confidence R10 fused view
+    reaches the decision pipeline and blocks equity exposure through
+    the router's info veto — while the SAME chain without the view
+    shows no veto. UNCERTAIN views cannot (no direction, no veto)."""
+    r10_view = tmp_path / "r10" / "assessment_latest.json"
+    r10_view.parent.mkdir(parents=True)
+    locked = session_asof(4) - dt.timedelta(hours=1)
+    r10_view.write_text(json.dumps({
+        "assessment_id": "r10-test-bear",
+        "locked_at": locked.isoformat(),
+        "asset_impacts": [
+            {"asset": "SPY", "direction": "BEARISH", "confidence": 0.9,
+             "rationale": "test bearish read", "source_ids": ["fed_press"]},
+        ],
+    }), encoding="utf-8")
+
+    with workflow(tmp_path / "state_plain", snapshot) as wf:
+        baseline = _run_cycles(wf, 1, 6)
+    with workflow(tmp_path / "state_r10", snapshot,
+                  r10_view_path=r10_view) as wf:
+        bridged = _run_cycles(wf, 1, 6)
+
+    assert not any("INFO_VETO" in json.dumps(rec) for rec in baseline)
+    assert any("INFO_VETO" in json.dumps(rec) for rec in bridged)
+
+
+def test_r10_uncertain_view_cannot_veto(
+        tmp_path: Path, snapshot: Path) -> None:
+    """C3 red line: an UNCERTAIN fused view maps to UNKNOWN direction —
+    it must NOT trigger the info veto nor force any trade direction."""
+    r10_view = tmp_path / "r10" / "assessment_latest.json"
+    r10_view.parent.mkdir(parents=True)
+    locked = session_asof(4) - dt.timedelta(hours=1)
+    r10_view.write_text(json.dumps({
+        "assessment_id": "r10-test-uncertain",
+        "locked_at": locked.isoformat(),
+        "asset_impacts": [
+            {"asset": "SPY", "direction": "UNCERTAIN", "confidence": 0.9,
+             "rationale": "test uncertain read", "source_ids": ["fed_press"]},
+        ],
+    }), encoding="utf-8")
+    with workflow(tmp_path / "state_unc", snapshot,
+                  r10_view_path=r10_view) as wf:
+        bridged = _run_cycles(wf, 1, 6)
+    assert not any("INFO_VETO" in json.dumps(rec) for rec in bridged)

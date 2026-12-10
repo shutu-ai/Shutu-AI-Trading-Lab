@@ -140,19 +140,38 @@ class TestA6ConcurrentClaimRace:
                 cmd_queue.put(cmd)
                 cmd_queue.put(cmd)
 
-                readies = [result_queue.get(timeout=30) for _ in range(2)]
-                assert all(r["type"] == "ready" for r in readies)
-                pids = sorted({r["pid"] for r in readies})
-                assert len(pids) == 2
+                # Type-aware collection (R11 2026-12-10, A5 verdict): a
+                # mp.Queue put() is ASYNC — each worker's feeder thread
+                # flushes to the pipe in its own time, FIFO per process
+                # but UNORDERED across processes. Worker A's "result"
+                # can flush before worker B's "ready" bytes, so blind
+                # positional gets could read [ready, RESULT] as the
+                # readies pair and fail the assert below on pure
+                # transport timing (observed on shared ubuntu CI
+                # runners). The production claim protocol never assumes
+                # that ordering; neither may the harness. Pull the
+                # round's 4 messages and PARTITION by declared type —
+                # every strictness property is preserved: both distinct
+                # live workers ready, ready pids == result pids, exactly
+                # one winner, timeouts still expose dead workers as
+                # queue.Empty.
+                msgs = [result_queue.get(timeout=30) for _ in range(4)]
+                readies = [m for m in msgs if m["type"] == "ready"]
+                results = [m for m in msgs if m["type"] == "result"]
+                assert len(readies) == 2, f"readies: {msgs}"
+                assert len(results) == 2, f"results: {msgs}"
+                assert all(m["round"] == round_no for m in msgs), msgs
+                ready_pids = {r["pid"] for r in readies}
+                assert len(ready_pids) == 2
+                assert {r["pid"] for r in results} == ready_pids
 
-                results = [result_queue.get(timeout=30) for _ in range(2)]
                 claimed = [r["claimed"] for r in results]
                 if sum(claimed) != 1:
                     violations += 1
                 winner = results[0]["pid"] if results[0]["claimed"] else results[1]["pid"]
                 winner_pids[round_no] = winner
                 lines.append(
-                    f"round={round_no} pids={pids} claimed={claimed} "
+                    f"round={round_no} pids={sorted(ready_pids)} claimed={claimed} "
                     f"winner_pid={winner}"
                 )
         finally:

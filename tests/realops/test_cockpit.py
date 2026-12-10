@@ -81,10 +81,12 @@ _SPEC_FRESH.loader.exec_module(freshness_mod)  # noqa: E402
 
 # §6 (2026-12-07): the page contract — alerts moved to position 2 (top of
 # page, right after hero) and the ops-quality block added after schedule.
+# R11 F2/F3 (统一投资者驾驶舱): business-overview renders at position 3,
+# directly under hero+alerts — it aggregates existing slots, adds none.
 EXPECTED_BLOCK_IDS = [
-    "hero", "alerts", "run-status", "schedule", "ops-quality", "accounts",
-    "competition", "learning", "ai-research", "deepseek", "data-quality",
-    "heartbeat", "report-index", "milestones",
+    "hero", "alerts", "business-overview", "run-status", "schedule",
+    "ops-quality", "accounts", "competition", "learning", "ai-research",
+    "deepseek", "data-quality", "heartbeat", "report-index", "milestones",
 ]
 
 COCKPIT_SOURCES = sorted((REPO_ROOT / "cockpit").glob("*.py"))
@@ -1150,7 +1152,7 @@ def test_readonly_and_independence_guarantees():
         allowed = {"__future__", "argparse", "datetime", "decimal", "html",
                    "json", "os", "re", "sqlite3", "pathlib", "discovery",
                    "page", "metrics", "support", "freshness",
-                   "blocks_data", "blocks_ops",
+                   "blocks_data", "blocks_ops", "blocks_business_overview",
                    "sys"}
         unexpected = imported - allowed
         assert not unexpected, f"{py.name}: unexpected imports: {unexpected}"

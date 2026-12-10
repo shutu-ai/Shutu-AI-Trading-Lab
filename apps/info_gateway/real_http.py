@@ -64,6 +64,14 @@ _CANONICAL: dict[str, tuple[str, str]] = {
 _USER_AGENT = "ShutuTradingLab/0.3 (local research; contact: operator)"
 
 
+def _redact_query(text: str) -> str:
+    """Strip everything from the first '?' — keyed vendor URLs (BEA
+    puts its UserID in the query string by documented contract) must
+    never surface key material through error strings, which callers
+    persist to logs/heartbeats (A4, 2026-12-10)."""
+    return text.split("?", 1)[0]
+
+
 class HttpGate:
     """Deployment-wide host/path allowlist, checked before every wire."""
 
@@ -74,7 +82,8 @@ class HttpGate:
     def check(self, url: str) -> None:
         if not url.startswith("https://"):
             raise ValueError(
-                f"URL_NOT_HTTPS: {url[:48]} — real fetches are HTTPS-only")
+                f"URL_NOT_HTTPS: {_redact_query(url)[:48]} — real fetches "
+                "are HTTPS-only")
         rest = url[len("https://"):]
         host, _, path = rest.partition("/")
         path = "/" + path
@@ -85,8 +94,8 @@ class HttpGate:
                 "host allowlist")
         if not any(path.startswith(prefix) for prefix in prefixes):
             raise ValueError(
-                f"PATH_NOT_AUTHORIZED: {path!r} outside the authorized "
-                f"prefixes {list(prefixes)} for {host!r}")
+                f"PATH_NOT_AUTHORIZED: {_redact_query(path)!r} outside the "
+                f"authorized prefixes {list(prefixes)} for {host!r}")
 
 
 def _default_transport(url: str, headers: Mapping[str, str]) -> str:
@@ -120,7 +129,8 @@ def _fetch_guarded(gate: HttpGate, authorization: SourceAuthorization,
             not path.startswith(authorization.interface_path_prefix):
         raise ValueError(
             "SOURCE_AUTH_INTERFACE_MISMATCH: URL "
-            f"{host}/{path[:32]} outside the record's bound interface "
+            f"{host}/{_redact_query(path)[:32]} outside the record's "
+            f"bound interface "
             f"{authorization.interface_host}"
             f"{authorization.interface_path_prefix}")
     return transport(url, {"User-Agent": _USER_AGENT})

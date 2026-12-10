@@ -67,14 +67,20 @@ class UnifiedAssessment:
 def run_unified_synthesis(*, events: Iterable[Any], bar_store: MinuteBarStore,
                           llm: Any, asof_utc: dt.datetime,
                           symbols: tuple[str, ...] = ("SPY", "QQQ"),
-                          llm_licensed_sources: Iterable[str] | None = None
+                          llm_licensed_sources: Iterable[str] | None = None,
+                          market_context: Any = None
                           ) -> UnifiedAssessment:
     """``llm_licensed_sources`` (2026-12-09 ruling §6): the FIELD-LEVEL
     transmission-scope manifest is the license authority — sources in
     this set reach the model even when their round-2 per-event
     ``llm_transmission_allowed`` flag is stale-False. Callers that omit
     the set keep the historical per-event-flag behavior (the offline
-    slice pipeline)."""
+    slice pipeline).
+
+    ``market_context`` (2026-12-10 C4): bounded macro/fundamentals
+    structured facts from the runtime's persisted state, passed through
+    to the analyzer when supplied; the kwarg is OMITTED (not None) when
+    no context exists so legacy analyzers stay untouched."""
     events = tuple(events)
     licensed_sources = (frozenset(llm_licensed_sources)
                         if llm_licensed_sources is not None else None)
@@ -96,7 +102,9 @@ def run_unified_synthesis(*, events: Iterable[Any], bar_store: MinuteBarStore,
             transmission[event.source_id] = "REFUSED"
             continue
         transmission[event.source_id] = "PROMPTED"
-        response = llm.analyze(event, pre_context_bars=pre_context)
+        extra = ({"market_context": market_context}
+                 if market_context is not None else {})
+        response = llm.analyze(event, pre_context_bars=pre_context, **extra)
         outcome = response.payload
         outcomes.append(outcome)
         prompted.append(event)

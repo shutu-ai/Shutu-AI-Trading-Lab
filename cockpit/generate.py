@@ -14,6 +14,9 @@ Read-only contract (hard constraint):
                      learning / AI research blocks
       blocks_ops.py  DeepSeek / data-quality / heartbeat / report-index /
                      milestones / alerts blocks
+      blocks_business_overview.py  统一投资者总览 — the seven investor
+                     questions (R11 F2/F3) aggregated from the same real
+                     artifacts + links to the detail pages
       page.py        HTML components + page skeleton (local echarts.min.js)
 
 Latest-run discovery contract (unchanged):
@@ -113,6 +116,7 @@ try:
         build_ops_quality,
         build_report_index,
     )
+    from blocks_business_overview import build_business_overview  # noqa: F401
 except ImportError:  # unusual invocation modes: make this script's dir importable
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from discovery import (  # noqa: F401
@@ -178,6 +182,7 @@ except ImportError:  # unusual invocation modes: make this script's dir importab
         build_ops_quality,
         build_report_index,
     )
+    from blocks_business_overview import build_business_overview  # noqa: F401
 
 __all__ = [
     "SOURCE_KEYS",
@@ -199,6 +204,11 @@ _BUILDERS = (
     # §6 (2026-12-07): PARTIAL / sub-stage failures top the page — alerts
     # render immediately after the hero, above every other block.
     build_alerts,
+    # R11 F2/F3 (统一投资者驾驶舱): the seven investor questions answered
+    # from real artifacts, directly under the hero/alerts — this page stays
+    # the single unified entry; detail blocks below remain the source of
+    # truth (the overview only aggregates + links to them).
+    build_business_overview,
     build_run_status,
     build_schedule,
     build_ops_quality,
@@ -236,7 +246,7 @@ def generate_html(sources: dict | None = None,
     blocks: list[str] = []
     for build in _BUILDERS:
         try:
-            if build is build_report_index:
+            if build is build_report_index or build is build_business_overview:
                 blocks.append(build(src, html_dir))
             elif build is build_accounts or build is build_learning:
                 blocks.append(build(src, charts))

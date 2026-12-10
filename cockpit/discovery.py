@@ -595,6 +595,12 @@ SOURCE_KEYS: tuple[str, ...] = (
     # §6 (2026-12-07): every per-stamp production evidence record (one
     # per real scheduler run) feeding the operational-quality block
     "production_evidence_files",
+    # R10 runtime state (统一投资者总览 block): the real-time market
+    # intelligence plane's heartbeat / fused view / fused assessment and
+    # its detail page — resolved against the checkout that contains this
+    # cockpit module (same repo-tree rule as the R7 evidence), so a tree
+    # without an R10 state root resolves to honest MISSING, never a guess.
+    "r10_heartbeat", "r10_view_latest", "r10_assessment", "r10_intel_html",
 )
 
 
@@ -629,6 +635,7 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT,
     ff_dir = discover_latest_first_forward(runs)
     cline = discover_latest_cline_run(runs)
     r7_registry = repo / "artifacts" / "evidence" / "r7" / "registry"
+    r10_runtime = repo / "artifacts" / "r10_state" / "runtime"
 
     return {
         "daily_run_dir": run_dir,
@@ -673,6 +680,10 @@ def discover_sources(shutu_root: Path = SHUTU_ROOT,
         "latest_discovered_run": discover_latest_run_name(runs),
         "calendar_config": repo / "configs" / "current_calendar.yaml",
         "production_evidence_files": discover_production_evidence_files(runs),
+        "r10_heartbeat": r10_runtime / "heartbeat.json",
+        "r10_view_latest": r10_runtime / "view_latest.json",
+        "r10_assessment": r10_runtime / "assessment_latest.json",
+        "r10_intel_html": r10_runtime / "market_intel_real.html",
     }
 
 

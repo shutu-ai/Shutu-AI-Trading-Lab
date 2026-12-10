@@ -270,7 +270,8 @@ class DailyWorkflow:
 
     def __init__(self, *, config: BusinessConfig, view: MarketDataView,
                  state_dir: Path, info_bundle: InfoBundle | None = None,
-                 analyzers: Sequence[object] = ()) -> None:
+                 analyzers: Sequence[object] = (),
+                 r10_view_path: Path | None = None) -> None:
         self._config = config
         self._view = view
         self._state_dir = Path(state_dir)
@@ -290,6 +291,12 @@ class DailyWorkflow:
             config=config, stack=self._runner.stack)
         self._analyzers = tuple(analyzers)
         self._bundle = info_bundle
+        # C3 (2026-12-10): optional R10 fused-view path — when wired,
+        # the fused market read joins the decision inputs through the
+        # gate-preserving bridge; unwired, the chain is byte-identical
+        # to before
+        self._r10_view_path = Path(r10_view_path) \
+            if r10_view_path is not None else None
         self._state = self._fresh_state()
         if existing:
             try:
@@ -303,7 +310,8 @@ class DailyWorkflow:
              state_dir: Path,
              info_file: Path | None = None,
              llm_client: object | None = None,
-             llm_version: str | None = None) -> "DailyWorkflow":
+             llm_version: str | None = None,
+             r10_view_path: Path | None = None) -> "DailyWorkflow":
         """Build from a collected snapshot (+ optional local information
         file). Strictly offline DATA; the snapshot's admission truth
         travels unmodified into every record. ``llm_client`` (an
@@ -311,7 +319,10 @@ class DailyWorkflow:
         ``llm_gateway.CostedDeepSeekClient``) replaces the deterministic
         mock as the LLM analyzer's backend — absence keeps the offline
         mock and the honest ``mock:v1`` label. The caller owns that
-        client's authorization/cost gates."""
+        client's authorization/cost gates. ``r10_view_path`` (C3,
+        2026-12-10) wires the R10 fused market view into the decision
+        inputs through the gate-preserving bridge; absence keeps the
+        R5 chain exactly as it ran pre-R10."""
         view = build_snapshot_view(Path(snapshot_dir))
         bundle = load_info_events([Path(info_file)]) \
             if info_file is not None else None
@@ -322,7 +333,8 @@ class DailyWorkflow:
                           llm_version or "mock:v1"))
                      if bundle is not None else ())
         return cls(config=config, view=view, state_dir=Path(state_dir),
-                   info_bundle=bundle, analyzers=analyzers)
+                   info_bundle=bundle, analyzers=analyzers,
+                   r10_view_path=r10_view_path)
 
     # -- public surface ---------------------------------
 
@@ -469,6 +481,14 @@ class DailyWorkflow:
                 continue
             for analyzer in self._analyzers:
                 assessments.append(analyzer.assess(event, asof, event_valid))
+        # C3 (2026-12-10): the R10 fused market view joins the decision
+        # inputs when wired — gate-preserving (UNCERTAIN→UNKNOWN can
+        # neither force a direction nor falsely veto); a missing/stale
+        # view bridges NOTHING and the chain runs unchanged
+        if self._r10_view_path is not None:
+            from trading_lab.business.r10_bridge import r10_assessments
+            assessments = [*assessments,
+                           *r10_assessments(self._r10_view_path, asof)]
         regime = self._regime.step(
             asof, features, assessments,
             tuple(Decimal(v) for v in vol_history), valid_until=valid_until)
