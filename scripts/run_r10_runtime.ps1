@@ -143,8 +143,11 @@ function Test-Preflight {
             $shapeOk = ($scopeProps -contains "symbols") -or
                 (($scopeProps -contains "existing") -and
                  ($scopeProps -contains "added"))
+            $refOk = ($props -contains "authorization_ref") -or
+                ($props -contains "schema")   # batch-2 carries a schema
+                                                  # marker, not a flat ref
             $checks.stream_auth_record_structure =
-                ($props -contains "authorization_ref") -and
+                $refOk -and
                 ($props -contains "scope") -and
                 $shapeOk -and
                 ($scopeProps -contains "feed") -and

@@ -209,10 +209,14 @@ def test_verify_only_accepts_batch2_record_shape(tmp_path: Path) -> None:
     accept both shapes (the python parser validates the real scope)."""
     repo = _fixture_repo(tmp_path)
     state = _state_root(tmp_path, with_record=False)
+    # the REAL production record shape (mirrored from the migrated
+    # batch-2 record — top level carries schema/batch/approval keys, NOT
+    # authorization_ref; value-blind: key names only)
     batch2 = {
-        "authorization_ref": "AUTH-A-RT-B2",
-        "approved_by": "owner", "approved_at_utc": "2026-12-09",
         "schema": "auth_a_rt_batch2_record_v1", "batch": 2,
+        "approved_by": "owner", "approved_at_utc": "2026-12-09",
+        "activation": {"kind": "STREAM"},
+        "separation": {"note": "test"},
         "scope": {"start": "2026-12-09", "end": "2027-03-08",
                   "feed": "iex", "timeframe": "1Min", "limit": 1,
                   "existing": ["SPY", "QQQ"], "added": ["XLF"],
