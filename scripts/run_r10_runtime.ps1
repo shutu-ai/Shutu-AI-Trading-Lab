@@ -135,11 +135,18 @@ function Test-Preflight {
             if ($props -contains "scope" -and $null -ne $rec.scope) {
                 $scopeProps = @($rec.scope.PSObject.Properties.Name)
             }
-            # structural facts only — key NAMES, never values
+            # structural facts only — key NAMES, never values. BOTH
+            # record shapes are legitimate: batch-1 (flat scope.symbols)
+            # and batch-2 (scope.existing / scope.added — the production
+            # record). The real symbol-coverage validation stays on the
+            # python side (parse_stream_authorization_record).
+            $shapeOk = ($scopeProps -contains "symbols") -or
+                (($scopeProps -contains "existing") -and
+                 ($scopeProps -contains "added"))
             $checks.stream_auth_record_structure =
                 ($props -contains "authorization_ref") -and
                 ($props -contains "scope") -and
-                ($scopeProps -contains "symbols") -and
+                $shapeOk -and
                 ($scopeProps -contains "feed") -and
                 ($scopeProps -contains "start") -and
                 ($scopeProps -contains "end")

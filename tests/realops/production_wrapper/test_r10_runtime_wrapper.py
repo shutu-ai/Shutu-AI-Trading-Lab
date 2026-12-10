@@ -202,5 +202,32 @@ def test_m6_guard_refuses_production_shaped_roots(tmp_path: Path) -> None:
     assert "TEST_CONTEXT_WITH_PRODUCTION_PATHS" in proc.output
 
 
+def test_verify_only_accepts_batch2_record_shape(tmp_path: Path) -> None:
+    """The AUTH-A-RT batch-2 record has NO flat scope.symbols — the
+    symbol list lives in scope.existing/scope.added (value-blind: key
+    NAMES only). The production record IS batch-2; the preflight must
+    accept both shapes (the python parser validates the real scope)."""
+    repo = _fixture_repo(tmp_path)
+    state = _state_root(tmp_path, with_record=False)
+    batch2 = {
+        "authorization_ref": "AUTH-A-RT-B2",
+        "approved_by": "owner", "approved_at_utc": "2026-12-09",
+        "schema": "auth_a_rt_batch2_record_v1", "batch": 2,
+        "scope": {"start": "2026-12-09", "end": "2027-03-08",
+                  "feed": "iex", "timeframe": "1Min", "limit": 1,
+                  "existing": ["SPY", "QQQ"], "added": ["XLF"],
+                  "subscription_total": 3},
+    }
+    (state / "auth" / "stream_auth_a_rt_batch2_record.json").write_text(
+        json.dumps(batch2), encoding="utf-8")
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    proc = run_wrapper(repo, _args(repo, state, runs, None, "-VerifyOnly"),
+                       sandbox=tmp_path, shim=None, wrapper=WRAPPER)
+    assert proc.returncode == 0, proc.output
+    assert "stream_auth_record_structure = True" in proc.output
+
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))
