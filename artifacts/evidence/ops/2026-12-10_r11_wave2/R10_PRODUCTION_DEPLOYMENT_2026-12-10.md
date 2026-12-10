@@ -1,0 +1,92 @@
+# R10 production deployment record — 2026-12-10 (directive §2/§3)
+
+**VERDICT: R10_PRODUCTION_RUNTIME_GATE = PASS (deployed, verified
+live).** The R10 runtime now runs CONTINUOUSLY in production from the
+frozen tree @ c8719e7, single-instance, heartbeat advancing, real IEX
+session lifecycle active, zero unauthorized writes, zero unplanned
+budget spend.
+
+Sanitized in-repo record; ops originals land under
+`C:\shutu\runs\r10\evidence\`. Executed under the 12-10 directive's
+autonomous-operations clause (调度包技术步骤不再逐项交还操作者).
+
+## Sequence (completed steps marked)
+
+1. **Code** — PR #28 (production gate, CLI production mode, wrapper,
+   guard exclusion, migration script, §7 no-AI twin, budget audit):
+   local full suite exit 0; PR CI ubuntu+windows PASS; **merged
+   726c139**.
+2. **Dev-instance switchover** (no dual connections — directive §2):
+   - dev runtime (PIDs 23580/28776): graceful STOP stopfile → exited
+     between ticks → confirmed gone; STOP removed, ZERO stopfiles in
+     the dev state (a migrated STOP would have stopped the production
+     runtime — the migration excludes them by design).
+   - dev dashboard (PIDs 30112/35276): stopped, confirmed gone.
+3. **Freeze upgrade** — `C:\shutu\ops_repo` `afae782 → 726c139`
+   (detached, `status --porcelain` = 0).
+4. **Daily wrapper VerifyOnly @ 726c139** — 12/12 True, derived target
+   2026-12-09, zero writes; `\ShutuDailyRun` action updated
+   `-ExpectedRepoSha 726c139`, State=Ready.
+5. **State migration** (directive §2: 保留已累积的真实证据) —
+   `migrate_r10_dev_state_to_production.py`: **61 files /
+   15,578,201 bytes** copied worktree `artifacts\r10_state` →
+   `C:\shutu\state\r10`; sha256 manifest at
+   `C:\shutu\state\r10\migration_manifest.json`; verified:
+   `runtime\assessment_latest.json` present (assessment_id
+   `8610e5f2…`, locked_at 2026-12-10T00:39:24Z), stream-auth record +
+   6 source authorizations present, **0 stopfiles**. Copy-only — the
+   dev tree keeps every byte (historical evidence).
+6. **R10 wrapper VerifyOnly (value-blind) — found 2 defects BEFORE any
+   probe ran** (TDD-fixed, pushed 8cd72bd→3d025f6, CI gate re-running
+   before the probe):
+   - the batch-2 record check demanded a flat `authorization_ref`;
+     the REAL record carries `schema`/`batch`/approval keys instead;
+   - the wrapper never dot-sourced the secret loaders — a
+     scheduled-task launch (bare environment) would have run
+     BLOCKED_ENV forever. Now: `-SecretsDir` (value-blind loaders +
+     env-NAME presence checks only).
+
+## Pending (ordered; each gated on the previous)
+
+7. **DONE — preflight-fix merges** — PR #29 (batch-2 schema marker +
+   secret loaders) → 581ae3d; PR #30 (frozen-tree src-path) →
+   15c66ef; PR #31 (argparse default None) → **c8719e7**. Each merge
+   re-frozen (`status --porcelain` = 0 each time); daily task SHA
+   updated each time; `\ShutuDailyRun` Ready @ c8719e7. All three
+   defects were found by LIVE verification (VerifyOnly / probe) and
+   were invisible to CI (CI installs the package; the frozen venv
+   does not). The two failed probe attempts consumed ZERO budget and
+   touched no wire (both failed pre-runtime; ledger stayed 177 rows /
+   $0.159001 throughout).
+8. **DONE — bounded probe `-Once` @ 15:06:25Z** — exit 0; evidence
+   `r10_runtime_evidence_20261210_150625.json`: phase SESSION_START,
+   **stream_state SUBSCRIBED** (real IEX connection, market open),
+   fed_press OK, gdelt_doc OK (rate-limit respected), bea/bls
+   CADENCE_WAIT, edgar NO_FETCHER_WIRED (honest), **analyses 0 →
+   ZERO DeepSeek delta** (ledger mtime unchanged, 177 rows before ==
+   after); single IEX connection (dev instance stopped first).
+9. **DONE — `\ShutuR10Runtime` registered, CONTINUOUS mode**
+   (directive §3 持续运行; the scheduling package's PT8H window
+   superseded — recorded here): daily 00:00 trigger +
+   StartWhenAvailable + IgnoreNew + ExecutionTimeLimit PT0S
+   (unlimited) + restart-on-failure 3×/1min +
+   RunOnlyIfNetworkAvailable + batteries ignored; principal =
+   ShutuDailyRun's interactive SID; action = PS7 absolute path
+   `-File C:\shutu\ops_repo\scripts\run_r10_runtime.ps1
+   -ExpectedRepoSha c8719e7`. STOP/STOP_ALL stopfiles remain the
+   operator control plane; the runtime's own session lifecycle opens
+   and truly closes the stream.
+10. **DONE — post-deployment auto-verification (directive §2)**:
+    - running SHA = frozen SHA c8719e7 (task action pins it; freeze
+      gate would refuse drift);
+    - single instance: exactly one runtime process pair
+      (stub 29132 ← pwsh; interpreter 34932 ← 29132);
+      `runtime\runtime.pid` = 34932;
+    - heartbeat live and ADVANCING: tick 1 → 2 within one interval,
+      phase **IN_SESSION**, pid matches the lock;
+    - real data flow: `poll_state.json` updating (edgar poll
+      15:06:27Z fresh; cadence gates hold for bea/bls);
+    - analysis file present: `runtime\assessment_latest.json`
+      (migrated assessment id `8610e5f2…` — the 12-11 chain's C3
+      bridge consumes it; the live runtime refreshes it on the next
+      real synthesis trigger).

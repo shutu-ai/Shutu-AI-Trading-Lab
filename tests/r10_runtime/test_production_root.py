@@ -63,6 +63,32 @@ def test_resolve_refuses_traversal_escape(tmp_path: Path) -> None:
         root.resolve("../escape.json")
 
 
+def test_test_only_constructor_refuses_production_roots(
+    tmp_path: Path,
+) -> None:
+    """Final-review #3: the fixture constructor is the documented test
+    entry — it must NEVER hand a test a gate rooted at the real
+    production tree (the session guard is blind to the r10 subtree by
+    design, so a production-rooted instance in a test would have NO
+    refusing layer left). Mirrors the dev gate's fixture constructor."""
+    with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+        pr.ProductionStateRoot._bind_for_tests(pr.R10_PRODUCTION_STATE_ROOT)
+    with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+        pr.ProductionStateRoot._bind_for_tests(
+            pr.R10_PRODUCTION_STATE_ROOT / "runtime")
+
+
+def test_bare_constructor_refuses_production_roots(tmp_path: Path) -> None:
+    """Final-review #3: even the raw dataclass constructor must refuse
+    a production root — no construction pathway may yield a working
+    production-rooted instance."""
+    with pytest.raises(DevRootError, match="PRODUCTION_ROOT_FORBIDDEN"):
+        pr.ProductionStateRoot(root=pr.R10_PRODUCTION_STATE_ROOT)
+    # a sandbox construction stays fine
+    gate = pr.ProductionStateRoot(root=tmp_path / "sandbox")
+    assert gate.root == tmp_path / "sandbox"
+
+
 def test_constants_exact() -> None:
     assert pr.R10_PRODUCTION_STATE_ROOT == Path(r"C:\shutu\state\r10")
     assert pr.R10_PRODUCTION_EVIDENCE_ROOT == Path(r"C:\shutu\runs\r10")

@@ -477,6 +477,16 @@ def test_group_books_stage_runs_per_decided_session(tmp_path):
     twin = [c for c in groups if "--b-book-name" in c["argv"]]
     assert len(ai) == 2 and len(twin) == 2, \
         "per session: one AI-book invocation + one no-AI twin invocation"
+    # the twin must NOT share the AI invocation's output root — the
+    # runner writes <output-root>\<session>\group_summary.json, so a
+    # shared root would have the twin OVERWRITE the AI books' summary
+    ai_roots = {c["argv"][c["argv"].index("--output-root") + 1]
+                for c in ai}
+    twin_roots = {c["argv"][c["argv"].index("--output-root") + 1]
+                  for c in twin}
+    assert ai_roots and twin_roots and not (ai_roots & twin_roots), \
+        (f"twin and AI invocations must write disjoint summary trees "
+         f"(ai={ai_roots}, twin={twin_roots})")
     for call in twin:
         argv = call["argv"]
         assert argv[argv.index("--b-book-name") + 1] == "group_b_no_ai"
@@ -489,6 +499,42 @@ def test_group_books_stage_runs_per_decided_session(tmp_path):
         assert "C:\\shutu" not in " ".join(call["argv"])
     assert run.evidence["stages"]["group_books"]["exit"] == 0
     assert run.evidence["group_books_start"] == "2026-12-03"
+
+
+def test_twin_recovers_on_its_own_state_not_the_ai_books(tmp_path):
+    """Review fix (final review #2): the no-AI twin must be recovered
+    from ITS OWN book state — if the AI invocation succeeded for a
+    session but the twin's failed, the twin must still catch up the
+    next night (a permanent hole in the control book would poison
+    B(view) − B_no_ai). Here the AI book already HOLDS 2026-12-03; the
+    twin holds nothing → the AI invocation runs 12-04 ONLY, the twin
+    runs 12-03 AND 12-04, all within the start anchor."""
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-04", BOUNDED_1204), "2026-12-04", BOUNDED_1204,
+        list_sessions=["2026-12-03", "2026-12-04"],
+        session_asofs={"2026-12-03": BOUNDED_1203,
+                       "2026-12-04": BOUNDED_1204}))
+    secrets = _secrets(tmp_path)
+    ai_dir = tmp_path / "state" / "shadow" / "group_b_ai_fixed"
+    ai_dir.mkdir(parents=True)
+    (ai_dir / "daily_state.json").write_text(json.dumps({
+        "schema": "daily_workflow_state_v1",
+        "processed_sessions": ["2026-11-30", "2026-12-01", "2026-12-02",
+                               "2026-12-03"],
+        "halted": None}), encoding="utf-8")
+    run = _run(tmp_path, shim, secrets,
+               ["-GroupBooksStart", "2026-12-03"],
+               now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+    groups = _calls(shim, "run_ai_group_books.py")
+    ai = [c for c in groups if "--r10-view-path" in c["argv"]]
+    twin = [c for c in groups if "--b-book-name" in c["argv"]]
+    assert [c["argv"][c["argv"].index("--asof") + 1] for c in ai] == \
+        [BOUNDED_1204], "the AI book recovers only what IT lacks (12-04)"
+    assert sorted(c["argv"][c["argv"].index("--asof") + 1]
+                  for c in twin) == [BOUNDED_1203, BOUNDED_1204], \
+        "the twin recovers from ITS OWN state — 12-03 was missing there"
 
 
 # ---------------------------------------------------------------------------

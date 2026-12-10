@@ -220,12 +220,24 @@ if ($VerifyOnly) {
 
 # ---- operational modes: freeze gate first, then evidence on every exit ---
 if ($ExpectedRepoSha) {
+    $gitOk = $true
     $head = ""
     $status = @()
     try {
         $head = (& git -C $RepoRoot rev-parse --short HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0) { $gitOk = $false; $head = "" }
         $status = @(& git -C $RepoRoot status --porcelain 2>$null)
-    } catch { }
+        if ($LASTEXITCODE -ne 0) { $gitOk = $false; $status = @() }
+    } catch { $gitOk = $false }
+    if (-not $gitOk) {
+        # FAIL-CLOSED (final review #4): a failed git call must never
+        # read as a clean tree — a held index.lock while rev-parse
+        # still answers would otherwise launch the runtime on an
+        # unverified tree (the daily wrapper's Test-FreezeGate pattern)
+        Write-Evidence 5 @{}
+        Write-Host "[r10-runtime] BLOCKED at freeze_check (REPO_UNREADABLE) — evidence: $EvFile"
+        exit 5
+    }
     if (($head -ne $ExpectedRepoSha) -or ($status.Count -gt 0)) {
         $reason = if ($head -ne $ExpectedRepoSha) { "REPO_SHA_MISMATCH" }
                   else { "REPO_WORKTREE_DIRTY" }

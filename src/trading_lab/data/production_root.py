@@ -43,6 +43,9 @@ from trading_lab.data.dev_root import (
     _resolve_fail_closed,
     _under,
 )
+from trading_lab.strategy_learning.runtime_isolation import (
+    PRODUCTION_STATE_ROOTS,
+)
 
 __all__ = [
     "DevRootError",
@@ -78,6 +81,27 @@ SHARED_LEDGER_FILES = (
 )
 
 
+def _refuse_known_production_roots(resolved: Path) -> None:
+    """The ONE containment every construction pathway runs: a resolved
+    target under a known production root refuses, fail-closed (final
+    review #3 — the session guard is blind to the authorized subtree BY
+    DESIGN, so a production-rooted gate instance inside a test would
+    have no refusing layer left: not bind, not a sink, not the guard)."""
+    for prod in PRODUCTION_STATE_ROOTS:
+        try:
+            prod_resolved = prod.resolve()
+        except OSError as exc:
+            raise DevRootError(
+                f"PRODUCTION_ROOT_RESOLUTION_FAILED: production root "
+                f"{prod} could not be resolved — refusing to evaluate "
+                f"containment (fail-closed) ({exc})") from exc
+        if _under(resolved, prod_resolved):
+            raise DevRootError(
+                f"PRODUCTION_ROOT_FORBIDDEN: {resolved} resolves under "
+                f"production root {prod} — no test or fixture may hold "
+                "a gate rooted in the production tree")
+
+
 def _authorize(candidate: Path) -> Path:
     """Validate a candidate against the FIXED authorized root — the
     only pathway back to a bound instance, reachable solely through
@@ -103,9 +127,21 @@ class ProductionStateRoot:
     """A bound production state root; all writes resolve through
     :meth:`resolve` and are containment-checked against the authorized
     tree. Duck-type compatible with ``DevStateRoot`` (``.root`` +
-    ``resolve``) so the runtime takes either gate."""
+    ``resolve``) so the runtime takes either gate.
+
+    ``authorized`` marks the one legitimate production construction
+    (through :meth:`bind`); every OTHER pathway — the bare dataclass
+    constructor included — carries ``authorized=False`` and refuses any
+    production-rooted instance (final review #3: the session guard is
+    blind to the authorized subtree BY DESIGN, so a production-rooted
+    gate in a test would have no refusing layer left)."""
 
     root: Path
+    authorized: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.authorized:
+            _refuse_known_production_roots(self.root)
 
     @classmethod
     def bind(cls, root: str | Path | None = None) -> "ProductionStateRoot":
@@ -120,13 +156,14 @@ class ProductionStateRoot:
                 "exists only for the real runtime process")
         candidate = R10_PRODUCTION_STATE_ROOT if root is None \
             else Path(root)
-        return cls(root=_authorize(candidate))
+        return cls(root=_authorize(candidate), authorized=True)
 
     @classmethod
     def _bind_for_tests(cls, root: str | Path) -> "ProductionStateRoot":
         """ISOLATION TESTS ONLY: a containment sandbox for the resolve()
-        contract. Never reaches a production path (tests pass tmp dirs);
-        not part of the public surface (enforced by ``__all__``)."""
+        contract. Refuses production roots like every other pathway
+        (tests pass tmp dirs); not part of the public surface (enforced
+        by ``__all__``)."""
         return cls(root=_resolve_fail_closed(
             Path(root), what="test state root"))
 
