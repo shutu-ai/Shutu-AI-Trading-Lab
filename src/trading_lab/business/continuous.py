@@ -163,7 +163,21 @@ class ContinuousMockRunner:
         broker = getattr(getattr(self._stack, "_refs", None),
                          "broker", None)
         if broker is not None and hasattr(broker, "_event_seq"):
-            broker._event_seq = int(state.get("broker_event_seq") or 0)  # noqa: SLF001
+            raw_seq = state.get("broker_event_seq")
+            if raw_seq is None and state.get("fill_log"):
+                # review M-1: a PRE-FIX state file that already filled
+                # cannot be resumed safely — the counter is unknowable
+                # from the export alone and a guessed 0 would re-mint
+                # EVT ids the durable OMS journal refuses, wedging the
+                # book on every retry. Fail loudly instead.
+                raise RuntimeError(
+                    "state file predates broker_event_seq persistence "
+                    "but carries fills — refusing to guess the broker "
+                    "event counter (a resumed process would re-mint "
+                    "EVT ids the OMS journal already refuses). Set "
+                    "broker_event_seq in the state file to the "
+                    "journal's max EVT-n, or start a fresh account.")
+            broker._event_seq = int(raw_seq or 0)  # noqa: SLF001
         self._hydrated = True
 
     # -- the per-session step ------------------------------------------------

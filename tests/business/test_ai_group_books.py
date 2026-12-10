@@ -169,3 +169,58 @@ def test_group_c_skips_without_fabricating_when_b_has_no_target(
         "--r10-view-path", str(empty_view),
     ])
     assert rc == 0
+
+
+# ---------------------------------------------------------------------------
+# Review M-2/M-3: the alpha boundary refuses garbage BEFORE any account
+# is touched, and the blend can never produce a sum above 1 (negative
+# cash) even through the rescale + re-quantization path
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad_alpha", ["1.5", "abc", "NaN", "-0.1"])
+def test_alpha_outside_unit_interval_refuses(tmp_path, snapshot, bad_alpha):
+    rc = gab.main([
+        "--snapshot-dir", str(snapshot),
+        "--asof", _sessions_asofs()[0].isoformat(),
+        "--state-root", str(tmp_path / "state" / "shadow"),
+        "--output-root", str(tmp_path / "runs" / "shadow"),
+        "--alpha", bad_alpha,
+    ])
+    assert rc == 2, f"alpha {bad_alpha!r} must refuse at the boundary"
+
+
+def test_blend_weights_never_exceed_one_under_adversarial_input():
+    from decimal import Decimal
+    adversarial = [
+        ({"SPY": "0.999999995", "QQQ": "0.000000004"},
+         {"SPY": "0.000000004", "QQQ": "0.999999995"}, Decimal("0.5")),
+        ({"SPY": "1.000000004"}, {"SPY": "0.000000004"}, Decimal("1")),
+        ({"A": "0.333333335", "B": "0.333333335", "C": "0.333333335"},
+         {"A": "0.333333335", "B": "0.333333335", "C": "0.333333335"},
+         Decimal("0.99999")),
+    ]
+    for b, d, alpha in adversarial:
+        blended = gab._blend_weights(b, d, alpha)
+        total = sum((Decimal(w) for w in blended.values()), Decimal(0))
+        assert total <= Decimal(1), (b, d, alpha, blended)
+
+
+def test_all_cash_b_decision_blends_as_zero_legs_not_skipped():
+    """Review M-8: an all-cash B pending is a DECISION — C blends it as
+    zero legs (riding D's weights at (1-alpha)); only a MISSING pending
+    skips."""
+    state = tmp_dir_with_pending(allocation={})
+    got = gab._latest_cycle_target(state, "2026-12-03")
+    assert got == {}, "an all-cash pending is a valid blend input"
+
+
+def tmp_dir_with_pending(allocation):
+    import tempfile
+    root = Path(tempfile.mkdtemp())
+    (root / "daily_state.json").write_text(json.dumps({
+        "schema": "daily_workflow_state_v1",
+        "pending": [{"session_date": "2026-12-03",
+                     "allocation": allocation,
+                     "cycle_id": "dcy-x"}]}), encoding="utf-8")
+    return root

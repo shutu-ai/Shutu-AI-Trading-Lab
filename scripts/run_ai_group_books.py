@@ -55,8 +55,10 @@ DEFAULT_OUTPUT_ROOT = Path(r"C:\shutu\runs\shadow")
 
 def _latest_cycle_target(state_dir: Path,
                          session_iso: str) -> dict[str, str] | None:
-    """The allocation a book QUEUED for this session (its pending), or
-    None when the book has no decision for it."""
+    """The allocation a book QUEUED for this session (its pending).
+    None = the book has no pending for this session; an EMPTY dict is a
+    valid all-cash decision and blends as zero legs (review M-8: an
+    all-cash B decision is a decision, not a skip)."""
     state_file = state_dir / "daily_state.json"
     if not state_file.is_file():
         return None
@@ -66,9 +68,9 @@ def _latest_cycle_target(state_dir: Path,
         return None
     for pending in reversed(state.get("pending") or []):
         if str(pending.get("session_date")) == session_iso:
-            alloc = dict(pending.get("allocation") or {})
-            if alloc:
-                return {str(k): str(v) for k, v in alloc.items()}
+            return {str(k): str(v)
+                    for k, v in dict(pending.get("allocation") or {})
+                    .items()}
     return None
 
 
@@ -76,7 +78,12 @@ def _blend_weights(b: Mapping[str, str], d: Mapping[str, str],
                    alpha: Decimal) -> dict[str, str]:
     """alpha*B + (1-alpha)*D over the symbol union; legs quantized at
     the engine quantum; cash = the EXACT residual (the 2026-12-07
-    lesson: never quantize the cash side upward past the leg sum)."""
+    lesson: never quantize the cash side upward past the leg sum). A
+    rescale (only reachable via per-leg rounding at alpha in [0,1])
+    re-quantizes ROUND_DOWN so the post-quantization sum can never
+    exceed 1 — a negative cash weight would crash the contract
+    (review M-3)."""
+    from decimal import ROUND_DOWN
     symbols = sorted(set(b) | set(d))
     blended: dict[str, Decimal] = {}
     for sym in symbols:
@@ -87,7 +94,8 @@ def _blend_weights(b: Mapping[str, str], d: Mapping[str, str],
     total = sum(blended.values(), Decimal(0))
     if total > Decimal(1):
         scale = Decimal(1) / total
-        blended = {s: (w * scale).quantize(WEIGHT_QUANTUM)
+        blended = {s: (w * scale).quantize(WEIGHT_QUANTUM,
+                                           rounding=ROUND_DOWN)
                    for s, w in blended.items()}
     return {s: str(w) for s, w in blended.items()}
 
@@ -124,6 +132,21 @@ def main(argv: list[str] | None = None) -> int:
                     help="Group C blend weight on the Group B target "
                          "(recorded; the rest rides the Group D blend)")
     args = ap.parse_args(argv)
+    # review M-2: validate the blend weight at the CLI boundary — a
+    # non-numeric or out-of-range alpha must refuse BEFORE any account
+    # is touched (NaN would silently yield an all-cash book; >1 would
+    # distort the declared blend through renormalization)
+    try:
+        alpha = Decimal(str(args.alpha))
+    except Exception:  # noqa: BLE001 — InvalidOperation and friends
+        print(f"REFUSED: --alpha {args.alpha!r} is not a number",
+              file=sys.stderr)
+        return 2
+    if not alpha.is_finite() or not (Decimal("0") <= alpha <= Decimal("1")):
+        # is_finite FIRST: an ordered comparison with NaN itself raises
+        print(f"REFUSED: --alpha {args.alpha} outside [0, 1]",
+              file=sys.stderr)
+        return 2
     asof = dt.datetime.fromisoformat(
         args.asof.replace("Z", "+00:00")).astimezone(dt.timezone.utc)
     session_iso = asof.astimezone(dt.timezone.utc).date().isoformat()
@@ -173,10 +196,11 @@ def main(argv: list[str] | None = None) -> int:
                                     session_iso)
     if b_target is None:
         summary["accounts"][GROUP_C] = {
-            "status": "SKIPPED_NO_GROUP_B_TARGET",
-            "note": "Group C never fabricates a decision: B queued no "
-                    "target for this session, so C's account is "
-                    "untouched (honest no-op)",
+            "status": "SKIPPED_NO_GROUP_B_PENDING",
+            "note": "Group C never fabricates a decision: B has no "
+                    "pending for this session, so C's account is "
+                    "untouched (honest no-op; an all-cash B decision "
+                    "would have blended as zero legs, not skipped)",
         }
     else:
         if d_target is None:

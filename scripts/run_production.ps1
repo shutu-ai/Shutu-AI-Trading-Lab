@@ -79,6 +79,7 @@ param(
     [string]$SecretsDir = "C:\shutu\secrets",
     [string]$LlmStateDir = "C:\shutu\state\llm",
     [string]$R10ViewPath = "",
+    [string]$GroupBooksStart = "",
     [string]$Python = "",
     [string]$ExpectedRepoSha = "",
     [datetime]$NowUtc = [datetime]::MinValue
@@ -142,7 +143,7 @@ $S = @{
     decision_asof = ""; information_available_at = ""; availability_basis = ""
     market_data_cutoff = $null; pending_execution_session = $null
     collect_start = $null; collect_end = $null
-    r10_view = $null
+    r10_view = $null; group_books_start = $null
     sessions_decided = @(); auth_ref = $null; info_status = "NONE"
     business_result = $null; learning_verdict = $null
     shadow_sessions = @(); learning_blend_sessions = @()
@@ -166,6 +167,7 @@ function Write-Evidence {
         pending_execution_session = $S.pending_execution_session
         collect_window = @{ start = $S.collect_start; end = $S.collect_end }
         r10_view = $S.r10_view
+        group_books_start = $S.group_books_start
         sessions_decided = $S.sessions_decided
         shadow_sessions = $S.shadow_sessions
         learning_blend_sessions = $S.learning_blend_sessions
@@ -437,8 +439,10 @@ if ((UtcNow).Date -lt $Target) {
 }
 # PAST target (a missed session): fall through and run the catch-up NOW —
 # the wait loop below is naturally skipped because that session's
-# close+publication moment has long passed. (run_mode itself is set
-# AFTER the merge, from the re-derived DECISION target — see §5.)
+# close+publication moment has long passed. run_mode is provisionally
+# CATCHUP here (an early abort must not report NORMAL) and is
+# RE-DERIVED after the merge from the decision target (review M-5).
+if ((UtcNow).Date -gt $Target) { $S.run_mode = "CATCHUP" }
 
 # initial evidence BEFORE any stage: a crash during a stage still leaves
 # the run identity + stages-so-far (§5 per-cycle evidence)
@@ -556,6 +560,13 @@ $S.target = $DecisionTargetIso
 # today is CATCHUP (bounded frames), by definition
 $S.run_mode = if ($DecisionTargetIso -eq (UtcNow).ToString("yyyy-MM-dd")) {
     "NORMAL" } else { "CATCHUP" }
+# review M-4: WIRED marks the FILE PRESENCE; a catch-up run's bounded
+# frames consume NO R10 influence (the bridge's validity gate refuses
+# locked_at > asof) — the evidence says so explicitly
+if ($S.run_mode -eq "CATCHUP" -and $S.r10_view -is [hashtable]) {
+    $S.r10_view.note = "bounded catch-up frames consume no R10 " +
+        "influence (bridge validity gate); WIRED marks file presence only"
+}
 Write-Evidence
 
 # ---- information fetch (OPTIONAL). Each run fetches into its OWN dir —
@@ -815,7 +826,12 @@ $fixedHave = $null
 $shadowRootDir = Join-Path $StateRoot "shadow"
 if (Test-Path $shadowRootDir) {
     foreach ($d in Get-ChildItem $shadowRootDir -Directory) {
-        if ($d.Name -eq "learning_blend") { continue }
+        if ($d.Name -eq "learning_blend" -or $d.Name -like "group_*") {
+            continue   # the blend and the wave-2 group books are not
+                       # fixed-strategy shadows — folding them into the
+                       # have-intersection collapses it and sweeps the
+                       # whole history nightly (review I-2)
+        }
         $have = Get-BookStateSessions $d.FullName
         if ($null -eq $fixedHave) { $fixedHave = $have }
         else { $fixedHave = @($fixedHave | Where-Object { $have -contains $_ }) }
@@ -887,13 +903,25 @@ if ($script:RecoveryAsofFailed.Count -gt 0) {
 }
 
 # ---- Group B/C books (OPTIONAL; R11 wave-2 §4): one invocation per
-# DECIDED session — the fair-competition forward experiment advances
-# with the chain. INTERNAL_SHADOW mock accounts; a missing R10 view
-# degrades Group B honestly inside the runner.
+# session the books still LACK — this run's decisions AND any earlier
+# run's session a crash left behind (review I-1). Bounded FORWARD from
+# the experiment start anchor: the books accumulate from the first
+# post-deployment decision point, never a historical backfill (§4
+# fairness). INTERNAL_SHADOW mock accounts; a missing R10 view degrades
+# Group B honestly inside the runner.
 $groupWorst = 0
 $groupLog = Join-Path $LogDir "group_books.log"
-foreach ($sIso in $S.sessions_decided) {
-    if (-not $sessionAsof.ContainsKey($sIso)) { continue }
+if (-not $GroupBooksStart) {
+    $GroupBooksStart = (UtcNow).Date.ToString("yyyy-MM-dd")
+}
+$S.group_books_start = $GroupBooksStart
+$groupHave = Get-BookStateSessions `
+    (Join-Path $StateRoot "shadow\group_b_ai_fixed")
+$groupNeeded = @($candidates | Where-Object {
+    @($groupHave) -notcontains $_ -and $_ -ge $GroupBooksStart })
+$script:RecoveryAsofFailed = @()
+$groupDerived = @(Complete-SessionAsof $groupNeeded)
+foreach ($sIso in $groupDerived) {
     New-Item -ItemType Directory -Force $LogDir | Out-Null
     & $Python (Join-Path $RepoRoot "scripts\run_ai_group_books.py") `
         --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
@@ -903,7 +931,13 @@ foreach ($sIso in $S.sessions_decided) {
     $rc = $LASTEXITCODE
     if ($rc -ne 0) { $groupWorst = $rc }
 }
-Add-Stage "group_books" $groupWorst $true
+if ($script:RecoveryAsofFailed.Count -gt 0) {
+    $groupWorst = 8
+    Add-Stage "group_books" $groupWorst $true `
+        ("RECOVERY_ASOF_UNAVAILABLE({0})" -f ($script:RecoveryAsofFailed -join ','))
+} else {
+    Add-Stage "group_books" $groupWorst $true
+}
 
 # ---- daily business report (OPTIONAL; R11 wave-2 §9/§10): the E4
 # nine-investor-answers report regenerates EVERY night from real records

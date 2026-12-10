@@ -160,3 +160,49 @@ def test_fills_spanning_processes_never_collide(tmp_path):
         "both drain cycles produced fills (per-cycle growth asserted above)"
     # the ledger's own conservation was checked at each cycle's close
     # (a broken account HALTs the next cycle before anything runs).
+
+
+def test_prefill_state_without_broker_seq_refuses_to_guess(tmp_path):
+    """Review M-1: a PRE-FIX state file that already carried fills must
+    refuse to resume (the counter is unknowable; a guessed 0 re-mints
+    EVT ids the durable journal refuses and wedges the book on every
+    retry) — a loud operator decision beats a silent wedge."""
+    from trading_lab.business.config import load_config
+
+    end = dt.date(2026, 12, 4)
+    days: list[dt.date] = []
+    day = end
+    while len(days) < 270:
+        if day.weekday() < 5:
+            days.append(day)
+        day -= dt.timedelta(days=1)
+    sessions = list(reversed(days))
+    snapshot = _write_snapshot(tmp_path / "snap", sessions)
+    config = load_config(REPO_ROOT / "configs" / "business_mvp_demo.yaml")
+    state = tmp_path / "state"
+
+    from trading_lab.business.daily import DailyWorkflow
+    wf = DailyWorkflow.open(config=config, snapshot_dir=snapshot,
+                            state_dir=state)
+    wf.close()
+    state_file = state / "daily_state.json"
+    raw = json.loads(state_file.read_text(encoding="utf-8"))
+    # a CONSISTENT pre-fix fill: conservation + positions + outcome count
+    # all reconcile, so the failure lands exactly on the counter guard
+    from decimal import Decimal
+    from trading_lab.business.mockexec import MOCK_COMMISSION_PER_FILL
+    raw["exec"]["fill_log"] = [{"side": "buy", "notional": "1.00",
+                                "symbol": "SPY", "qty": "1"}]
+    cash = Decimal(str(raw["exec"]["cash"])) - Decimal("1.00") \
+        - Decimal(str(MOCK_COMMISSION_PER_FILL))
+    raw["exec"]["cash"] = str(cash)
+    raw["exec"]["positions"] = {"SPY": "1"}
+    raw["completed_cycles"] = [{"execution": [
+        {"outcomes": [{"state": "FILLED"}]}]}]
+    raw["exec"].pop("broker_event_seq", None)
+    state_file.write_text(json.dumps(raw, sort_keys=True),
+                          encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="broker_event_seq"):
+        DailyWorkflow.open(config=config, snapshot_dir=snapshot,
+                           state_dir=state)

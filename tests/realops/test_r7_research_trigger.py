@@ -57,16 +57,19 @@ def _daily_state(tmp_path: Path, sessions: tuple[str, ...]) -> Path:
     return f
 
 
-def _run(tmp_path, registry, daily_state):
+def _run(tmp_path, registry, daily_state, runs_root=None):
     import contextlib
     import io
+    argv = [
+        "--registry-dir", str(registry),
+        "--daily-state", str(daily_state),
+        "--learning-state-dir", str(tmp_path / "learning"),
+        "--now-utc", NOW.isoformat()]
+    if runs_root is not None:
+        argv += ["--runs-root", str(runs_root)]
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = trg.main([
-            "--registry-dir", str(registry),
-            "--daily-state", str(daily_state),
-            "--learning-state-dir", str(tmp_path / "learning"),
-            "--now-utc", NOW.isoformat()])
+        rc = trg.main(argv)
     return rc, json.loads(buf.getvalue())
 
 
@@ -115,3 +118,17 @@ def test_inconclusive_on_empty_registry(tmp_path):
     rc, out = _run(tmp_path, reg, state)
     assert rc == 0
     assert out["verdict"] == "INCONCLUSIVE"
+
+
+def test_runs_root_ai_cycle_dirs_count_as_rounds(tmp_path):
+    """Review M-7: scheduled rounds write ai_cycle_* under the RUNS
+    root — they must count as the last research round even when the
+    registry carries no usable timestamp."""
+    reg = _registry(tmp_path, ai_round_ids=())   # no ts_utc rows
+    runs = tmp_path / "runs"
+    (runs / "ai_cycle_20261208_070000").mkdir(parents=True)
+    state = _daily_state(tmp_path, ("2026-12-09", "2026-12-10"))
+    rc, out = _run(tmp_path, reg, state, runs_root=runs)
+    assert rc == 0
+    assert out["verdict"] == "NOT_DUE", \
+        "a scheduled round 2 days ago paces the cadence floor"

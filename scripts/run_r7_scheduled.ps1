@@ -71,7 +71,8 @@ $S.snapshot = $base
 $trigOut = & $Python (Join-Path $RepoRoot "scripts\r7_research_trigger.py") `
     --registry-dir (Join-Path $StateRoot "r7\registry") `
     --daily-state (Join-Path $StateRoot "daily_r4\daily_state.json") `
-    --learning-state-dir (Join-Path $StateRoot "learning")
+    --learning-state-dir (Join-Path $StateRoot "learning") `
+    --runs-root $OutRoot
 if ($LASTEXITCODE -ne 0 -or -not $trigOut) {
     $S.verdict = "INCONCLUSIVE"; $S.verdict_reason = "TRIGGER_FAILED"
     Write-Evidence

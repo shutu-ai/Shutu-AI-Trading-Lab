@@ -91,7 +91,8 @@ def _registry_state(registry_dir: Path) -> dict:
 
 
 def _decide(*, registry_dir: Path, daily_state_file: Path,
-            learning_state_dir: Path, now: dt.datetime) -> dict:
+            learning_state_dir: Path, now: dt.datetime,
+            runs_root: Path | None = None) -> dict:
     reg = _registry_state(registry_dir)
     if not reg["readable"]:
         return {"verdict": "INCONCLUSIVE",
@@ -118,16 +119,24 @@ def _decide(*, registry_dir: Path, daily_state_file: Path,
         except ValueError:
             last_round_date = None
     if last_round_date is None:
-        for d in sorted(registry_dir.parent.glob("ai_cycle_*"),
-                        reverse=True):
-            for token in d.name.split("_"):
-                if len(token) == 8 and token.isdigit():
-                    try:
-                        last_round_date = dt.datetime.strptime(
-                            token, "%Y%m%d").date()
-                        break
-                    except ValueError:
-                        continue
+        # review M-7: scheduled rounds write ai_cycle_* under the RUNS
+        # root, not beside the registry — scan both (runs_root first:
+        # it is where the scheduled wrapper actually puts them)
+        roots = [registry_dir.parent]
+        if runs_root is not None:
+            roots = [runs_root, registry_dir.parent]
+        for root in roots:
+            for d in sorted(root.glob("ai_cycle_*"), reverse=True):
+                for token in d.name.split("_"):
+                    if len(token) == 8 and token.isdigit():
+                        try:
+                            last_round_date = dt.datetime.strptime(
+                                token, "%Y%m%d").date()
+                            break
+                        except ValueError:
+                            continue
+                if last_round_date is not None:
+                    break
             if last_round_date is not None:
                 break
     if last_round_date is None:
@@ -173,6 +182,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--registry-dir", required=True)
     ap.add_argument("--daily-state", required=True)
     ap.add_argument("--learning-state-dir", required=True)
+    ap.add_argument("--runs-root", default=None,
+                    help="the scheduled wrapper's output root — ai_cycle_* "
+                         "round directories live there (M-7)")
     ap.add_argument("--now-utc", default=None,
                     help="ISO instant override (deterministic tests)")
     args = ap.parse_args(argv)
@@ -183,7 +195,9 @@ def main(argv: list[str] | None = None) -> int:
     verdict = _decide(registry_dir=Path(args.registry_dir),
                       daily_state_file=Path(args.daily_state),
                       learning_state_dir=Path(args.learning_state_dir),
-                      now=now)
+                      now=now,
+                      runs_root=Path(args.runs_root)
+                      if args.runs_root else None)
     print(json.dumps(verdict, ensure_ascii=False, sort_keys=True))
     return 0
 

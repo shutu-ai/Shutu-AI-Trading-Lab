@@ -119,6 +119,17 @@ def test_catchup_binds_cycle_asof_to_bounded_target_frame(tmp_path):
     assert update[0]["env"]["CURRENT_DATA_AUTHORIZED"] == "SIGNED", \
         "the stage saw the signed environment (set only after the check)"
 
+    # I-3 (review): pin the collect-end BOUNDARY — the helper must be
+    # invoked with rawEnd = today-1 on a pre-21:15Z firing (Saturday
+    # 04:30Z -> 12-04), not the raw today
+    helper = [c for c in _calls(shim, "next_trading_day.py")
+              if "--last-session-on-or-before" in c["argv"]]
+    assert len(helper) == 1, "exactly one collect-end derivation"
+    assert helper[0]["argv"][
+        helper[0]["argv"].index("--last-session-on-or-before") + 1] \
+        == "2026-12-04", \
+        "rawEnd on a Saturday-morning firing is Friday (today-1)"
+
     cycle = _calls(shim, "run_business_mvp.py")[0]
     assert cycle["argv"][cycle["argv"].index("--asof") + 1] == BOUNDED_1203, \
         "the catch-up decision runs at the target's BOUNDED frame"
@@ -272,6 +283,14 @@ def test_same_day_evening_decides_today_at_real_clock(tmp_path):
         == "2026-12-04T21:20:00Z", \
         "the same-day decision runs at the REAL clock (now past the " \
         "close+publication instant) — no bounded frame tonight"
+
+    # I-3 (review): after 21:15Z the collect-end boundary flips to TODAY
+    helper = [c for c in _calls(shim, "next_trading_day.py")
+              if "--last-session-on-or-before" in c["argv"]]
+    assert helper[0]["argv"][
+        helper[0]["argv"].index("--last-session-on-or-before") + 1] \
+        == "2026-12-04", \
+        "rawEnd on a post-publication same-day firing is today itself"
 
     ev = run.evidence
     assert ev["run_mode"] == "NORMAL"
@@ -445,14 +464,72 @@ def test_group_books_stage_runs_per_decided_session(tmp_path):
         "schema": "daily_workflow_state_v1",
         "processed_sessions": ["2026-11-30", "2026-12-01", "2026-12-02"],
         "halted": None}), encoding="utf-8")
-    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    run = _run(tmp_path, shim, secrets,
+               ["-GroupBooksStart", "2026-12-03"],
+               now="2026-12-05T04:30:00Z")
     assert run.returncode == 0, run.output
     groups = _calls(shim, "run_ai_group_books.py")
     assert len(groups) == 2, \
-        "one invocation per DECIDED session (12-03, 12-04)"
+        "one invocation per session the books lack within the start " \
+        "anchor (12-03, 12-04); the pre-anchor history (11-30..12-02) " \
+        "is NEVER backfilled into the experiment books"
     for call in groups:
         argv = call["argv"]
         asof = argv[argv.index("--asof") + 1]
         assert asof in (BOUNDED_1203, BOUNDED_1204)
         assert "C:\\shutu" not in " ".join(argv)
     assert run.evidence["stages"]["group_books"]["exit"] == 0
+    assert run.evidence["group_books_start"] == "2026-12-03"
+
+
+# ---------------------------------------------------------------------------
+# I-4 (review): the new fail-closed paths MUST each have a failing test
+# if deleted — collection-range end outside scope, no published session
+# in supply, collect end before the anchor
+# ---------------------------------------------------------------------------
+
+
+def test_collect_end_outside_scope_blocks_before_update(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure({"next_trading_day.py": [
+        {"exit": 0, "stdout": _deriv("2026-12-03", BOUNDED_1203)},
+        # the range END derives OUTSIDE the operator's signed window
+        {"exit": 0, "stdout": json.dumps({"requested": "2026-12-04",
+                                          "session": "2027-01-05"})}]})
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 5, run.output
+    assert run.evidence["status"] == "BLOCKED"
+    assert run.evidence["stages"]["authorization_range"]["reason"] \
+        == "AUTH_SCOPE_NOT_COVERED", \
+        "the RANGE end is value-blind scope-checked like the anchor"
+    assert _calls(shim, "update_market_data.py") == [], \
+        "no collection runs when the range end is out of scope"
+
+
+def test_no_published_session_in_supply_aborts(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure({"next_trading_day.py": [
+        {"exit": 0, "stdout": _deriv("2026-12-03", BOUNDED_1203)},
+        {"exit": 0, "stdout": json.dumps({"requested": "2026-12-04",
+                                          "session": None})}]})
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 6, run.output
+    assert run.evidence["status"] == "ABORTED"
+    assert run.evidence["stages"]["collect_end"]["reason"] \
+        == "NO_PUBLISHED_SESSION_IN_SUPPLY"
+    assert _calls(shim, "update_market_data.py") == []
+
+
+def test_collect_end_before_anchor_aborts(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure({"next_trading_day.py": [
+        {"exit": 0, "stdout": _deriv("2026-12-03", BOUNDED_1203)},
+        {"exit": 0, "stdout": json.dumps({"requested": "2026-12-04",
+                                          "session": "2026-12-02"})}]})
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 6, run.output
+    assert run.evidence["stages"]["collect_end"]["reason"] \
+        == "COLLECT_END_BEFORE_ANCHOR"
