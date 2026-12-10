@@ -66,9 +66,18 @@ class UnifiedAssessment:
 
 def run_unified_synthesis(*, events: Iterable[Any], bar_store: MinuteBarStore,
                           llm: Any, asof_utc: dt.datetime,
-                          symbols: tuple[str, ...] = ("SPY", "QQQ")
+                          symbols: tuple[str, ...] = ("SPY", "QQQ"),
+                          llm_licensed_sources: Iterable[str] | None = None
                           ) -> UnifiedAssessment:
+    """``llm_licensed_sources`` (2026-12-09 ruling §6): the FIELD-LEVEL
+    transmission-scope manifest is the license authority — sources in
+    this set reach the model even when their round-2 per-event
+    ``llm_transmission_allowed`` flag is stale-False. Callers that omit
+    the set keep the historical per-event-flag behavior (the offline
+    slice pipeline)."""
     events = tuple(events)
+    licensed_sources = (frozenset(llm_licensed_sources)
+                        if llm_licensed_sources is not None else None)
     pre_context = tuple(bar_store.history_view(asof_utc))[-30:]
     facts: list[Any] = []
     inferences: list[str] = []
@@ -78,7 +87,12 @@ def run_unified_synthesis(*, events: Iterable[Any], bar_store: MinuteBarStore,
     transmission: dict[str, str] = {}
     prompted: list[Any] = []
     for event in events:
-        if not getattr(event, "llm_transmission_allowed", False):
+        if licensed_sources is not None:
+            permitted = event.source_id in licensed_sources
+        else:
+            permitted = bool(getattr(event, "llm_transmission_allowed",
+                                     False))
+        if not permitted:
             transmission[event.source_id] = "REFUSED"
             continue
         transmission[event.source_id] = "PROMPTED"
@@ -144,8 +158,13 @@ def run_unified_synthesis(*, events: Iterable[Any], bar_store: MinuteBarStore,
                for p in prompted):
         unknowns.append("no licensed international source contributed to "
                         "this assessment")
-    unknowns.append("all inputs are offline-simulated or recorded fixtures "
-                    "until real-source grants activate")
+    # honesty by provenance (2026-12-09 §6 real runs): the sim-era line
+    # would claim real DeepSeek outcomes are simulated — it only belongs
+    # to assessments whose outcomes carry no REAL_LLM_API record
+    if not any(str(getattr(o, "run_mode", "")) == "REAL_LLM_API"
+               for o in outcomes):
+        unknowns.append("all inputs are offline-simulated or recorded "
+                        "fixtures until real-source grants activate")
 
     market_read = (
         f"Synthesis over {len(outcomes)} licensed outcome(s) from "

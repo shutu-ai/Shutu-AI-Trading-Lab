@@ -102,14 +102,24 @@ class RealLLMAnalyzer:
     """The real-LLM twin of :class:`~trading_lab.intel.sim_llm.SimLLM`."""
 
     def __init__(self, client: Any, *,
-                 now: Any = None) -> None:
+                 now: Any = None,
+                 licensed_sources: frozenset[str] | None = None) -> None:
         self._client = client
         self._now = now or (lambda: dt.datetime.now(dt.timezone.utc))
+        # 2026-12-09 ruling §6: the FIELD-LEVEL transmission-scope
+        # manifest may license a source whose round-2 per-event flag is
+        # stale-False — callers deriving this set from
+        # transmission_scope.TRANSMISSION_SCOPES keep one license truth
+        self._licensed_sources = licensed_sources
 
     def analyze(self, event: Any, *, pre_context_bars: tuple[Any, ...],
                 licensed_text: str | None = None) -> RealLLMResponse:
         # scope gate FIRST — before the client's licensed-event cache
-        if not getattr(event, "llm_transmission_allowed", False):
+        manifest_licensed = (
+            self._licensed_sources is not None
+            and event.source_id in self._licensed_sources)
+        if not manifest_licensed and \
+                not getattr(event, "llm_transmission_allowed", False):
             raise RealLLMRefused(
                 "LLM_SCOPE_REFUSED",
                 f"event {event.event_id} from {event.source_id} is not "

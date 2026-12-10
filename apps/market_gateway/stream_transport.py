@@ -169,6 +169,12 @@ class ReconnectingStream:
     def stats(self) -> StreamStats:
         return self._stats.frozen()
 
+    @property
+    def transport(self) -> StreamTransport | None:
+        """The live transport (guard-wrapped adapter), or None before the
+        first connect — D2 observability reads diagnostics through it."""
+        return self._transport
+
     def is_stale(self, now: dt.datetime) -> bool:
         """True while connected but no message has arrived within the
         staleness window (detection only — never auto-stops)."""

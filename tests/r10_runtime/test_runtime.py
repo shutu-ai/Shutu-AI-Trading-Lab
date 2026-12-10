@@ -211,6 +211,147 @@ def test_stream_blocked_env_keeps_sources_running(tmp_path, monkeypatch) -> None
     assert report.source_results["fed_press"] == "OK"   # REST keeps running
 
 
+# ---- D2 observability: the heartbeat must carry the stream's insides ----
+
+def test_heartbeat_carries_stream_diagnostics(tmp_path, monkeypatch) -> None:
+    """2026-12-09 D2: SUBSCRIBED + zero bars was invisible in-process.
+    The heartbeat now carries frame/persist counters, queue depths,
+    reconnects, freshness and the session-aware health verdict."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    open_utc = cal.session(DAY1).open_utc()
+    clock = _Clock(open_utc + dt.timedelta(minutes=3))
+    runtime = _make_runtime(
+        root, clock,
+        frames=[_conn_frame(), _bar_frame("SPY", open_utc)])
+    runtime.tick()
+    beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
+        encoding="utf-8"))
+    diag = beat["modules"]["stream_diagnostics"]
+    assert diag["frames_received"] >= 1          # the market bar frame
+    assert diag["control_messages"] >= 2         # connection + subscribed
+    assert diag["bars_ingested"] >= 1
+    assert diag["bars_persisted_cumulative"] >= 1
+    assert diag["last_bar_persist_at"] is not None
+    assert diag["transport_state"] == "SUBSCRIBED"
+    assert diag["last_frame_at"] is not None
+    assert diag["reconnects"] == 0
+    assert diag["health"]["label"] == "HEALTHY"
+
+
+def test_heartbeat_flags_zero_bars_in_session_beyond_grace(
+        tmp_path, monkeypatch) -> None:
+    """The exact 12-09 D2 signature must now be LOUD in the heartbeat:
+    subscribed, in-session beyond the open grace, zero bars delivered —
+    NO_BARS_SINCE_OPEN, never a bare SUBSCRIBED."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    open_utc = cal.session(DAY1).open_utc()
+    clock = _Clock(open_utc + dt.timedelta(minutes=10))
+    runtime = _make_runtime(root, clock, frames=[_conn_frame()])
+    runtime.tick()
+    beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
+        encoding="utf-8"))
+    diag = beat["modules"]["stream_diagnostics"]
+    assert diag["health"]["label"] == "NO_BARS_SINCE_OPEN"
+    assert "NO_FRAMES" in diag["health"]["detail"]
+    # the state label alone must not be the only story the operator gets
+    assert diag["bars_ingested"] == 0
+
+
+def test_heartbeat_outside_session_reports_expected_quiet(
+        tmp_path, monkeypatch) -> None:
+    """A quiet subscription outside the session window is normal — the
+    health verdict must distinguish it from an outage (no false alarms
+    on calendar-driven transitions)."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    session = cal.session(DAY1)
+    clock = _Clock(session.open_utc() - dt.timedelta(minutes=5))
+    runtime = _make_runtime(root, clock, frames=[])
+    runtime.tick()
+    beat = json.loads(root.resolve("runtime/heartbeat.json").read_text(
+        encoding="utf-8"))
+    diag = beat["modules"]["stream_diagnostics"]
+    assert diag["health"]["label"] == "EXPECTED_QUIET"
+
+
+# ---- §6 macro structured facts (BLS/BEA, 2026-12-09 batch) ----
+
+def test_macro_docs_persist_per_series(tmp_path, monkeypatch) -> None:
+    """One macro fetch carries MANY series (BLS: 4 bundles; BEA: 6
+    tables) — the runtime must keep the latest doc of EACH (keyed by
+    series label), not just the last, and the map must survive
+    restarts. These items ride the fetch_items override path (the same
+    executor/convert/passthrough machinery the real fetchers feed)."""
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    authorizations = _authorizations()
+    authorizations["bls_bd"] = _authz("bls_bd", "api.bls.gov",
+                                      "/public/api/v1/")
+    authorizations["bea_api"] = _authz("bea_api", "apps.bea.gov",
+                                       "/api/data")
+    runtime = _make_runtime(
+        root, clock, authorizations=authorizations,
+        fetch_items={
+            "fed_press": [FED_ITEM], "gdelt_doc": [GDELT_ITEM],
+            "bls_bd": [
+                {"series_id": "CUUR0000SA0",
+                 "rows": [{"year": "2026", "period": "M11",
+                           "value": "322.548"}]},
+                {"series_id": "CES0000000001",
+                 "rows": [{"year": "2026", "period": "M11",
+                           "value": "156200"}]},
+            ],
+            "bea_api": [
+                {"table_name": "T10105", "series_label": "nominal_gdp",
+                 "rows": [{"TimePeriod": "2026Q3", "DataValue": "30000"}],
+                 "vintage": "CURRENT_VINTAGE"},
+                {"table_name": "T20100",
+                 "series_label": "personal_income_and_saving_rate",
+                 "rows": [{"TimePeriod": "2026Q3", "DataValue": "4.1"}],
+                 "vintage": "CURRENT_VINTAGE"},
+            ],
+        })
+    runtime.tick()
+    macro_path = root.resolve("runtime/macro_latest.json")
+    macro = json.loads(macro_path.read_text(encoding="utf-8"))
+    assert set(macro["bls_bd"]) == {"CUUR0000SA0", "CES0000000001"}
+    assert set(macro["bea_api"]) == {"nominal_gdp",
+                                     "personal_income_and_saving_rate"}
+    assert macro["bls_bd"]["CUUR0000SA0"]["rows"][0]["value"] == "322.548"
+    assert macro["bea_api"]["nominal_gdp"]["vintage"] == "CURRENT_VINTAGE"
+    # survives a restart (new runtime instance, same root)
+    runtime2 = _make_runtime(root, clock, authorizations=authorizations)
+    assert runtime2._macro_docs["bea_api"]["nominal_gdp"][
+        "table_name"] == "T10105"
+
+
+def test_macro_fetchers_actually_bind(tmp_path, monkeypatch) -> None:
+    """Found live 2026-12-09: the bls/bea maker lambdas' parameter names
+    didn't match the binding call — TypeError at wire time, swallowed
+    into wire_failures, and both macro executors stayed NO_FETCHER_WIRED
+    while every tick refused. This test constructs the runtime through
+    the REAL _wire_real_fetchers path and pins that the fetchers bind."""
+    monkeypatch.setenv("BEA_API_KEY", "test-bea-key")
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    authorizations = _authorizations()
+    authorizations["bls_bd"] = _authz("bls_bd", "api.bls.gov",
+                                      "/public/api/v1/")
+    authorizations["bea_api"] = _authz("bea_api", "apps.bea.gov",
+                                       "/api/data")
+    runtime = _make_runtime(root, clock, authorizations=authorizations,
+                            llm=_StubRealLLM())
+    for macro in ("bls_bd", "bea_api"):
+        fetch = runtime._executors[macro]._fetch
+        assert fetch is not None and getattr(fetch, "__name__", "") != (
+            "_no_fetcher"), f"{macro} fetcher did not bind"
+    assert not getattr(runtime, "_fetcher_wire_failures", {})
+
+
 def test_source_auth_expiry_stops_only_that_source(tmp_path, monkeypatch) -> None:
     root = _root(tmp_path, monkeypatch)
     cal = _calendar()
@@ -360,9 +501,10 @@ def test_runtime_without_activation_stays_sim_honestly(tmp_path, monkeypatch) ->
 
 def test_synthesis_input_filtered_to_llm_licensed_sources(
         tmp_path, monkeypatch) -> None:
-    """EDGAR's converter flags llm_transmission_allowed=True (round-2
-    legacy) — the runtime must NOT hand non-Fed events to the analyzer
-    (directive §5 Fed-only transmission scope; one prompt per trigger)."""
+    """2026-12-09 ruling §6: the FIELD-LEVEL scope manifest is the
+    license authority — Fed AND GDELT-metadata reach the model; EDGAR
+    (submissions) has NO scope and is refused even when its event sits
+    in the store (the round-2 per-event flag is not what governs)."""
     root = _root(tmp_path, monkeypatch)
     cal = _calendar()
     clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=70))
@@ -381,17 +523,20 @@ def test_synthesis_input_filtered_to_llm_licensed_sources(
                 confidence=0.3, event_id=event.event_id))
 
     llm = _CountingLLM()
+    authorizations = _authorizations()
+    authorizations["edgar"] = _authz("edgar", "data.sec.gov",
+                                     "/submissions/")
     runtime = _make_runtime(
-        root, clock, llm=llm,
+        root, clock, llm=llm, authorizations=authorizations,
         fetch_items={"fed_press": [FED_ITEM], "gdelt_doc": [GDELT_ITEM],
                      "edgar": [{"acceptanceDateTime": "2026-12-08T14:30:00Z",
                                 "form": "8-K", "cik": "1234567",
                                 "accessionNumber": "0001234567-26-000001",
                                 "companyNameLong": "ACME Corp"}]})
     runtime.tick()
-    # both fed AND edgar events are in the store, but only Fed is
-    # LLM-licensed — exactly one prompt, from fed_press
-    assert llm.calls and set(llm.calls) == {"fed_press"}
+    # fed triggers immediately; scoped GDELT metadata joins the batch;
+    # the UNSCOPED edgar submission never reaches the model
+    assert set(llm.calls) == {"fed_press", "gdelt_doc"}
 
 
 # ---- review fix 6: a refused analysis cools down ----
@@ -470,6 +615,10 @@ def test_runtime_persists_real_bars_to_disk(tmp_path, monkeypatch) -> None:
              files[0].read_text(encoding="utf-8").splitlines() if l.strip()]
     assert any(r["asset_id"] == "SPY" and r["open"] for r in lines), \
         "persisted rows must carry real OHLCV fields"
+    # a persisted row must re-validate into the contract it came from —
+    # legacy rows missing adjustment/quality were audit-only dead weight
+    from trading_lab.contracts.events import MarketBar
+    MarketBar.model_validate_json(json.dumps(lines[0]))
     # idempotent: a second tick does not duplicate rows
     runtime.tick()
     lines2 = [json.loads(l) for l in
@@ -478,6 +627,125 @@ def test_runtime_persists_real_bars_to_disk(tmp_path, monkeypatch) -> None:
 
 
 # ---- 2026-12-09 directive §4: analysis state survives restart ----
+
+# ---- 2026-12-09 ruling: the fused assessment and the fundamentals doc
+# ---- must survive a restart (the dashboard reads them from disk) ----
+
+def test_assessment_persists_and_survives_restart(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    open_utc = cal.session(DAY1).open_utc()
+    clock = _Clock(open_utc + dt.timedelta(minutes=70))
+    r1 = _make_runtime(root, clock,
+                       frames=[_conn_frame(), _bar_frame("SPY", open_utc)])
+    r1.tick()
+    path = root.resolve("runtime/assessment_latest.json")
+    assert path.exists()
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["market_read"]
+    assert payload["assessment_id"] and payload["locked_at"]
+    assert payload["asset_impacts"]          # per-asset rows on disk
+
+    clock.now += dt.timedelta(minutes=5)
+    r2 = _make_runtime(root, clock,
+                       frames=[_conn_frame(),
+                               _bar_frame("SPY", open_utc + dt.timedelta(minutes=1))])
+    r2.tick()
+    view = json.loads(root.resolve("runtime/view_latest.json").read_text(
+        encoding="utf-8"))
+    assert view["assessment_status"] == "PRESENT"
+    assert view["market_read"] == payload["market_read"]
+
+
+def test_fundamentals_doc_persists_across_restart(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    auths = _authorizations()
+    auths["edgar_xbrl"] = _authz("edgar_xbrl", "data.sec.gov", "/api/xbrl/")
+    doc = {"entity": "ACME", "metrics": {"Revenues": "123"},
+           "fiscal_period": "FY2026"}
+    r1 = _make_runtime(root, clock, authorizations=auths,
+                       fetch_items={"fed_press": [FED_ITEM],
+                                    "gdelt_doc": [GDELT_ITEM],
+                                    "edgar_xbrl": [doc]})
+    r1.tick()
+    path = root.resolve("runtime/fundamentals_latest.json")
+    assert path.exists()
+    persisted = json.loads(path.read_text(encoding="utf-8"))
+    assert persisted["entity"] == "ACME"
+    assert persisted["source_id"] == "edgar_xbrl"   # provenance stamped
+    # a fresh instance at the same root restores the doc (no re-fetch needed)
+    r2 = _make_runtime(root, clock, authorizations=auths,
+                       fetch_items={"fed_press": [], "gdelt_doc": []})
+    assert r2._latest_fundamentals["entity"] == "ACME"
+
+
+# ---- 2026-12-09 ruling §6: the licensed-text map persists across
+# ---- restarts (standalone synthesis + restarts keep the titles) ----
+
+def test_licensed_texts_persist_across_restart(tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    clock = _Clock(cal.session(DAY1).open_utc() + dt.timedelta(minutes=10))
+    r1 = _make_runtime(root, clock)
+    r1.tick()
+    path = root.resolve("runtime/licensed_texts.json")
+    assert path.exists()
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    key = "gdelt_doc|https://example.com/a"
+    assert saved["texts"].get(key, "").find("trade talks") >= 0
+    r2 = _make_runtime(root, clock)
+    assert r2._licensed_texts.get(("gdelt_doc", "https://example.com/a"), "") \
+        .find("trade talks") >= 0
+
+
+# ---- 2026-12-09 ruling §6: scheduled synthesis windows — licensed
+# ---- events must reach the model even when Fed is quiet ----
+
+class _WindowCountingLLM:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def analyze(self, event, *, pre_context_bars):
+        from types import SimpleNamespace
+        self.calls.append(event.source_id)
+        return SimpleNamespace(payload=SimpleNamespace(
+            facts=(), inferences=(), contradicting_evidence=(),
+            unknowns=(), impact_targets=("SPY",),
+            impact_direction=SimpleNamespace(value="BEARISH"),
+            confidence=0.3, event_id=event.event_id))
+
+
+def test_scheduled_window_triggers_gdelt_only_synthesis(
+        tmp_path, monkeypatch) -> None:
+    root = _root(tmp_path, monkeypatch)
+    cal = _calendar()
+    open_utc = cal.session(DAY1).open_utc()
+    clock = _Clock(open_utc + dt.timedelta(minutes=66))   # 15:36 — past 15:35
+    llm = _WindowCountingLLM()
+    gdelt2 = {"DATEADDED": "20261208T170000Z",
+              "SOURCEURL": "https://example.com/b",
+              "SOURCEDOMAIN": "example.com", "TITLE": "opec meeting"}
+    r1 = _make_runtime(root, clock, llm=llm,
+                       fetch_items={"fed_press": [],
+                                    "gdelt_doc": [GDELT_ITEM]})
+    rep = r1.tick()
+    assert rep.analyses_triggered == 1          # window + fresh licensed
+    assert set(llm.calls) == {"gdelt_doc"}      # no fed event exists
+    clock.now += dt.timedelta(minutes=31)       # 16:07 — interval elapsed
+    assert r1.tick().analyses_triggered == 0    # no due window, no fresh
+    # a NEW instance restores the fired-window state (no double fire)
+    r2 = _make_runtime(root, clock, llm=llm,
+                       fetch_items={"fed_press": [],
+                                    "gdelt_doc": [GDELT_ITEM, gdelt2]})
+    clock.now += dt.timedelta(minutes=5)        # 16:12 — no window due
+    assert r2.tick().analyses_triggered == 0    # fresh G2 waits for a window
+    clock.now = open_utc + dt.timedelta(minutes=186)   # 17:36 — next window
+    rep2 = r2.tick()
+    assert rep2.analyses_triggered == 1         # 17:35 window fires on G2
+    assert llm.calls[-1] == "gdelt_doc"
+
 
 def test_analysis_state_persists_across_restart(tmp_path, monkeypatch) -> None:
     root = _root(tmp_path, monkeypatch)

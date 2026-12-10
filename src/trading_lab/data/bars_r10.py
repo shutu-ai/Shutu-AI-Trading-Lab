@@ -42,6 +42,7 @@ __all__ = [
     "BarIngestStatus",
     "BarSemanticsError",
     "INTERVAL_DURATION",
+    "canonical_interval",
     "MinuteBarStore",
     "admit",
     "bar_close_utc",
@@ -57,6 +58,19 @@ INTERVAL_DURATION: dict[str, dt.timedelta] = {
     "30m": dt.timedelta(minutes=30),
     "60m": dt.timedelta(minutes=60),
 }
+
+_VENDOR_INTERVAL_ALIASES: dict[str, str] = {
+    # vendor spellings → admission-canonical intervals (representation
+    # only — the underlying fact is the same minute bucket)
+    "1Min": "1m", "1min": "1m", "1T": "1m",
+}
+
+
+def canonical_interval(raw: str) -> str:
+    """Map a vendor interval spelling onto the admission-canonical form
+    (``INTERVAL_DURATION`` key). Unknown spellings pass through and are
+    refused at admission, never silently remapped."""
+    return _VENDOR_INTERVAL_ALIASES.get(raw, raw)
 
 
 class BarSemanticsError(ValueError):

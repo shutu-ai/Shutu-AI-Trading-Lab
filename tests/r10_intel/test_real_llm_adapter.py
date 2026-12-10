@@ -130,6 +130,57 @@ def test_scope_check_precedes_cache(tmp_path) -> None:
     assert client.spent_usd == Decimal("0")   # nothing booked
 
 
+# ---- 2026-12-09 ruling §6: the FIELD-LEVEL scope manifest can license a
+# ---- source whose round-2 per-event flag is stale-False (GDELT metadata)
+
+def _gdelt_item() -> dict:
+    return {"DATEADDED": "20261208T193000Z",
+            "SOURCEURL": "https://example.com/trade-talks",
+            "SOURCEDOMAIN": "example.com", "TITLE": "trade talks widen"}
+
+
+def _reply() -> str:
+    return json.dumps({
+        "analysis_id": "an-g1", "event_id": "x", "rationale": "r",
+        "facts": [], "inferences": [], "impact_direction": "UNCERTAIN",
+        "impact_targets": ["SPY"], "impact_horizon": "INTRADAY",
+        "confidence": 0.3, "contradicting_evidence": [], "unknowns": ["u"],
+    })
+
+
+def test_licensed_sources_override_admits_gdelt_metadata(
+        tmp_path, monkeypatch) -> None:
+    from apps.info_gateway.adapters_r10 import gdelt_doc_to_market_event
+    from apps.info_gateway.transmission_scope import transmittable_text
+
+    client, calls = _client(tmp_path, _reply(), monkeypatch=monkeypatch)
+    analyzer = RealLLMAnalyzer(
+        client, licensed_sources=frozenset({"gdelt_doc"}))
+    event = gdelt_doc_to_market_event(_gdelt_item(), observed_at=OBSERVED,
+                                      source_id="gdelt_doc")
+    assert event.llm_transmission_allowed is False   # the stale flag
+    response = analyzer.analyze(
+        event, pre_context_bars=(),
+        licensed_text=transmittable_text("gdelt_doc", _gdelt_item()))
+    assert len(calls) == 1                      # exactly one model call
+    assert response.payload.event_id == event.event_id
+    # the metadata text (title etc.) rode the prompt — bodies never exist
+    assert "trade talks widen" in json.dumps(calls[0])
+
+
+def test_default_gate_still_requires_per_event_flag(tmp_path) -> None:
+    from apps.info_gateway.adapters_r10 import gdelt_doc_to_market_event
+
+    client, calls = _client(tmp_path, _reply())
+    analyzer = RealLLMAnalyzer(client)   # no licensed_sources override
+    with pytest.raises(RealLLMRefused, match="LLM_SCOPE_REFUSED"):
+        analyzer.analyze(
+            gdelt_doc_to_market_event(_gdelt_item(), observed_at=OBSERVED,
+                                      source_id="gdelt_doc"),
+            pre_context_bars=())
+    assert calls == []
+
+
 # ---- prompt content: licensed Fed fields + numeric bar summary ----
 
 def test_fed_only_prompt_content(tmp_path, monkeypatch) -> None:

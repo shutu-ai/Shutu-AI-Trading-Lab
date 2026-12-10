@@ -40,7 +40,7 @@ from apps.market_gateway.stream_transport import (
 from trading_lab.contracts.enums import AdjustmentKind
 from trading_lab.contracts.events import MarketBar
 from trading_lab.data.bars_r10 import MinuteBarStore
-from trading_lab.data.dev_root import DevStateRoot
+from trading_lab.data.dev_root import DevStateRoot, require_sandbox_root
 from trading_lab.data.historical_calendar import CalendarSupply, VersionedMarketCalendar
 
 UTC = dt.timezone.utc
@@ -176,6 +176,11 @@ class _Handle:
 
 
 def run_two_session_gate(state_root: DevStateRoot) -> dict[str, Any]:
+    # D1 (2026-12-09): this scenario drives INJECTED-CLOCK simulated
+    # sessions and writes coverage/checkpoint state — the real state root
+    # is refused before any write (the 12-08 corruption path).
+    require_sandbox_root(state_root,
+                         context="run_two_session_gate (simulated sessions)")
     calendar = VersionedMarketCalendar.from_supply(build_supply())
     session1 = calendar.session(DAY1)
     session2 = calendar.session(DAY2)

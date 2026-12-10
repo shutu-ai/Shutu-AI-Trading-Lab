@@ -18,7 +18,8 @@ import json
 from typing import Any, Callable, Mapping
 
 __all__ = [
-    "resolve_cik", "extract_fundamentals", "make_companyfacts_fetcher",
+    "resolve_cik", "extract_fundamentals", "extract_fundamentals_history",
+    "make_companyfacts_fetcher",
 ]
 
 _EDGAR_GATE_PATHS = ("data.sec.gov",)
@@ -81,23 +82,25 @@ _METRICS: dict[str, tuple[str, ...]] = {
 }
 
 
-def extract_fundamentals(facts_doc: Mapping[str, Any]) -> dict[str, Any]:
-    """Latest ANNUAL (form 10-K, fp=FY) values for the §5 metrics, plus
-    derived margins/growth — structured numbers only, no prose.
-
-    Quality rules learned from the real NVDA wire (2026-12-09 §6):
-    frames are an unreliable period proxy for off-calendar fiscal years
-    (NVDA's FY ends January) — selection is by LATEST 10-K FY end per
-    metric; derived ratios are emitted ONLY when their inputs share the
-    same fiscal period end (a mixed-period ratio is silently wrong)."""
+def extract_fundamentals_history(facts_doc: Mapping[str, Any],
+                                 *, periods: int = 3) -> dict[str, Any]:
+    """Multi-period ANNUAL (form 10-K, fp=FY) history for the §5 metrics
+    (2026-12-09 ruling §3 历史变化/同比): per metric, one row per distinct
+    fiscal period end, most recent first — a restated row (same end,
+    later ``filed`` date) supersedes the older filing. Derived ratios are
+    emitted PER aligned period (inputs sharing the same fiscal end — a
+    mixed-period ratio is silently wrong). Fiscal period ends are carried
+    verbatim: an off-calendar FY (NVDA ends January) is visible in
+    ``end``/``fy``, never silently mapped to calendar years."""
     entity = str(facts_doc.get("entityName", ""))
     all_facts = facts_doc.get("facts") or {}
     # the real wire uses the lowercase taxonomy key 'us-gaap' (found on
     # the first real NVDA fetch, 2026-12-09 §6)
     gaap = all_facts.get("us-gaap") or all_facts.get("us-GAAP") or {}
     out: dict[str, Any] = {"entity": entity, "metrics": {}}
+    by_metric: dict[str, dict[str, tuple[str, Mapping[str, Any], str]]] = {}
     for metric, tags in _METRICS.items():
-        best = None
+        ends: dict[str, tuple[str, Mapping[str, Any], str]] = {}
         for tag in tags:
             node = gaap.get(tag) or {}
             for unit, entries in (node.get("units") or {}).items():
@@ -108,28 +111,46 @@ def extract_fundamentals(facts_doc: Mapping[str, Any]) -> dict[str, Any]:
                     end = str(entry.get("end", ""))
                     if not end:
                         continue
-                    if best is None or end > best[0]:
-                        best = (end, entry, unit)
-        if best is not None:
-            end, entry, unit = best
-            out["metrics"][metric] = {
-                "value": float(entry.get("val", 0)),
-                "end": end, "fy": entry.get("fy"), "fp": entry.get("fp"),
-                "unit": unit,
-            }
-    revenue = out["metrics"].get("revenue")
-    net = out["metrics"].get("net_income")
-    equity = out["metrics"].get("stockholders_equity")
-    if revenue and net and revenue.get("end") == net.get("end") and \
-            revenue.get("value"):
-        out["metrics"]["net_margin"] = {
-            "value": round(net["value"] / revenue["value"], 6),
-            "unit": "ratio", "end": revenue["end"]}
-    if revenue and net and equity and revenue.get("end") == net.get("end") \
-            == equity.get("end") and equity.get("value"):
-        out["metrics"]["roe"] = {
-            "value": round(net["value"] / equity["value"], 6),
-            "unit": "ratio", "end": revenue["end"]}
+                    filed = str(entry.get("filed", ""))
+                    cur = ends.get(end)
+                    if cur is None or filed > cur[0]:
+                        ends[end] = (filed, entry, unit)
+        rows = [
+            {"value": float(entry.get("val", 0)), "end": end,
+             "fy": entry.get("fy"), "fp": entry.get("fp"), "unit": unit}
+            for end, (filed, entry, unit)
+            in sorted(ends.items(), key=lambda kv: kv[0], reverse=True)
+        ][:periods]
+        if rows:
+            by_metric[metric] = {r["end"]: r["value"] for r in rows}
+            out["metrics"][metric] = rows
+    rev = by_metric.get("revenue", {})
+    net = by_metric.get("net_income", {})
+    equity = by_metric.get("stockholders_equity", {})
+    margins = []
+    roes = []
+    for end in sorted(rev, reverse=True):
+        if end in net and rev[end] and net[end]:
+            margins.append({"value": round(net[end] / rev[end], 6),
+                            "unit": "ratio", "end": end})
+        if end in net and end in equity and rev[end] and net[end] \
+                and equity[end]:
+            roes.append({"value": round(net[end] / equity[end], 6),
+                         "unit": "ratio", "end": end})
+    if margins:
+        out["metrics"]["net_margin"] = margins
+    if roes:
+        out["metrics"]["roe"] = roes
+    return out
+
+
+def extract_fundamentals(facts_doc: Mapping[str, Any]) -> dict[str, Any]:
+    """Latest ANNUAL (form 10-K, fp=FY) values for the §5 metrics, plus
+    derived margins — the periods=1 view of the §3 history extraction."""
+    hist = extract_fundamentals_history(facts_doc, periods=1)
+    out: dict[str, Any] = {"entity": hist["entity"], "metrics": {}}
+    for metric, rows in hist["metrics"].items():
+        out["metrics"][metric] = rows[0]
     return out
 
 

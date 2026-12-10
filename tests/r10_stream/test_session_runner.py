@@ -168,6 +168,34 @@ def test_lifecycle_walk_full_day(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
     assert stream.starts == 1 and stream.stops == 1
 
 
+def test_runtime_nowire_backfill_close_sweep_writes_honest_coverage(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Found live (2026-12-09→10): the runtime's production backfill
+    stub implemented only ``fetch_missing`` — a method the sweep never
+    calls — so the 21:00Z close sweep died on ``AttributeError`` and the
+    runtime's own daily coverage summary never existed. With the full
+    client surface, the sweep must SUCCEED and write the honest
+    all-missing summary (backfilled=0, still_missing=real gaps)."""
+    from apps.r10_runtime.runtime import _NoWireBackfill
+
+    state_root = _state_root(tmp_path, monkeypatch)
+    clock = FakeClock(dt.datetime(2026, 10, 30, 20, 0, tzinfo=UTC))
+    stream = FakeStream()
+    runner, store, calendar = _runner(state_root, clock, stream,
+                                      _NoWireBackfill())
+    event = runner.tick()   # clock sits at the close: sweep fires now
+    assert event.kind == "SESSION_END"
+    coverage = event.coverage
+    assert coverage["backfilled"] == 0
+    assert coverage["still_missing"] == {"SPY": 390}   # helper wires SPY only
+    doc = json.loads(
+        state_root.resolve(f"stream/coverage/{OCT30.isoformat()}.json")
+        .read_text(encoding="utf-8"))
+    assert doc["backfill_error"] is None
+    assert doc["backfilled"] == 0
+    assert doc["requests_spent"] == 0
+
+
 def test_close_sweep_backfills_gap_and_writes_coverage(
         tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     state_root = _state_root(tmp_path, monkeypatch)

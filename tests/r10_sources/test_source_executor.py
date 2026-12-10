@@ -219,6 +219,11 @@ def test_ledger_shared_across_instances_and_corrupt_fails_closed(
 # ---- registry + directive §4 caps ----
 
 def test_registry_blocks_unauthorized_sources(state_root) -> None:
+    """2026-12-09 batch §6: BLS + BEA are WIRED executors now (macro
+    structured facts) — the only remaining blocked source is alpaca_news
+    (license review pending). An unauthorized BLS/BEA executor still
+    refuses (SOURCE_NOT_AUTHORIZED — the executor gate, not the
+    registry)."""
     executors = build_executors(state_root, authorizations={
         "fed_press": _authz("fed_press"),
         "gdelt_doc": _authz("gdelt_doc"),
@@ -227,15 +232,20 @@ def test_registry_blocks_unauthorized_sources(state_root) -> None:
     assert set(executors) == {"fed_press", "gdelt_doc", "edgar",
                               "edgar_xbrl",
                               "bls_bd", "bea_api", "alpaca_news"}
-    for blocked in ("bls_bd", "bea_api", "alpaca_news"):
-        assert isinstance(executors[blocked], BlockedSource)
+    assert isinstance(executors["alpaca_news"], BlockedSource)
+    with pytest.raises(Exception, match="SOURCE_NOT_AUTHORIZED"):
+        executors["alpaca_news"].fetch_page({})
+    for macro in ("bls_bd", "bea_api"):
+        assert isinstance(executors[macro], SourceExecutor)
         with pytest.raises(Exception, match="SOURCE_NOT_AUTHORIZED"):
-            executors[blocked].fetch_page({})
+            executors[macro].fetch_page({})
 
 
 def test_directive_caps_pinned(state_root) -> None:
     """Directive §4 (supersedes the round-2 draft): fed ≤400/day,
-    GDELT ≤100/day, EDGAR ≤100/day wire intents incl. failures."""
+    GDELT ≤100/day, EDGAR ≤100/day wire intents incl. failures; the
+    2026-12-09 batch adds BLS 20/day (record cap) and BEA 100/day at
+    their release-cycle cadences."""
     executors = build_executors(state_root, authorizations={
         "fed_press": _authz("fed_press"),
         "gdelt_doc": _authz("gdelt_doc"),
@@ -249,6 +259,8 @@ def test_directive_caps_pinned(state_root) -> None:
         "gdelt_doc": (5.0, 100),
         "edgar": (0.2, 100),
     }
+    assert (executors["bls_bd"]._rate.daily_cap) == 20
+    assert (executors["bea_api"]._rate.daily_cap) == 100
 
 
 # ---- converter behavior pins (unchanged) ----

@@ -117,12 +117,16 @@ __all__ = [
     "LicenseFacts",
     "LIVE_TRANSPORT_LABEL",
     "MANIFEST_NAME",
+    "MAX_STREAM_SUBSCRIPTIONS",
     "NAMESPACE_DIRNAME",
     "PARTIAL_AUDIT_NAME",
+    "STREAM_SYMBOL_ORDER",
+    "STREAM_SYMBOL_UNIVERSE",
     "TRANSPORT_LIVE",
     "TRANSPORT_PROBE",
     "dedupe_bars_rows",
     "parse_authorization_record",
+    "parse_stream_authorization_record",
     "resolve_transport_authorization",
     "run_collection",
 ]
@@ -143,6 +147,27 @@ AUTHORIZED_UNIVERSE = frozenset({"SPY", "QQQ"})
 #: canonical execution order for the universe (manifests and fetch order
 #: are byte-deterministic regardless of how the operator typed --symbol)
 AUTHORIZED_SYMBOL_ORDER = ("SPY", "QQQ")
+
+#: The signed AUTH-A-RT STREAM authorization universe: Batch-1 (SPY, QQQ,
+#: attested 2026-12-08) + Batch-2 (18 sector/asset-class ETFs, operator-
+#: signed 2026-12-09T15:02:26Z, record
+#: artifacts/r10_state/auth/stream_auth_a_rt_batch2_record.json — same WS
+#: connection, feed iex, 1Min, ceiling 30 subscriptions, watch pool is
+#: RESEARCH-ONLY and never enters the trading pool). A record naming a
+#: symbol outside this set is refused: code never leads the signature.
+STREAM_SYMBOL_UNIVERSE = frozenset({
+    "SPY", "QQQ",
+    "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU",
+    "XLRE", "GLD", "TLT", "HYG", "DBC", "UUP", "IWM", "EFA", "EEM",
+})
+#: canonical order: Batch-1 pair first, then the signed Batch-2 order
+STREAM_SYMBOL_ORDER = (
+    "SPY", "QQQ",
+    "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU",
+    "XLRE", "GLD", "TLT", "HYG", "DBC", "UUP", "IWM", "EFA", "EEM",
+)
+#: vendor subscription ceiling pinned by the Batch-2 record ("limit": 30)
+MAX_STREAM_SUBSCRIPTIONS = 30
 BUDGET_CAP = DEFAULT_MAX_REQUESTS  # 30: probing + both symbols, one window
 
 TRANSPORT_PROBE = "probe"
@@ -352,22 +377,24 @@ class AuthorizedScope:
             raise CollectionError("BAD_SCOPE", f"{self.start} > {self.end}")
         if (
             not isinstance(self.symbols, tuple)
-            or len(self.symbols) != len(AUTHORIZED_UNIVERSE)
+            or not self.symbols
             or len(set(self.symbols)) != len(self.symbols)
             or not all(
                 isinstance(s, str) and _SYMBOL_SEGMENT_RE.match(s)
                 for s in self.symbols
             )
+            or not set(self.symbols) <= STREAM_SYMBOL_UNIVERSE
         ):
             raise CollectionError(
                 "BAD_SCOPE",
-                "scope symbols must be two distinct [A-Z]{1,5} symbols, "
-                f"got {self.symbols!r}",
+                "scope symbols must be distinct symbols from the signed "
+                f"AUTH-A-RT stream universe ({len(STREAM_SYMBOL_UNIVERSE)} "
+                f"symbols), got {self.symbols!r}",
             )
         object.__setattr__(
             self,
             "symbols",
-            tuple(s for s in AUTHORIZED_SYMBOL_ORDER if s in set(self.symbols)),
+            tuple(s for s in STREAM_SYMBOL_ORDER if s in set(self.symbols)),
         )
         if not isinstance(self.feed, str) or not self.feed.strip():
             raise CollectionError("BAD_SCOPE", "scope feed must be a non-empty string")
@@ -451,6 +478,64 @@ _RECORD_KEYS = frozenset({
 })
 _SCOPE_KEYS = frozenset({"start", "end", "symbols", "feed", "timeframe"})
 
+#: the Batch-2 signed record's own schema tag (approved 2026-12-09T15:02:26Z)
+_BATCH2_SCHEMA = "auth_a_rt_batch2_record_v1"
+
+
+def parse_stream_authorization_record(payload: Mapping[str, Any]) -> AuthorizationRecord:
+    """Schema-dispatching entry for SIGNED STREAM records: the Batch-1
+    strict schema parses directly; the Batch-2 record schema
+    (``auth_a_rt_batch2_record_v1`` — schema/batch/approved_by/
+    approved_at_utc/scope{existing,added,...}/separation/activation) is
+    converted faithfully into the strict record (the operator's approval
+    facts carry over verbatim; the subscription ceiling is the code-pinned
+    MAX_STREAM_SUBSCRIPTIONS, never the record's echoed total)."""
+    if not isinstance(payload, Mapping):
+        raise CollectionError(
+            "AUTHORIZATION_RECORD_INVALID", "record must be a mapping")
+    if str(payload.get("schema", "")) == _BATCH2_SCHEMA:
+        scope = payload.get("scope")
+        if not isinstance(scope, Mapping):
+            raise CollectionError(
+                "AUTHORIZATION_RECORD_INVALID",
+                "batch-2 record scope must be a mapping")
+        existing = scope.get("existing")
+        added = scope.get("added")
+        if not isinstance(existing, list) or not isinstance(added, list):
+            raise CollectionError(
+                "AUTHORIZATION_RECORD_INVALID",
+                "batch-2 record scope must carry existing+added lists")
+        approved_at = str(payload.get("approved_at_utc", "")).strip()
+        if not approved_at:
+            raise CollectionError(
+                "AUTHORIZATION_RECORD_INVALID",
+                "batch-2 record must carry approved_at_utc")
+        approved_by = str(payload.get("approved_by", "")).strip()
+        if not approved_by:
+            raise CollectionError(
+                "AUTHORIZATION_RECORD_INVALID",
+                "batch-2 record must carry approved_by")
+        note = str(scope.get("note", "")).strip()
+        separation = str(payload.get("separation", "")).strip()
+        strict = {
+            "authorization_ref": (
+                f"AUTH-A-RT Batch-2 (approved {approved_at})"),
+            "attested_by": approved_by,
+            "attested_at": approved_at[:10],
+            "calendar_license_note": " | ".join(
+                part for part in (note, separation) if part),
+            "restricted_research_permitted": True,
+            "scope": {
+                "start": scope.get("start"),
+                "end": scope.get("end"),
+                "symbols": list(existing) + list(added),
+                "feed": scope.get("feed"),
+                "timeframe": scope.get("timeframe"),
+            },
+        }
+        return parse_authorization_record(strict)
+    return parse_authorization_record(payload)
+
 
 def _require_record_str(
     payload: Mapping[str, Any], key: str, *, context: str
@@ -500,13 +585,16 @@ def parse_authorization_record(payload: Mapping[str, Any]) -> AuthorizationRecor
     symbols_raw = scope_payload.get("symbols")
     if (
         not isinstance(symbols_raw, (list, tuple))
-        or len(symbols_raw) != len(AUTHORIZED_UNIVERSE)
+        or not symbols_raw
+        or len(set(symbols_raw)) != len(symbols_raw)
         or not all(isinstance(s, str) for s in symbols_raw)
+        or not set(symbols_raw) <= STREAM_SYMBOL_UNIVERSE
     ):
         raise CollectionError(
             "AUTHORIZATION_RECORD_INVALID",
-            "authorization record scope symbols must be a two-symbol list "
-            f"of strings, got {symbols_raw!r}")
+            "authorization record scope symbols must be distinct symbols "
+            f"from the signed AUTH-A-RT stream universe "
+            f"({len(STREAM_SYMBOL_UNIVERSE)} symbols), got {symbols_raw!r}")
     try:
         start = dt.date.fromisoformat(
             _require_record_str(scope_payload, "start",

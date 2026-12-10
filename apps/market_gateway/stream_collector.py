@@ -38,6 +38,11 @@ __all__ = ["CheckpointError", "StreamCollector", "StreamMonitor",
            "canonical_decimal", "economic_fingerprint"]
 
 _CHECKPOINT_SCHEMA = "r10_stream_checkpoint_v1"
+# D3 (2026-12-09): a restored watermark may sit a couple of seconds ahead
+# of the reading clock (ordinary writer/reader skew); anything further in
+# the future is contamination — a simulated session wrote minutes that
+# had not happened. Declared threshold, fail-closed.
+FUTURE_WATERMARK_TOLERANCE_S = 120.0
 
 
 class CheckpointError(RuntimeError):
@@ -255,7 +260,14 @@ class StreamCollector:
                        encoding="utf-8")
         os.replace(tmp, path)
 
-    def restore_checkpoint(self) -> dict[str, dt.datetime]:
+    def restore_checkpoint(
+            self, *,
+            now: dt.datetime | None = None) -> dict[str, dt.datetime]:
+        """Restore cross-day watermarks. ``now`` is injectable for tests;
+        default is wall-clock. A watermark further ahead of ``now`` than
+        the declared skew tolerance raises ``FUTURE_WATERMARK`` — fail
+        closed (D3, 2026-12-09): restoring simulated-session minutes
+        would fake freshness and re-persist the contamination."""
         path = self._checkpoint_path()
         if not path.exists():
             self.checkpoint_loaded = False
@@ -276,6 +288,12 @@ class StreamCollector:
         if not isinstance(raw_marks, dict):
             raise CheckpointError(
                 "CHECKPOINT_CORRUPT", "watermarks block missing or malformed")
+        restore_now = (now or dt.datetime.now(dt.timezone.utc))
+        if restore_now.tzinfo is None:
+            raise CheckpointError(
+                "NAIVE_RESTORE_CLOCK",
+                "restore_checkpoint requires a timezone-aware now")
+        restore_now = restore_now.astimezone(dt.timezone.utc)
         watermarks: dict[str, dt.datetime] = {}
         for symbol, raw in raw_marks.items():
             if symbol not in self._symbols or not isinstance(raw, str):
@@ -293,6 +311,15 @@ class StreamCollector:
                 raise CheckpointError(
                     "CHECKPOINT_CORRUPT",
                     f"watermark for {symbol!r} is timezone-naive")
+            if stamp > restore_now + dt.timedelta(
+                    seconds=FUTURE_WATERMARK_TOLERANCE_S):
+                raise CheckpointError(
+                    "FUTURE_WATERMARK",
+                    f"watermark for {symbol!r} claims {stamp.isoformat()} — "
+                    f"more than {FUTURE_WATERMARK_TOLERANCE_S:.0f}s ahead of "
+                    f"now ({restore_now.isoformat()}): simulated-session "
+                    "contamination or a corrupt clock; the checkpoint is "
+                    "refused fail-closed, never trusted")
             watermarks[symbol] = stamp
         # a restored collector must carry its watermarks: the next
         # save_checkpoint() otherwise wipes them before any bar arrives

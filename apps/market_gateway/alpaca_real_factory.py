@@ -46,6 +46,7 @@ acceptance harness with credentials present. No key value is ever logged.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import os
 import queue
 import threading
@@ -174,6 +175,14 @@ class RealSdkBridge:
                     "message": detail}
         return None
 
+    def pending_frames(self) -> int:
+        """D2 observability (2026-12-09): queue depth of vendor frames
+        received from the SDK thread but not yet taken by the adapter —
+        a backlog growing while the pump starves (or an always-empty
+        queue while subscribed) is the boundary evidence that separates
+        a transport problem from a drain problem."""
+        return self._frames.qsize()
+
     def close(self) -> None:
         if self._closed:
             return
@@ -187,14 +196,30 @@ class RealSdkBridge:
 
     @staticmethod
     def _normalize(frame: dict) -> dict:
-        """The real SDK (raw_data=True) delivers ``t`` as a pandas
-        Timestamp — normalize it to a UTC ISO-8601 string so the
-        adapter/collector path (which expects vendor RFC-3339 strings)
-        parses it. Found by the first live probe (§6 真实运行驱动修复)."""
+        """The real SDK (raw_data=True over the msgpack transport)
+        delivers ``t`` in vendor-decoded shapes — normalize it to an AWARE
+        UTC ISO-8601 string so the adapter/collector path (which expects
+        RFC-3339 strings and refuses naive timestamps fail-closed) parses
+        it. Found LIVE 2026-12-09 (D2 silent starvation root cause): the
+        msgpack ext decodes to a ``msgpack.Timestamp`` OBJECT whose
+        ``str()`` is "Timestamp(seconds=...)" — every real bar was
+        silently refused as malformed for hours (SUBSCRIBED, zero bars,
+        zero errors; the 12-08 acceptance logged latency -1.0 for all 30
+        real bars from the same defect). Shapes handled:
+        - ``msgpack.Timestamp`` (has ``to_datetime()``, UTC values naive)
+        - naive ``datetime`` (msgpack timestamps are UTC by protocol)
+        - aware ``datetime`` / pandas Timestamp (isoformat keeps offset)
+        - ``str`` → untouched."""
         t = frame.get("t")
-        if t is not None and not isinstance(t, str):
-            iso = getattr(t, "isoformat", None)
-            frame["t"] = iso() if callable(iso) else str(t)
+        if t is None or isinstance(t, str):
+            return frame
+        stamp = t.to_datetime() if hasattr(t, "to_datetime") else t
+        if isinstance(stamp, dt.datetime):
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=dt.timezone.utc)
+            frame["t"] = stamp.isoformat()
+        else:
+            frame["t"] = str(t)
         return frame
 
     async def _on_bar(self, frame: dict) -> None:

@@ -49,6 +49,19 @@ class AuthorizationGuardTransport:
     def close(self) -> None:
         self._inner.close()
 
+    def diagnostics(self) -> dict[str, Any]:
+        """D2 observability passthrough: the wrapped transport's frame
+        depths when it exposes them; an empty mapping otherwise (offline
+        fakes without the surface degrade, never break the heartbeat)."""
+        inner_diagnostics = getattr(self._inner, "diagnostics", None)
+        if not callable(inner_diagnostics):
+            return {}
+        try:
+            payload = inner_diagnostics()
+        except Exception:
+            return {}
+        return dict(payload) if isinstance(payload, dict) else {}
+
     # -- internals ---------------------------------------------------------------
 
     def _validate(self) -> None:
