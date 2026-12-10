@@ -88,6 +88,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="JSONL event-analysis cache (replies keyed by "
                              "content_hash+model): an already-analyzed "
                              "licensed event is never re-sent to the model")
+    parser.add_argument("--r10-view-path", default=None,
+                        help="R10 fused market view (assessment_latest.json): "
+                             "bridged into the decision inputs through the "
+                             "gate-preserving C3 bridge. A missing/malformed/"
+                             "stale view bridges NOTHING (the chain runs on "
+                             "its existing inputs; the summary discloses the "
+                             "degradation). Absent flag = the R5 chain "
+                             "exactly as it ran pre-R10.")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG),
                         help="pinned business config YAML")
     parser.add_argument("--protocol", default=str(DEFAULT_PROTOCOL),
@@ -135,7 +143,8 @@ def _cycle_to_report_shape(record: dict[str, object]) -> dict[str, object]:
 def _write_daily_outputs(output_dir: Path, workflow: DailyWorkflow,
                          record: dict[str, object], replayed: bool,
                          asof: dt.datetime, command: str,
-                         ai_provider: str = "MOCK/RULE") -> Path:
+                         ai_provider: str = "MOCK/RULE",
+                         r10_view: dict[str, object] | None = None) -> Path:
     """summary.json + full cycle JSONL + self-contained daily HTML."""
     output_dir.mkdir(parents=True, exist_ok=True)
     data_block = record.get("data") or {}
@@ -172,6 +181,11 @@ def _write_daily_outputs(output_dir: Path, workflow: DailyWorkflow,
                 "session's open via the persistent mock account; no "
                 "same-stamp fill"),
         },
+        # C3 (R11 wave-2 §2.3): R10 fused-view consumption disclosure —
+        # present only when --r10-view-path was supplied; the status says
+        # whether the view file was actually there (FILE_MISSING_DEGRADED
+        # bridges nothing, by construction)
+        **({"r10_view": r10_view} if r10_view is not None else {}),
         "record": record,
     }
     summary_path = output_dir / "summary.json"
@@ -251,12 +265,26 @@ def _run_daily(args: argparse.Namespace, config: BusinessConfig) -> int:
         ai_provider = (f"REAL:DEEPSEEK:{activation.model} "
                        f"(budget=${activation.budget_usd}, "
                        f"cap={activation.max_calls} calls)")
+    # C3 (R11 wave-2 §2.3): the R10 fused view joins the decision inputs
+    # through the gate-preserving bridge. An absent flag keeps the chain
+    # byte-identical to pre-R10; a flag with a missing file degrades
+    # HONESTLY (the bridge yields nothing; the summary discloses it).
+    r10_view_status: dict[str, object] | None = None
+    r10_view_path = None
+    if args.r10_view_path:
+        r10_view_path = Path(args.r10_view_path)
+        r10_view_status = {
+            "path": str(r10_view_path),
+            "status": "WIRED" if r10_view_path.is_file()
+            else "FILE_MISSING_DEGRADED",
+        }
     try:
         workflow = DailyWorkflow.open(
             config=config, snapshot_dir=Path(args.snapshot_dir),
             state_dir=Path(args.state_dir),
             info_file=Path(args.info_file) if args.info_file else None,
-            llm_client=llm_client, llm_version=llm_version)
+            llm_client=llm_client, llm_version=llm_version,
+            r10_view_path=r10_view_path)
     except DailyWorkflowHalt as exc:
         # a HALT can surface at OPEN too (latched state / reload
         # reconciliation failure) — same operator-decision contract
@@ -279,7 +307,10 @@ def _run_daily(args: argparse.Namespace, config: BusinessConfig) -> int:
                f"--state-dir {args.state_dir} --output-dir {output_dir}")
     summary_path = _write_daily_outputs(
         output_dir, workflow, result.record, result.replayed, asof, command,
-        ai_provider=ai_provider)
+        ai_provider=ai_provider, r10_view=r10_view_status)
+    if r10_view_status is not None:
+        print(f"  r10      : {r10_view_status['status']} "
+              f"({r10_view_status['path']})")
     record = result.record
     print(f"[{DAILY_WORKFLOW_VERSION}] daily cycle complete "
           f"({'replayed' if result.replayed else 'applied'})")
