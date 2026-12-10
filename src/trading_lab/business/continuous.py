@@ -121,6 +121,15 @@ class ContinuousMockRunner:
         return {
             "session_index": self._session_index,
             "intent_seq": getattr(self._stack, "_intent_seq", 0),
+            # the FAKE BROKER's event counter must survive restarts too:
+            # a resumed process that re-mints EVT-1-FILL collides with
+            # the durable OMS journal's duplicate protection and the
+            # next cross-process drain refuses its own fills (found live
+            # 2026-12-10, R11 wave-2 — production had simply never
+            # filled twice across processes before)
+            "broker_event_seq": getattr(
+                getattr(getattr(self._stack, "_refs", None),
+                        "broker", None), "_event_seq", 0),
             "initial_cash": str(ledger.initial_cash),
             "cash": str(ledger.cash),
             "positions": {k: str(v)
@@ -151,6 +160,10 @@ class ContinuousMockRunner:
         # the persisted journal (the journal's duplicate protection stays
         # the safety net behind this).
         self._stack._intent_seq = int(state.get("intent_seq") or 0)  # noqa: SLF001
+        broker = getattr(getattr(self._stack, "_refs", None),
+                         "broker", None)
+        if broker is not None and hasattr(broker, "_event_seq"):
+            broker._event_seq = int(state.get("broker_event_seq") or 0)  # noqa: SLF001
         self._hydrated = True
 
     # -- the per-session step ------------------------------------------------
