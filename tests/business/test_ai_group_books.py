@@ -224,3 +224,45 @@ def tmp_dir_with_pending(allocation):
                      "allocation": allocation,
                      "cycle_id": "dcy-x"}]}), encoding="utf-8")
     return root
+
+
+# ---- §7 matched no-AI control (directive 2026-12-10) -----------------------
+# Group B's baseline is the PLAIN PIPELINE; Group A's books are fixed
+# rules — different baselines, so B−A is NOT the AI increment. The
+# matched control is the SAME runner writing the B book WITHOUT the
+# view under its own name (group_b_no_ai): B(view) − B_no_ai is the AI
+# influence alone.
+
+def test_b_book_name_flag_writes_a_named_book_without_group_c(
+        tmp_path, snapshot):
+    asofs = _sessions_asofs()
+    state_root = tmp_path / "state" / "shadow"
+    for k, asof in enumerate(asofs):
+        rc = gab.main([
+            "--snapshot-dir", str(snapshot),
+            "--asof", asof.isoformat(),
+            "--state-root", str(state_root),
+            "--output-root", str(tmp_path / "runs" / "shadow"),
+            "--b-book-name", "group_b_no_ai",
+            "--skip-group-c",
+        ])
+        assert rc == 0, k
+    assert (state_root / "group_b_no_ai").is_dir()
+    assert not (state_root / "group_c_ai_adaptive").exists()
+    last = _summary_for(tmp_path, asofs, -1)
+    assert "group_b_no_ai" in last["accounts"]
+    assert "group_c_ai_adaptive" not in last["accounts"]
+    assert last["accounts"]["group_b_no_ai"]["r10_view"] == \
+        "FILE_MISSING_DEGRADED", \
+        "the twin book IS the plain-pipeline baseline (disclosed)"
+
+
+def test_custom_b_name_colliding_with_group_c_refuses(tmp_path):
+    rc = gab.main([
+        "--snapshot-dir", "unused",
+        "--asof", "2026-12-03T14:30:00+00:00",
+        "--state-root", str(tmp_path / "state"),
+        "--output-root", str(tmp_path / "runs"),
+        "--b-book-name", "group_c_ai_adaptive",
+    ])
+    assert rc == 2, "the twin name must never collide with Group C's book"

@@ -150,7 +150,7 @@ def success_responses(deriv_ans: str, cycle_session: str, cycle_asof: str,
         "run_ai_group_books.py": [
             {"exit": 0, "stdout": '{"groups": ["group_b_ai_fixed", '
                                   '"group_c_ai_adaptive"]}'}
-            for _ in range(decided_sessions)],
+            for _ in range(2 * decided_sessions)],
         "run_daily_business_report.py": [
             {"exit": 0, "stdout": '{"status": "OK"}'}],
         "generate.py": [{"exit": 0, "stdout": "ok"}],
