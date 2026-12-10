@@ -65,10 +65,18 @@ def cycle_summary(action: str = "PENDING", session: str = "2026-12-03",
 def success_responses(deriv_ans: str, cycle_session: str, cycle_asof: str,
                       list_sessions: list[str] | None = None,
                       session_asofs: dict[str, str] | None = None,
-                      summary_overrides: dict | None = None) -> dict:
+                      summary_overrides: dict | None = None, *,
+                      collect_end: str = "2026-12-04",
+                      merged_end: str | None = None) -> dict:
     """One full success chain for the shim. ``summary_overrides`` deep-
-    merges into the cycle summary payload (e.g. replay variants)."""
-    deriv_entries: list[dict] = [{"stdout": deriv_ans, "exit": 0}]
+    merges into the cycle summary payload (e.g. replay variants).
+    ``collect_end`` is the --last-session-on-or-before answer (the
+    wrapper's collection-range END); ``merged_end`` is the merged
+    manifest's window.end the wrapper re-derives the DECISION target
+    from (default = ``cycle_session``)."""
+    deriv_entries: list[dict] = [{"stdout": deriv_ans, "exit": 0},
+                                 {"exit": 0, "stdout": json.dumps(
+                                     {"requested": "x", "session": collect_end})}]
     if list_sessions is not None:
         deriv_entries.append({"exit": 0, "stdout": json.dumps(
             {"sessions": list_sessions})})
@@ -77,7 +85,9 @@ def success_responses(deriv_ans: str, cycle_session: str, cycle_asof: str,
             "target_session": iso, "decision_asof_utc": asof,
             "information_available_at": asof,
             "availability_basis": "prev_bar_available_at"})})
-    cycle_calls = (len(session_asofs or {}) or 1)
+    # bounded sessions decided by the loop; ``None`` keeps the legacy
+    # single-cycle default, ``{}`` means a NORMAL real-clock-only night
+    cycle_calls = (len(session_asofs) if session_asofs is not None else 1)
     # a NORMAL-mode target cycle runs at the real clock (no bounded
     # helper answer) — it needs its own shim entry beyond the bounded ones
     target_cycle = 0 if cycle_session in (session_asofs or {}) else 1
@@ -118,7 +128,13 @@ def success_responses(deriv_ans: str, cycle_session: str, cycle_asof: str,
                            "SPY": {"row_count": 1},
                            "QQQ": {"row_count": 1}}}}}],
         "merge_market_data.py": [
-            {"exit": 0, "stdout": '{"status": "MERGED"}'}],
+            {"exit": 0, "stdout": '{"status": "MERGED"}',
+             "write": {"argv_flag": "--output-dir",
+                       "filename": "collection_manifest.json",
+                       "content": {"schema": "collection_manifest_v1",
+                                   "window": {
+                                       "start": "2020-07-27",
+                                       "end": merged_end or cycle_session}}}}],
         "fetch_info_events.py": [
             {"exit": 0, "stdout": "", "write": {
                 "argv_flag": "--output-dir", "filename": "events.jsonl",

@@ -9,13 +9,16 @@ same-day vs no-op are deterministic on any machine.
 
 Pinned contracts:
 - future target -> NO_OP (exit 0), zero stage invocations;
-- catch-up firing (Saturday for the missed Wednesday): update window is
-  the TARGET session only (AUTH-A pacing), the decision cycle runs at
-  the helper's BOUNDED asof, run_mode/decision_asof/
-  information_available_at land in the evidence, per-stamp evidence
-  file + compat copy written;
-- catch-up with unprocessed sessions decides OLDEST FIRST (12-03 before
-  12-04), one data collection (the target) only;
+- catch-up firing (R11 wave-2 §5): the update collects the WHOLE gap in
+  ONE range request [--start collect-anchor .. --end last-published]
+  (same AUTH-A budget: a range fetch is one request per symbol); the
+  DECISION target is re-derived from the MERGED view's window.end; every
+  recovered session decides OLDEST FIRST at the helper's BOUNDED asof;
+  run_mode/decision_asof/information_available_at/collect_window land
+  in the evidence, per-stamp evidence file + compat copy written;
+- same-day evening firing (after close+publication): the decision
+  target is TODAY at the REAL clock frame — fresh info events can
+  legally enter (received_at <= asof);
 - CURRENT_DATA_AUTHORIZED is set ONLY after the operator record's scope
   is verified value-blind against the target: missing record / wrong
   kind / uncovered window / insufficient per-day budget each BLOCK
@@ -56,10 +59,12 @@ def _run(tmp_path: Path, shim: ShimPython, secrets: Path,
 
 def _success_responses(deriv_ans: str, cycle_session: str, cycle_asof: str,
                        list_sessions: list[str] | None = None,
-                       session_asofs: dict[str, str] | None = None) -> dict:
+                       session_asofs: dict[str, str] | None = None,
+                       **kwargs) -> dict:
     """Shared success chain (see fixtures.success_responses)."""
     return success_responses(
-        deriv_ans, cycle_session, cycle_asof, list_sessions, session_asofs)
+        deriv_ans, cycle_session, cycle_asof, list_sessions, session_asofs,
+        **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +102,8 @@ def test_catchup_binds_cycle_asof_to_bounded_target_frame(tmp_path):
     shim.configure(_success_responses(
         _deriv("2026-12-03", BOUNDED_1203), "2026-12-03", BOUNDED_1203,
         list_sessions=["2026-12-03"],
-        session_asofs={"2026-12-03": BOUNDED_1203}))
+        session_asofs={"2026-12-03": BOUNDED_1203},
+        collect_end="2026-12-04", merged_end="2026-12-03"))
     secrets = _secrets(tmp_path)
     run = _run(tmp_path, shim, secrets, [],
                now="2026-12-05T04:30:00Z")   # Saturday firing
@@ -107,7 +113,9 @@ def test_catchup_binds_cycle_asof_to_bounded_target_frame(tmp_path):
     assert len(update) == 1, "one data collection per run (AUTH-A pacing)"
     argv = update[0]["argv"]
     assert argv[argv.index("--start") + 1] == "2026-12-03"
-    assert argv[argv.index("--end") + 1] == "2026-12-03"
+    assert argv[argv.index("--end") + 1] == "2026-12-04", \
+        "the range END is the newest PUBLISHED session (Friday), not " \
+        "the collect anchor — a catch-up fills the whole gap in one run"
     assert update[0]["env"]["CURRENT_DATA_AUTHORIZED"] == "SIGNED", \
         "the stage saw the signed environment (set only after the check)"
 
@@ -117,7 +125,10 @@ def test_catchup_binds_cycle_asof_to_bounded_target_frame(tmp_path):
 
     ev = run.evidence
     assert ev["run_mode"] == "CATCHUP"
-    assert ev["target_session"] == "2026-12-03"
+    assert ev["target_session"] == "2026-12-03", \
+        "the DECISION target is re-derived from the merged view"
+    assert ev["collect_window"] == {"start": "2026-12-03",
+                                    "end": "2026-12-04"}
     assert ev["decision_asof"] == BOUNDED_1203
     assert ev["information_available_at"] == BOUNDED_1203
     assert ev["authorization_ref"] == "AUTH-A-CONTINUOUS-20261130"
@@ -153,7 +164,9 @@ def test_catchup_backfill_loop_decides_oldest_first(tmp_path):
 
     update = _calls(shim, "update_market_data.py")
     assert update[0]["argv"][update[0]["argv"].index("--start") + 1] == "2026-12-04", \
-        "only the TARGET session is collected (12-03 already merged)"
+        "the collect ANCHOR is the next session after the base view"
+    assert update[0]["argv"][update[0]["argv"].index("--end") + 1] == "2026-12-04", \
+        "the range END is the newest published session"
 
     cycles = _calls(shim, "run_business_mvp.py")
     asofs = [c["argv"][c["argv"].index("--asof") + 1] for c in cycles[:2]]
@@ -164,9 +177,109 @@ def test_catchup_backfill_loop_decides_oldest_first(tmp_path):
 
     ev = run.evidence
     assert ev["sessions_decided"] == ["2026-12-03", "2026-12-04"]
+    assert ev["target_session"] == "2026-12-04", \
+        "the decision target is the MERGED view's end (re-derived)"
+    assert ev["collect_window"] == {"start": "2026-12-04",
+                                    "end": "2026-12-04"}
     assert ev["decision_asof"] == BOUNDED_1204, \
         "run-level decision frame is the TARGET session's"
     assert ev["business_result"]["session_date"] == "2026-12-04"
+
+
+# ---------------------------------------------------------------------------
+# R11 wave-2 §5: a far-behind chain jumps the WHOLE gap in ONE run —
+# collect [anchor..last published], decide every recovered session
+# oldest-first at its own bounded frame (this is the D-2 lag fix)
+# ---------------------------------------------------------------------------
+
+
+def test_catchup_collects_full_gap_through_last_published(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    responses = _success_responses(
+        _deriv("2026-12-03", BOUNDED_1203), "2026-12-04", BOUNDED_1204,
+        list_sessions=["2026-12-03", "2026-12-04"],
+        session_asofs={"2026-12-03": BOUNDED_1203,
+                       "2026-12-04": BOUNDED_1204},
+        collect_end="2026-12-04", merged_end="2026-12-04")
+    shim.configure(responses)
+    secrets = _secrets(tmp_path)
+    # production-shaped persistent state: the chain stopped at 11-28 —
+    # 12-03 AND 12-04 are both missing
+    state_dir = tmp_path / "state" / "daily_r4"
+    state_dir.mkdir(parents=True)
+    (state_dir / "daily_state.json").write_text(json.dumps({
+        "schema": "daily_workflow_state_v1",
+        "processed_sessions": ["2026-11-25", "2026-11-27", "2026-11-28"],
+        "halted": None}), encoding="utf-8")
+    run = _run(tmp_path, shim, secrets, [], now="2026-12-05T04:30:00Z")
+    assert run.returncode == 0, run.output
+
+    update = _calls(shim, "update_market_data.py")
+    argv = update[0]["argv"]
+    assert argv[argv.index("--start") + 1] == "2026-12-03"
+    assert argv[argv.index("--end") + 1] == "2026-12-04", \
+        "ONE range collection covers the whole gap (AUTH-A budget " \
+        "unchanged: a range fetch is one request per symbol)"
+
+    cycles = _calls(shim, "run_business_mvp.py")
+    asofs = [c["argv"][c["argv"].index("--asof") + 1] for c in cycles[:2]]
+    assert asofs == [BOUNDED_1203, BOUNDED_1204], \
+        "both recovered sessions decided oldest-first at their own " \
+        "bounded frames (no lookahead, no fabricated frame)"
+
+    ev = run.evidence
+    assert ev["run_mode"] == "CATCHUP"
+    assert ev["target_session"] == "2026-12-04"
+    assert ev["collect_window"] == {"start": "2026-12-03",
+                                    "end": "2026-12-04"}
+    assert ev["sessions_decided"] == ["2026-12-03", "2026-12-04"]
+    assert ev["business_result"]["session_date"] == "2026-12-04"
+
+
+# ---------------------------------------------------------------------------
+# Same-day evening firing (after close+publication): the decision target
+# is TODAY, decided at the REAL clock frame — fresh info events can
+# legally enter (received_at <= asof)
+# ---------------------------------------------------------------------------
+
+
+def test_same_day_evening_decides_today_at_real_clock(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure(_success_responses(
+        _deriv("2026-12-04", BOUNDED_1204), "2026-12-04", "",
+        list_sessions=["2026-12-04"],
+        session_asofs={},   # empty = NORMAL real-clock-only night
+        collect_end="2026-12-04", merged_end="2026-12-04"))
+    secrets = _secrets(tmp_path)
+    state_dir = tmp_path / "state" / "daily_r4"
+    state_dir.mkdir(parents=True)
+    (state_dir / "daily_state.json").write_text(json.dumps({
+        "schema": "daily_workflow_state_v1",
+        "processed_sessions": ["2026-11-30", "2026-12-01", "2026-12-02",
+                               "2026-12-03"],
+        "halted": None}), encoding="utf-8")
+    run = _run(tmp_path, shim, secrets, [],
+               now="2026-12-04T21:20:00Z")   # after close+publication
+    assert run.returncode == 0, run.output
+
+    update = _calls(shim, "update_market_data.py")
+    argv = update[0]["argv"]
+    assert argv[argv.index("--start") + 1] == "2026-12-04"
+    assert argv[argv.index("--end") + 1] == "2026-12-04"
+
+    cycle = _calls(shim, "run_business_mvp.py")[0]
+    assert cycle["argv"][cycle["argv"].index("--asof") + 1] \
+        == "2026-12-04T21:20:00Z", \
+        "the same-day decision runs at the REAL clock (now past the " \
+        "close+publication instant) — no bounded frame tonight"
+
+    ev = run.evidence
+    assert ev["run_mode"] == "NORMAL"
+    assert ev["target_session"] == "2026-12-04"
+    assert ev["collect_window"] == {"start": "2026-12-04",
+                                    "end": "2026-12-04"}
+    assert ev["decision_asof"] == "2026-12-04T21:20:00Z"
+    assert ev["sessions_decided"] == ["2026-12-04"]
 
 
 # ---------------------------------------------------------------------------

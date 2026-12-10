@@ -49,6 +49,25 @@
 # 7. TEST SEAMS: -SecretsDir/-LlmStateDir/-Python redirect every
 #    external touchpoint; -NowUtc injects the clock (the ONLY time
 #    source is UtcNow) so offline scenario tests are deterministic.
+#
+# R11 WAVE-2 (2026-12-10, §5 decision/execution freshness):
+# 8. RANGE CATCH-UP: the update collects the WHOLE unpublished gap in ONE
+#    range request — --start stays the collect anchor (the next session
+#    after the base view), --end becomes the newest session whose
+#    close+publication has passed at the (possibly waited-through) now
+#    (next_trading_day.py --last-session-on-or-before). A D-2/D-3 chain
+#    jumps current in ONE run instead of one session per night; the
+#    AUTH-A budget is unchanged (a range fetch is one request per
+#    symbol; the per-trading-day ledger books the range under its end
+#    date). NO_BARS aborts only when the WHOLE range returned zero rows.
+# 9. DECISION TARGET RE-DERIVATION: the decision ceiling is the MERGED
+#    view's window.end (what actually has collected bars), not the
+#    pre-update anchor. Every session in (lastProcessed, merged-end]
+#    decides oldest-first at its own BOUNDED frame; the same-day evening
+#    firing keeps the REAL clock frame (target == today) so freshly
+#    fetched info events can legally enter (received_at <= asof).
+#    Evidence: target_session is now the DECISION target; the collection
+#    range travels separately as collect_window; wrapper_schema v3.
 param(
     [switch]$VerifyOnly,
     [string]$RepoRoot = "",
@@ -116,6 +135,7 @@ $S = @{
     status = "RUNNING"; exit = 0; run_mode = "NORMAL"; target = ""
     decision_asof = ""; information_available_at = ""; availability_basis = ""
     market_data_cutoff = $null; pending_execution_session = $null
+    collect_start = $null; collect_end = $null
     sessions_decided = @(); auth_ref = $null; info_status = "NONE"
     business_result = $null; learning_verdict = $null
     shadow_sessions = @(); learning_blend_sessions = @()
@@ -137,6 +157,7 @@ function Write-Evidence {
         availability_basis = $S.availability_basis
         market_data_cutoff = $S.market_data_cutoff
         pending_execution_session = $S.pending_execution_session
+        collect_window = @{ start = $S.collect_start; end = $S.collect_end }
         sessions_decided = $S.sessions_decided
         shadow_sessions = $S.shadow_sessions
         learning_blend_sessions = $S.learning_blend_sessions
@@ -148,7 +169,7 @@ function Write-Evidence {
         authorization_ref = $S.auth_ref
         run_dir = $RunDir
         production_git_sha = $gitSha
-        wrapper_schema = "acceptance_evidence_v2"
+        wrapper_schema = "acceptance_evidence_v3"
         completed_at = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
     }
     $ev | ConvertTo-Json -Depth 6 | Set-Content $EvFile -Encoding utf8
@@ -408,8 +429,8 @@ if ((UtcNow).Date -lt $Target) {
 }
 # PAST target (a missed session): fall through and run the catch-up NOW —
 # the wait loop below is naturally skipped because that session's
-# close+publication moment has long passed.
-if ((UtcNow).Date -gt $Target) { $S.run_mode = "CATCHUP" }
+# close+publication moment has long passed. (run_mode itself is set
+# AFTER the merge, from the re-derived DECISION target — see §5.)
 
 # initial evidence BEFORE any stage: a crash during a stage still leaves
 # the run identity + stages-so-far (§5 per-cycle evidence)
@@ -426,13 +447,52 @@ while ((UtcNow).Date -eq $Target -and (UtcNow) -lt $targetCloseUtc) {
 Test-FreezeGate
 Write-Evidence
 
-# ---- update (CRITICAL; AUTH-A counter; one session per run) ----------------
+# ---- collection-range END (R11 wave-2 §5) ----------------------------------
+# The newest session whose close+publication has passed AT the (possibly
+# waited-through) now. The update below collects [anchor..end] in ONE
+# range request per symbol (AUTH-A budget unchanged); a behind chain
+# therefore jumps current in a single run instead of one session/night.
+$todayPubUtc = [datetime]::Parse(((UtcNow).Date.ToString("yyyy-MM-dd") +
+    "T21:15:00Z"),
+    [System.Globalization.CultureInfo]::InvariantCulture,
+    [System.Globalization.DateTimeStyles]::AdjustToUniversal)
+$rawEndDay = if ((UtcNow) -ge $todayPubUtc) { (UtcNow).Date }
+             else { (UtcNow).Date.AddDays(-1) }
+$collOut = & $Python (Join-Path $RepoRoot "scripts\next_trading_day.py") `
+    --calendar-config $CalendarConfig `
+    --last-session-on-or-before ($rawEndDay.ToString("yyyy-MM-dd"))
+if ($LASTEXITCODE -ne 0 -or -not $collOut) {
+    Abort "collect_end" $LASTEXITCODE "COLLECT_END_FAILED"
+}
+$collEndStr = Get-JsonStringField "$collOut" "session"
+if (-not $collEndStr) {
+    Abort "collect_end" 2 "NO_PUBLISHED_SESSION_IN_SUPPLY"
+}
+$CollectEnd = [datetime]::Parse($collEndStr).Date
+if ($CollectEnd -lt $Target) {
+    Abort "collect_end" 2 "COLLECT_END_BEFORE_ANCHOR"
+}
+$CollectEndIso = $CollectEnd.ToString("yyyy-MM-dd")
+$S.collect_start = $TargetIso
+$S.collect_end = $CollectEndIso
+# the fetched RANGE must stay inside the operator's signed window too
+$authRange = Test-AuthorizationScope $CollectEnd
+if (-not $authRange.ok) {
+    Add-Stage "authorization_range" 5 $false $authRange.reason
+    $S.status = "BLOCKED"; $S.exit = 5
+    Write-Evidence
+    Write-Host "[production] BLOCKED: $($authRange.reason) (range end $CollectEndIso) — evidence: $EvFile"
+    exit 5
+}
+Write-Evidence
+
+# ---- update (CRITICAL; AUTH-A counter; one RANGE request per symbol) -------
 $UpdateDir = Join-Path $DataRoot "updates\$Stamp"
 $rcUpdate = Invoke-Stage "update" $false @(
     (Join-Path $RepoRoot "scripts\update_market_data.py"),
     "--transport", "live",
     "--symbol", "SPY", "--symbol", "QQQ",
-    "--start", $TargetIso, "--end", $TargetIso,
+    "--start", $TargetIso, "--end", $CollectEndIso,
     "--budget", "$BUDGET",
     "--authorization-record", $AUTH_RECORD,
     "--output-dir", $UpdateDir,
@@ -440,8 +500,11 @@ $rcUpdate = Invoke-Stage "update" $false @(
 if ($rcUpdate -ne 0) { Abort "update" $rcUpdate "UPDATE_FAILED" }
 
 # data-not-published honesty (§3.5/§4): the vendor answered OK but
-# delivered ZERO rows for the target session — abort before anything
-# downstream consumes an unchanged view as if it were fresh
+# delivered ZERO rows across the WHOLE collected range — abort before
+# anything downstream consumes an unchanged view as if it were fresh.
+# A PARTIAL range (some sessions missing) is honest: the merged view
+# ends at the newest actually-delivered session and the decision target
+# re-derivation below keeps every consumer truthful about it.
 $mPath = Join-Path $UpdateDir "update_manifest.json"
 if (Test-Path $mPath) {
     $mRaw = Get-Content $mPath -Raw
@@ -461,6 +524,31 @@ $rcMerge = Invoke-Stage "merge" $false @(
     "--output-dir", $MergedDir,
     "--calendar-config", $CalendarConfig)
 if ($rcMerge -ne 0) { Abort "merge" $rcMerge "MERGE_FAILED" }
+
+# ---- decision target: re-derived from the MERGED view (§5) -----------------
+# The merged manifest's window.end is the newest session with collected
+# bars — the decision ceiling for THIS run. Every session in
+# (lastProcessed, end] decides oldest-first below. Evidence target_session
+# is THIS value (what was actually decided through), never the pre-update
+# collect anchor.
+$MergedManifest = Join-Path $MergedDir "collection_manifest.json"
+try {
+    $mDoc = Get-Content $MergedManifest -Raw | ConvertFrom-Json
+    $DecisionTarget = [datetime]::Parse("$($mDoc.window.end)").Date
+} catch {
+    Abort "merge" 2 "MERGED_MANIFEST_UNREADABLE"
+}
+if ($DecisionTarget -lt $Target) {
+    Abort "merge" 2 "MERGED_VIEW_LOST_SESSIONS"
+}
+$DecisionTargetIso = $DecisionTarget.ToString("yyyy-MM-dd")
+$S.target = $DecisionTargetIso
+# run_mode: NORMAL only when the chain decided THROUGH today (the
+# same-day evening flow, real-clock frame); anything ending behind
+# today is CATCHUP (bounded frames), by definition
+$S.run_mode = if ($DecisionTargetIso -eq (UtcNow).ToString("yyyy-MM-dd")) {
+    "NORMAL" } else { "CATCHUP" }
+Write-Evidence
 
 # ---- information fetch (OPTIONAL). Each run fetches into its OWN dir —
 # fetch_info_events refuses an existing events.jsonl, so a fixed shared
@@ -535,16 +623,16 @@ if (Test-Path $stateFile) {
 }
 
 # ---- decision cycles: ONE unified backfill loop in EVERY mode (review
-# finding #1). Every unprocessed session in (lastProcessed, Target]
+# finding #1). Every unprocessed session in (lastProcessed, DecisionTarget]
 # decides oldest-first; a missed session from an earlier failed night is
-# recovered at its BOUNDED frame while the current target in NORMAL mode
-# keeps the real UtcNow frame. Data collection stays one session per run.
+# recovered at its BOUNDED frame while the decision target in NORMAL mode
+# (decided through today) keeps the real UtcNow frame.
 foreach ($sIso in @($allSessions)) {
     $sDate = [datetime]::Parse($sIso).Date
     if ($lastProcessed -and $sDate -le $lastProcessed) { continue }
-    if ($sDate -gt $Target) { break }
+    if ($sDate -gt $DecisionTarget) { break }
     $sOut = Join-Path $RunDir "sessions\$sIso"
-    if ($sIso -eq $TargetIso -and $S.run_mode -eq "NORMAL") {
+    if ($sIso -eq $DecisionTargetIso -and $S.run_mode -eq "NORMAL") {
         $asofS = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
         $S.information_available_at = $asofS
         $S.availability_basis = "real_clock"
@@ -554,7 +642,7 @@ foreach ($sIso in @($allSessions)) {
         if ($LASTEXITCODE -ne 0) { Abort "bounded_asof_$sIso" $LASTEXITCODE "BOUNDED_ASOF_FAILED" }
         $asofS = Get-JsonStringField "$boundedOut" "decision_asof_utc"
         if (-not $asofS) { Abort "bounded_asof_$sIso" 2 "BOUNDED_ASOF_UNPARSABLE" }
-        if ($sIso -eq $TargetIso) {
+        if ($sIso -eq $DecisionTargetIso) {
             $S.information_available_at = Get-JsonStringField "$boundedOut" "information_available_at"
             $S.availability_basis = Get-JsonStringField "$boundedOut" "availability_basis"
         }
@@ -569,7 +657,7 @@ foreach ($sIso in @($allSessions)) {
     if ($rcCycle -ne 0) { Abort "daily_cycle_$sIso" $rcCycle "CYCLE_FAILED" }
     $S.sessions_decided += $sIso
     $sessionAsof[$sIso] = $asofS
-    if ($sIso -eq $TargetIso) {
+    if ($sIso -eq $DecisionTargetIso) {
         $S.decision_asof = $asofS
         $targetSummaryDir = $sOut
     }
@@ -581,17 +669,17 @@ if (-not $targetSummaryDir) {
         $asofS = (UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
         $S.information_available_at = $asofS
         $S.availability_basis = "real_clock"
-        $sOut = Join-Path $RunDir "sessions\$TargetIso"
+        $sOut = Join-Path $RunDir "sessions\$DecisionTargetIso"
         $cycleArgv = @(
             (Join-Path $RepoRoot "scripts\run_business_mvp.py"),
             "--mode", "daily", "--asof", $asofS,
             "--snapshot-dir", $MergedDir,
             "--state-dir", $StateDir, "--output-dir", $sOut
         ) + $InfoArgs + $LlmArgs
-        $rcCycle = Invoke-Stage "daily_cycle_$TargetIso" $false $cycleArgv
-        if ($rcCycle -ne 0) { Abort "daily_cycle_$TargetIso" $rcCycle "CYCLE_FAILED" }
-        $S.sessions_decided += $TargetIso
-        $sessionAsof[$TargetIso] = $asofS
+        $rcCycle = Invoke-Stage "daily_cycle_$DecisionTargetIso" $false $cycleArgv
+        if ($rcCycle -ne 0) { Abort "daily_cycle_$DecisionTargetIso" $rcCycle "CYCLE_FAILED" }
+        $S.sessions_decided += $DecisionTargetIso
+        $sessionAsof[$DecisionTargetIso] = $asofS
         $S.decision_asof = $asofS
         $targetSummaryDir = $sOut
     } else {
@@ -629,7 +717,7 @@ if (Test-Path $summaryPath) {
 $decisionStatus = [string]$S.business_result.decision_status
 if ($decisionStatus -eq "PENDING" -and @($allSessions).Count -gt 0) {
     $nextFill = @($allSessions |
-        Where-Object { [datetime]::Parse($_).Date -gt $Target } |
+        Where-Object { [datetime]::Parse($_).Date -gt $DecisionTarget } |
         Select-Object -First 1)
     $S.pending_execution_session = if ($nextFill) { [string]$nextFill[0] } else { $null }
 }
@@ -656,10 +744,10 @@ $candidates = @(@($mainProcessed) + @($S.sessions_decided) |
 if (@($allSessions).Count -gt 0) {
     $candidates = @($candidates | Where-Object {
         @($allSessions) -contains $_ -and
-        ([datetime]::Parse($_).Date) -le $Target })
+        ([datetime]::Parse($_).Date) -le $DecisionTarget })
 } else {
     $candidates = @($candidates | Where-Object {
-        ([datetime]::Parse($_).Date) -le $Target })
+        ([datetime]::Parse($_).Date) -le $DecisionTarget })
 }
 # bounded asof per recovery candidate (reuse the cycle loop's
 # derivations). NON-ABORTING by design (final-review finding): a
@@ -743,7 +831,7 @@ if ($script:RecoveryAsofFailed.Count -gt 0) {
 $rcLearning = Invoke-Stage "learning_trigger" $true @(
     (Join-Path $RepoRoot "scripts\run_learning_daily.py"),
     "--snapshot-dir", $MergedDir,
-    "--today", $TargetIso,
+    "--today", $DecisionTargetIso,
     "--state-dir", (Join-Path $StateRoot "learning"))
 # the trigger's verdict (DUE / NOT_DUE / idempotent no-op) is a business
 # FACT recorded in the evidence — never a pass/fail signal by itself
@@ -768,7 +856,7 @@ foreach ($sIso in $blendDerived) {
     & $Python (Join-Path $RepoRoot "scripts\run_learning_shadow.py") `
         --snapshot-dir $MergedDir --asof $sessionAsof[$sIso] `
         --state-root (Join-Path $StateRoot "shadow") `
-        --today $TargetIso *>> $blendLog
+        --today $DecisionTargetIso *>> $blendLog
     $rc = $LASTEXITCODE
     if ($rc -ne 0) { $blendWorst = $rc }
 }
@@ -831,5 +919,5 @@ if ($failedOptional.Count -gt 0) {
     $S.status = "COMPLETED"; $S.exit = 0
 }
 Write-Evidence
-Write-Host "[production] DONE ($($S.status), $($S.run_mode), target $TargetIso) — evidence in $EvFile"
+Write-Host "[production] DONE ($($S.status), $($S.run_mode), target $DecisionTargetIso) — evidence in $EvFile"
 exit $S.exit
