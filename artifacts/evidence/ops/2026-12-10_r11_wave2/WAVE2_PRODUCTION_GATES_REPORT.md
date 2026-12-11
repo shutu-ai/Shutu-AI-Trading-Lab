@@ -34,6 +34,50 @@ all books caught up through 12-10. Counter location: `exec` dict
 (restore_state reads `raw["exec"]`, daily.py:776) — a stray top-level
 key from the first attempt was cleaned in the rewrite.
 
+## 2026-12-11 midday addendum — D-0 pre-flight + the R10 pin gap
+
+D-0 pre-flight, verified read-only 09:35–10:05Z:
+
+- `\ShutuDailyRun`: evening trigger live (23:30 local = 21:30Z, enabled,
+  NextRun 12-11 23:30); action pins `-ExpectedRepoSha 93e889b` ==
+  `C:\shutu\ops_repo` HEAD (clean) → tonight's freeze gate passes as-is.
+- Morning leftover `active_run.lock` is stale (heartbeat 04:30:24Z, pid
+  dead); the staleness rule is heartbeat > 30 min — benign for tonight
+  (empirically: every 06:30 run since 12-07 started over a stale lock).
+- Mode derivation: `NORMAL` iff decision target == today → the 23:30
+  firing decides the 12-11 session at real clock; the morning CATCHUP
+  stays honestly labeled. 2171256 (backfill fix) IS in 93e889b — the
+  production tree carries the morning repair.
+- R10 runtime healthy: pid 37072 live since 12-10 19:37 local, tick 910,
+  heartbeat fresh, phase PRE_OPEN; the 12-10 session closed cleanly
+  (SESSION_CLOSE, 0 transport errors, 0 reconnects); 12-10 analysis
+  provenance REAL @ 17:01Z. Today's post-close analysis (~17:0xZ) should
+  lock BEFORE the 21:30Z decision (lock ≤ asof → lawfully consumable —
+  to be verified tonight, not pre-claimed).
+
+**NEW FINDING — `\ShutuR10Runtime` pin gap (directive §2's SHA concern):**
+the task still pins `-ExpectedRepoSha be31a1f` while ops_repo HEAD is
+93e889b (the daily task's pin requires the newer tree). While the live
+instance keeps running this is invisible (IgnoreNew refuses re-fires —
+0x800710E0 as observed at today's 00:00); the gap bites only on
+RESTART: crash recovery / reboot / post-maintenance start would fail
+CLOSED at the freeze gate (`REPO_SHA_MISMATCH`, exit 5) — correct
+freeze behavior, but it means R10 stays down until the pin is updated.
+Per directive §2 the fix is the controlled switchover
+(正常停止→保存状态→更新任务→启动→单实例核验), NOT an in-place
+Set-ScheduledTask on the running task (the 12-10 termination incident).
+Runbook: at the maintenance window — STOP the runtime normally, confirm
+state files flushed, update the task action pin to the current frozen
+SHA, `/Run`, verify ONE python instance + fresh heartbeat + single pid
+lock. Until then: if the runtime dies on its own, recovery IS the
+switchover (no live instance → task safe to re-pin → start → verify);
+rolling ops_repo back to be31a1f is NOT an option (it would break the
+daily task's 93e889b freeze gate — one checkout, two pins, only the
+forward pin is consistent).
+
+Cosmetic: the dev checkout's local `main` ref sits at dee96b2 (an
+ancestor); origin/main 93e889b is authoritative.
+
 ## Discipline notes (§11)
 
 - HOLDOUT=SEALED; PAPER_WRITE=NOT_AUTHORIZED; LIVE_TRADING=
