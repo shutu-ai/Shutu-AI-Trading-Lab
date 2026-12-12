@@ -985,6 +985,27 @@ $rcReport = Invoke-Stage "daily_business_report" $true $ReportArgs
 # they are generated into the ops state tree (<StateRoot>\cockpit), NOT
 # into the frozen worktree, whose cleanliness the freeze gate enforces.
 $CockpitOutDir = Join-Path $StateRoot "cockpit"
+# schedule_snapshot (OPTIONAL, 2026-12-12 defect fix): the dashboard's
+# schedule panel renders cockpit/schedule_snapshot.json — a read-only query
+# cache of the ShutuDailyRun task that only refresh.ps1 writes. The chain
+# never ran refresh.ps1, so the snapshot had gone stale (12-07). Refresh it
+# nightly via refresh.ps1 -SnapshotOnly (fail-soft, BOM-less, writes ONLY
+# <OutDir>\schedule_snapshot.json; no -RepoCopy → frozen tree untouched).
+# Child pwsh = the running interpreter (Store package path survives the
+# task context); -NoOpen keeps the scheduled context browser-free.
+# cockpit_refresh itself stays generate.py (the shimmed python stage).
+$PwshExe = (Get-Process -Id $PID).Path
+& $PwshExe -NoProfile -File (Join-Path $RepoRoot "cockpit\refresh.ps1") `
+    -SnapshotOnly -NoOpen -OutDir $CockpitOutDir *> `
+    (Join-Path $LogDir "schedule_snapshot.log")
+$rcSnap = $LASTEXITCODE
+Add-Stage "schedule_snapshot" $rcSnap $true
+Write-Evidence
+
+# ---- Cockpit refresh (OPTIONAL) ---------------------------------------------
+# M9: the dashboard and its schedule snapshot are OPERATIONAL OUTPUT —
+# they are generated into the ops state tree (<StateRoot>\cockpit), NOT
+# into the frozen worktree, whose cleanliness the freeze gate enforces.
 $rcCockpit = Invoke-Stage "cockpit_refresh" $true @(
     (Join-Path $RepoRoot "cockpit\generate.py"),
     "--out", (Join-Path $CockpitOutDir "index.html"),
