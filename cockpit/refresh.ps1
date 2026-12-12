@@ -26,6 +26,7 @@
 param(
     [switch]$NoOpen,
     [switch]$RepoCopy,
+    [switch]$SnapshotOnly,
     [string]$OutDir = "C:\shutu\state\cockpit",
     [string]$Python = ""
 )
@@ -106,6 +107,11 @@ try {
 }
 
 # --- 2) regenerate the dashboard ---
+# -SnapshotOnly (nightly chain, 2026-12-12): write the schedule query cache
+# and skip regeneration — run_production's cockpit_refresh stage regenerates
+# separately, so the nightly chain never double-generates.
+if ($SnapshotOnly) { exit 0 }
+
 # Prefer the repo venv python (as daily_run.ps1 does), else any `python`.
 if (-not $Python) {
     $Venv = Join-Path $RepoRoot ".venv\Scripts\python.exe"

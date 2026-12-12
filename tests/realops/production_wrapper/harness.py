@@ -67,6 +67,12 @@ def build_fixture_repo(tmp_path: Path) -> Path:
         encoding="utf-8")
     (repo / "cockpit" / "generate.py").write_text(
         "# fixture cockpit entry (existence only)\n", encoding="utf-8")
+    # 2026-12-12: run_production also runs cockpit/refresh.ps1 -SnapshotOnly
+    # (schedule_snapshot stage, child pwsh — not shimmed). The stub accepts
+    # the stage's parameters and exits 0.
+    (repo / "cockpit" / "refresh.ps1").write_text(
+        "param([switch]$SnapshotOnly, [switch]$NoOpen, [string]$OutDir)\n",
+        encoding="utf-8")
     env = {**os.environ,
            "GIT_AUTHOR_NAME": "fixture", "GIT_AUTHOR_EMAIL": "fixture@invalid",
            "GIT_COMMITTER_NAME": "fixture", "GIT_COMMITTER_EMAIL": "fixture@invalid"}

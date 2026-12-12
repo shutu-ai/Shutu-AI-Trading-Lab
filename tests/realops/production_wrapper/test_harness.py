@@ -154,3 +154,4 @@ def test_fixture_repo_is_a_real_git_repo(tmp_path):
     assert len(proc.stdout.strip()) == 7
     assert (repo / "configs" / "current_calendar.yaml").is_file()
     assert (repo / "cockpit" / "generate.py").is_file()
+    assert (repo / "cockpit" / "refresh.ps1").is_file()
