@@ -82,7 +82,11 @@
 
 ## 四、处置与状态
 
-- 缺口修复（最小改动，复用 PR40 纪律，不建平行资金模块）：A2 = 买腿 sizing 按 `cash − 1.00` 封顶缩量并预留费用，跳过带原因记录；A3 = 成交前透支闸门，`cash < |shares|×price + 1.00` 时 broker/OMS/ledger 三处均不落账。固定数量订单的严格资金拒绝（`INSUFFICIENT_SETTLED_FUNDS`）保持权威不动；不透支、不强制产生交易。
+- 缺口修复（最小改动，复用 PR40 纪律，不建平行资金模块），**已实现并测试**：
+  - **A2（提交 37736b3）**：买腿 sizing 按 `cash − 1.00` 预算封顶缩量（`continuous.py` step()），三种跳过（`NO_DECISION_PRICE` / `DUST_DELTA` / `INSUFFICIENT_CASH_FOR_BUY`）全部记入 cycle record 的 `skipped` 列表——无成交时原因明确可读。
+  - **A3（提交 68520a9）**：成交前透支闸门（`mockexec.apply_mock_fill`）：买腿 `cash < |shares|×成交价 + 1.00` 时 broker/OMS/ledger 三处均不落账，订单保持 ACKED，`DailyWorkflow` 记录将其计为拒单（`FILL_BLOCKED_OVERDRAFT_GUARD:OVERDRAFT_GUARD:cash=…,needed=…`），下一会话按真实持仓再协调自愈。
+  - 固定数量订单的严格资金拒绝（`INSUFFICIENT_SETTLED_FUNDS`）保持权威不动；不透支、不强制产生交易。
+  - 测试：`tests/business/test_formal_cash_guard.py`（6 项：费用预留封顶、跳过原因、尘埃/缺价记录、跳空阻断三账本不动、卖腿不设闸、日层拒单归类），连同 `tests/business` + `tests/fault_injection` 全量回归通过。
 - 五项已具备能力仅出证据，不改代码。
 
-状态标注：`DOCUMENTED(LOCAL)` + `MOCK_ONLY`；远端 CI 复核后可升格。判定输入、阈值与登记簿未受本审计影响。
+状态标注：`DOCUMENTED + TESTED(LOCAL)` + `MOCK_ONLY`；远端 CI 复核后可升格。判定输入、阈值与登记簿未受本审计影响。
