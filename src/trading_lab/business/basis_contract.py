@@ -50,8 +50,8 @@ def build_basis_contract(
     initial_cash: Decimal,
     symbols: Sequence[str] = ("SPY", "QQQ"),
     cost_model: str = "formal-defaults($1/trade+0.1%spread+0.05%slip)",
-    execution_rule: str = "decision@PIT-available-close;fill@next-open",
-    curve_basis: str = "contemporaneous per-session close equity; "
+    execution_rule: str = "research-cash-v2;decision@PIT-available-close;fill@next-open",
+    curve_basis: str = "one close per session; full-window initial cash; "
                        "period-start base for segment returns",
     stress_factors: Sequence[int] = (1, 2, 3),
 ) -> dict[str, str]:

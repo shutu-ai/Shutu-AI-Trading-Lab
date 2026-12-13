@@ -12,7 +12,9 @@ Trust rules (ADR-004 §4):
   proceeds enter ``cash_unsettled`` and become available after the
   protocol's T+N settlement assumption (a protocol assumption — never a
   claim about real broker behavior). ``cash_available`` can never go
-  negative; a buy that cannot be funded is rejected outright.
+  negative. Fixed quantities retain strict rejection. An explicit buy
+  cash_limit allows only a reduction of the requested whole shares,
+  with the remaining quantity cancelled and audited.
 - **Future-information isolation**: a close-formed signal fills at the
   earliest on a later bar's open (``order_delay_bars``), and facts are only
   visible once ``ts_available_utc <= decision instant``.
@@ -294,6 +296,7 @@ class _PendingOrder:
     side: str
     qty: Decimal
     exec_bar_index: int | None  # None => beyond data window (cancel at end)
+    cash_limit: Decimal | None = None  # opt-in buy, includes commission
 
 
 class BacktestEngine:
@@ -447,8 +450,18 @@ class BacktestEngine:
     # signal intake
     # ------------------------------------------------------------------
 
+    @property
+    def unreserved_cash(self) -> Decimal:
+        """Settlement cash left after all pending capped orders."""
+        return self.account.cash_available - sum(
+            (o.cash_limit for o in self._pending if o.cash_limit is not None),
+            Decimal("0"))
+
+    def has_pending(self, symbol: str) -> bool:
+        return any(o.symbol == symbol for o in self._pending)
+
     def submit(self, *, decision_at: dt.datetime, symbol: str, side: str,
-               qty: Decimal) -> None:
+               qty: Decimal, cash_limit: Decimal | None = None) -> None:
         if symbol not in self._bars:
             raise BacktestError(f"unknown symbol {symbol}")
         if side not in ("buy", "sell"):
@@ -456,6 +469,12 @@ class BacktestEngine:
         _require_decimal(qty, "qty")
         if qty <= 0:
             raise BacktestError(f"qty must be > 0 (got {qty})")
+        if cash_limit is not None:
+            _require_decimal(cash_limit, "cash_limit")
+            if side != "buy" or qty != qty.to_integral_value():
+                raise BacktestError("cash_limit requires whole-share buys")
+            if not 0 < cash_limit <= self.unreserved_cash:
+                raise BacktestError("cash_limit exceeds unreserved cash or is nonpositive")
         _require_tz(decision_at, "decision_at")
         if self._clock is not None and decision_at < self._clock:
             raise BacktestError(
@@ -480,10 +499,11 @@ class BacktestEngine:
             exec_index = None  # beyond data window
         self._pending.append(_PendingOrder(
             decision_at=decision_at, symbol=symbol, side=side, qty=qty,
-            exec_bar_index=exec_index))
+            exec_bar_index=exec_index, cash_limit=cash_limit))
         self.events.append(BacktestEvent(
             ts=decision_at, kind="DECISION", symbol=symbol, qty=qty,
-            detail=f"side={side}"))
+            detail=(f"side={side}" if cash_limit is None else
+                    f"side={side};cash_limit={cash_limit}")))
 
     # ------------------------------------------------------------------
     # timeline processing
@@ -600,12 +620,40 @@ class BacktestEngine:
         cap = (self.execution.volume_limit_pct * bar.volume).quantize(
             _PRICE_QUANT, ROUND_HALF_EVEN)
         fill_qty = min(order.qty, cap)
+        if order.cash_limit is not None:
+            fill_qty = fill_qty // 1
         if fill_qty <= 0:
             self.events.append(BacktestEvent(
                 ts=ts, kind="UNFILLED", symbol=order.symbol, qty=order.qty,
                 detail="volume_cap_zero"))
             return
         exec_price = self._side_price(bar.open, order.side)
+        residual_reason = "volume_cap_residual"
+        fee = self.cost.commission_per_trade.quantize(_PRICE_QUANT, ROUND_HALF_EVEN)
+        # _step has released this order's reservation. Other pending
+        # reservations must survive even a simultaneous fixed-quantity order.
+        free = self.unreserved_cash
+        if order.cash_limit is not None:
+            if exec_price <= 0:
+                raise BacktestError("nonpositive execution price")
+            maximum = max(Decimal("0"), min(order.cash_limit, free) - fee) // exec_price
+            if maximum < fill_qty:
+                fill_qty = maximum
+                residual_reason = "cash_limit_residual"
+            if not fill_qty:
+                self.events.append(BacktestEvent(
+                    ts=ts, kind="UNFILLED", symbol=order.symbol, qty=order.qty,
+                    exec_price=exec_price, detail="cash_limit_below_one_share"))
+                return
+        elif free < self.account.cash_available:
+            debit = fee
+            if order.side == "buy":
+                debit += (fill_qty * exec_price).quantize(_PRICE_QUANT, ROUND_HALF_EVEN)
+            if debit > free:
+                self.events.append(BacktestEvent(
+                    ts=ts, kind="REJECT", symbol=order.symbol, qty=fill_qty,
+                    detail="insufficient unreserved cash"))
+                return
         try:
             if order.side == "buy":
                 gross = self.account.buy(
@@ -632,7 +680,7 @@ class BacktestEngine:
         if fill_qty < order.qty:
             self.events.append(BacktestEvent(
                 ts=ts, kind="CANCEL", symbol=order.symbol,
-                qty=order.qty - fill_qty, detail="volume_cap_residual"))
+                qty=order.qty - fill_qty, detail=residual_reason))
 
     # ------------------------------------------------------------------
     # audit + determinism

@@ -36,10 +36,11 @@ from trading_lab.backtest.arms import MA_GRID
 __all__ = [
     "RESEARCH_VERSION", "SIZING_BUFFER", "StampSkipper", "CurveRecorder",
     "max_affordable_qty", "run_buy_hold", "run_ma_cross_full",
+    "run_binary_target", "run_return_rule", "submit_research_buy",
     "curve_metrics", "regime_buckets", "stressed_cost",
 ]
 
-RESEARCH_VERSION = "r2-research-v1"
+RESEARCH_VERSION = "research-cash-v2"
 SIZING_BUFFER = Decimal("0.995")
 
 
@@ -64,6 +65,8 @@ class CurveRecorder:
         self.skipper = StampSkipper()
 
     def stamp(self, ts: dt.datetime) -> None:
+        if self._stamps and ts <= self._stamps[-1][0]:
+            raise ValueError("equity stamps must strictly increase")
         eng = self._eng
         marks = eng.mark_prices(ts)
         held_unmarked = [s for s, q in eng.account.positions.items()
@@ -88,15 +91,10 @@ def max_affordable_qty(cash: Decimal, price: Decimal,
     """Whole shares affordable under ``cost`` (commission + spread +
     slippage) with the preregistered buffer.
 
-    Sizing uses the ENGINE'S ACTUAL cost model per run: under cost stress
-    the same decisions can afford fewer shares — that is the real
-    economics being measured. Decisions (when to buy/sell) never depend
-    on sizing; rejections for insufficient funds must not occur because
-    the buffer covers the stressed overhead (R2 x2 lesson, twice: with a
-    base-rate estimate the stressed fills starve; with both 50/50 legs
-    sized from pre-fill cash the second leg starves — per-side half
-    budgets fix the latter)."""
-    if price <= 0 or cash <= 0:
+    This is the decision-time upper bound. An opening gap can
+    exceed the buffer, so the engine independently enforces cash_limit.
+    """
+    if price <= 0 or cash <= cost.commission_per_trade:
         return 0
     fee_rate = cost.spread_pct + cost.slippage_pct   # FULL actual overhead
     # the buffer SHRINKS the order: budget × 0.995 leaves cash headroom
@@ -108,75 +106,112 @@ def max_affordable_qty(cash: Decimal, price: Decimal,
     return int((budget / price).to_integral_value(rounding=ROUND_DOWN))
 
 
+def submit_research_buy(
+    eng: BacktestEngine, ts: dt.datetime, symbol: str, price: Decimal,
+    allocation: Decimal, *, remaining: Decimal | None = None,
+) -> bool:
+    """Reserve a settled sleeve including entry cost, retaining an exit fee."""
+    if eng.has_pending(symbol):
+        return False
+    limit = min(eng.unreserved_cash, allocation) - eng.cost.commission_per_trade
+    qty = Decimal(max_affordable_qty(limit, price, eng.cost))
+    if remaining is not None:
+        qty = min(qty, remaining)
+    if qty <= 0:
+        return False
+    eng.submit(decision_at=ts, symbol=symbol, side="buy", qty=qty,
+               cash_limit=limit)
+    return True
+
+
 def run_buy_hold(eng: BacktestEngine, *, symbols: Sequence[str],
                  record: CurveRecorder) -> dict[str, object]:
-    """B1: 50/50 all-in buy-and-hold across ``symbols`` at the first
-    jointly markable stamp; curve recorded contemporaneously."""
-    bought = False
+    """Equal, separately reserved cash sleeves across the universe."""
+    if not symbols or len(set(symbols)) != len(symbols):
+        raise ValueError("buy and hold requires unique symbols")
+    weight = Decimal("1") / len(symbols)
+    return run_weighted_buy_hold(eng, weights=dict.fromkeys(symbols, weight),
+                                 record=record)
+
+
+def run_binary_target(eng: BacktestEngine, *, symbol: str, record: CurveRecorder,
+                      warmup: int, signal: Callable[[Sequence[Decimal]], bool],
+                      ) -> dict[str, object]:
+    """Reconcile an all-in/cash signal with actual fills at each decision.
+
+    Retry empty entries, liquidity-limited residuals and incomplete exits
+    only while the current target warrants it. A cash resize is terminal.
+    """
+    target = None
+    waits = 0
+    below_minimum = 0
+    residual = None
+    cursor = len(eng.events)
     for ts in eng.timeline:
         eng.run_to(ts)
-        if not bought:
-            marks = eng.mark_prices(ts)
-            if all(s in marks for s in symbols):
-                # each side sized from the PRE-fill cash with its own half
-                # budget AND the sizing buffer — the two orders fill at the
-                # same next stamp, so the second must never starve (R2 x2 bug)
-                cost = eng.cost
-                cash = eng.account.cash_available
-                for symbol in symbols:
-                    price = marks[symbol]
-                    side_budget = (cash * SIZING_BUFFER
-                                   / Decimal(len(symbols))).quantize(
-                                       Decimal("0.01"))
-                    qty = max_affordable_qty(side_budget, price, cost)
-                    if qty > 0:
-                        eng.submit(decision_at=ts, symbol=symbol,
-                                   side="buy", qty=Decimal(qty))
-                bought = True
-        else:
-            record.stamp(ts)
+        for event in eng.events[cursor:]:
+            if event.symbol == symbol and event.kind == "CANCEL" and target:
+                residual = event.qty if event.detail == "volume_cap_residual" else None
+            if event.symbol == symbol and event.kind == "FILL":
+                residual = None
+        cursor = len(eng.events)
+        closes = [b.close for b in eng.available_closes(symbol, ts)]
+        if len(closes) >= warmup:
+            target = signal(closes)
+            held = eng.account.positions.get(symbol, Decimal("0"))
+            if not target:
+                residual = None
+            if not eng.has_pending(symbol):
+                if not target and held > 0:
+                    eng.submit(decision_at=ts, symbol=symbol, side="sell", qty=held)
+                elif target and (not held or residual):
+                    price = eng.mark_prices(ts).get(symbol)
+                    if eng.account.cash_unsettled:
+                        waits += 1
+                    elif price is not None and not submit_research_buy(
+                            eng, ts, symbol, price, eng.unreserved_cash,
+                            remaining=residual):
+                        below_minimum += 1
+        record.stamp(ts)
     eng.run_to_end()
-    record.stamp(eng.timeline[-1])
-    return {"bought": bought}
+    return {**execution_stats(eng), "settlement_waits": waits,
+            "below_minimum": below_minimum, "target_at_end": target,
+            "held_at_end": eng.account.positions.get(symbol, 0) > 0}
+
+
+def run_return_rule(eng: BacktestEngine, *, symbol: str, record: CurveRecorder,
+                    warmup: int, should_hold: Callable[[Sequence[float]], bool],
+                    ) -> dict[str, object]:
+    """The same execution policy for registered factors and compiled rules."""
+    def signal(closes: Sequence[Decimal]) -> bool:
+        prices = list(map(float, closes))
+        return should_hold([b / a - 1.0 for a, b in zip(prices, prices[1:])])
+
+    return run_binary_target(eng, symbol=symbol, record=record, warmup=warmup,
+                             signal=signal)
+
+
+def execution_stats(eng: BacktestEngine) -> dict[str, int]:
+    """Count residual cancellations separately from outright rejections."""
+    return {"decisions": sum(e.kind == "DECISION" for e in eng.events),
+            "fills": sum(e.kind == "FILL" for e in eng.events),
+            "rejects": sum(e.kind == "REJECT" for e in eng.events),
+            "unfilled": sum(e.kind == "UNFILLED" for e in eng.events),
+            "cash_resizes": sum(e.detail == "cash_limit_residual" for e in eng.events),
+            "volume_residuals": sum(e.detail == "volume_cap_residual" for e in eng.events),
+            "end_cancels": sum(e.detail == "end_of_data" for e in eng.events)}
 
 
 def run_ma_cross_full(eng: BacktestEngine, *, symbol: str,
                       short_n: int, long_n: int,
                       record: CurveRecorder) -> dict[str, object]:
-    """B2: full-notional MA-cross on ``symbol`` — same decision rule as
-    arms._run_ma_cross (one declared rule), unified all-in sizing, curve
-    recorded contemporaneously inside the stepwise walk."""
-    decided_above: bool | None = None
-    for ts in eng.timeline:
-        eng.run_to(ts)
-        closes = [b.close for b in eng.available_closes(symbol, ts)]
-        if len(closes) < long_n:
-            record.stamp(ts)
-            continue
-        ma_long = sum(closes[-long_n:], Decimal("0")) / long_n
-        ma_short = sum(closes[-short_n:], Decimal("0")) / short_n
-        above = ma_short > ma_long
-        held = eng.account.positions.get(symbol, Decimal("0")) > 0
-        entry = decided_above is None or above != decided_above
-        if entry and above and not held:
-            marks = eng.mark_prices(ts)
-            price = marks.get(symbol)
-            if price is not None:
-                qty = max_affordable_qty(eng.account.cash_available,
-                                         price, eng.cost)
-                if qty > 0:
-                    eng.submit(decision_at=ts, symbol=symbol,
-                               side="buy", qty=Decimal(qty))
-        elif entry and not above and held:
-            held_qty = eng.account.positions.get(symbol, Decimal("0"))
-            if held_qty > 0:
-                eng.submit(decision_at=ts, symbol=symbol,
-                           side="sell", qty=held_qty)
-        decided_above = above
-        record.stamp(ts)
-    eng.run_to_end()
-    record.stamp(eng.timeline[-1])
-    return {"decided_above_final": decided_above}
+    def above(closes: Sequence[Decimal]) -> bool:
+        return (sum(closes[-short_n:]) / short_n >
+                sum(closes[-long_n:]) / long_n)
+
+    result = run_binary_target(eng, symbol=symbol, record=record,
+                               warmup=long_n, signal=above)
+    return {**result, "decided_above_final": result["target_at_end"]}
 
 
 def curve_metrics(curve: Sequence[tuple[dt.datetime, Decimal, Decimal,
@@ -338,13 +373,14 @@ def stressed_cost(base: CostModel, factor: int) -> CostModel:
 SAT_VOL_THRESHOLD = 0.25
 
 
-def _spy_trailing_vol(spy_closes: Sequence[tuple[dt.datetime, Decimal]],
-                      d: dt.date, window: int) -> float | None:
-    by_date = {ts.date(): c for ts, c in spy_closes}
-    dates = [x for x in sorted(by_date) if x <= d]
-    if len(dates) < window + 1:
+def _spy_trailing_vol(eng: BacktestEngine, ts: dt.datetime, window: int,
+                      symbol: str = "SPY") -> float | None:
+    # The caller may have supplied all historical closes. Only the engine
+    # knows which bars are information-available at this instant.
+    visible = eng.available_closes(symbol, ts)
+    if len(visible) < window + 1:
         return None
-    window_closes = [float(by_date[x]) for x in dates[-(window + 1):]]
+    window_closes = [float(b.close) for b in visible[-(window + 1):]]
     rets = [math.log(b / a) for a, b in zip(window_closes, window_closes[1:])]
     mean = sum(rets) / len(rets)
     var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
@@ -356,26 +392,20 @@ def run_weighted_buy_hold(eng: BacktestEngine, *,
                           record: CurveRecorder) -> dict[str, object]:
     """Generalized B1: all-in at the first jointly markable stamp with
     fixed per-symbol weights (50/50, 60/40, 70/30 core sleeves)."""
-    bought = False
+    if (not weights or any(w < 0 for w in weights.values())
+            or not 0 < sum(weights.values()) <= 1):
+        raise ValueError("invalid sleeve weights")
+    budgets = {s: eng.unreserved_cash * w for s, w in weights.items() if w}
     for ts in eng.timeline:
         eng.run_to(ts)
-        if not bought:
-            marks = eng.mark_prices(ts)
-            if all(s in marks for s in weights):
-                cash = eng.account.cash_available
-                for symbol, weight in sorted(weights.items()):
-                    side = (cash * weight * SIZING_BUFFER).quantize(
-                        Decimal("0.01"))
-                    qty = max_affordable_qty(side, marks[symbol], eng.cost)
-                    if qty > 0:
-                        eng.submit(decision_at=ts, symbol=symbol,
-                                   side="buy", qty=Decimal(qty))
-                bought = True
-        else:
-            record.stamp(ts)
+        marks = eng.mark_prices(ts)
+        if budgets.keys() <= marks.keys():
+            for symbol, amount in sorted(budgets.items()):
+                if not eng.account.positions.get(symbol):
+                    submit_research_buy(eng, ts, symbol, marks[symbol], amount)
+        record.stamp(ts)
     eng.run_to_end()
-    record.stamp(eng.timeline[-1])
-    return {"bought": bought}
+    return {"bought": all(eng.account.positions.get(s) for s in budgets)}
 
 
 def run_core_satellite(eng: BacktestEngine, *,
@@ -383,87 +413,52 @@ def run_core_satellite(eng: BacktestEngine, *,
                        core_fraction: Decimal,
                        satellite_symbol: str,
                        record: CurveRecorder,
-                       spy_closes: Sequence[tuple[dt.datetime, Decimal]],
+                       spy_closes: Sequence[tuple[dt.datetime, Decimal]] | None = None,
+                       vol_symbol: str = "SPY",
                        vol_threshold: float = SAT_VOL_THRESHOLD,
                        vol_window: int = 20) -> dict[str, object]:
     """Core sleeve = weighted buy&hold of core_fraction; satellite sleeve
     = the remainder in ``satellite_symbol``, held while trailing 20d SPY
     vol is at/below the FIXED causal threshold, else cash (T+2
     settlement respected via cash_available). One declared rule, one
-    run — the R3 core-satellite candidate."""
-    bought_core = False
-    core_spy_baseline: Decimal | None = None
-    satellite_qty = Decimal("0")       # CONFIRMED satellite shares only
-    satellite_entry_pending = False    # buy submitted, fill not yet confirmed
-    satellite_exit_pending = False     # sell submitted, fill not yet confirmed
+    run — the R3 core-satellite candidate. spy_closes remains accepted
+    for compatibility. Prices are read through the PIT accessor."""
+    if not 0 <= core_fraction <= 1 or any(w < 0 for w in core_weights.values()) \
+            or sum(core_weights.values()) > 1:
+        raise ValueError("invalid core weights")
+    budgets = {s: eng.unreserved_cash * core_fraction * w
+               for s, w in core_weights.items() if w and core_fraction}
+    baseline = None
+    satellite_qty = Decimal("0")
     for ts in eng.timeline:
         eng.run_to(ts)
-        pos_spy = eng.account.positions.get(satellite_symbol, Decimal("0"))
-        if not bought_core:
-            marks = eng.mark_prices(ts)
-            if all(s in marks for s in core_weights):
-                cash = eng.account.cash_available
-                for symbol, weight in sorted(core_weights.items()):
-                    side = (cash * core_fraction * weight * SIZING_BUFFER) \
-                        .quantize(Decimal("0.01"))
-                    qty = max_affordable_qty(side, marks[symbol], eng.cost)
-                    if qty > 0:
-                        eng.submit(decision_at=ts, symbol=symbol,
-                                   side="buy", qty=Decimal(qty))
-                bought_core = True
-        else:
-            # R4 T1.1 fix: the satellite lot is ISOLATED from the core by
-            # tracking the CONFIRMED position delta over the core baseline.
-            # The core baseline is captured once the core fills are
-            # observable (position first nonzero); the satellite lot exists
-            # only as the confirmed delta above it — rejections confirm
-            # nothing (retry while the condition holds), partial fills
-            # confirm partially, and the exit sells ONLY the confirmed
-            # satellite shares, never the account-level symbol position.
-            if core_spy_baseline is None and pos_spy > 0:
-                core_spy_baseline = pos_spy
-            if core_spy_baseline is not None:
-                confirmed = pos_spy - core_spy_baseline
-                if confirmed <= 0:
-                    confirmed = Decimal("0")
-                vol = _spy_trailing_vol(spy_closes, ts.date(), vol_window)
-                marks = eng.mark_prices(ts)
-                price = marks.get(satellite_symbol)
-                if satellite_exit_pending and confirmed <= 0:
-                    satellite_exit_pending = False   # exit fill confirmed
-                    satellite_qty = Decimal("0")
-                if satellite_entry_pending and confirmed > 0:
-                    satellite_qty = confirmed        # entry fill confirmed
-                    satellite_entry_pending = False
-                if satellite_qty == 0 and not satellite_entry_pending \
-                        and not satellite_exit_pending:
-                    # flat: (re-)enter while trailing vol is calm
-                    if vol is not None and vol <= vol_threshold \
-                            and price is not None:
-                        equity = eng.account.equity(marks)
-                        sleeve = equity * (Decimal("1") - core_fraction) \
-                            * SIZING_BUFFER
-                        qty = max_affordable_qty(
-                            min(eng.account.cash_available,
-                                sleeve).quantize(Decimal("0.01")),
-                            price, eng.cost)
-                        if qty > 0:
-                            eng.submit(decision_at=ts,
-                                       symbol=satellite_symbol,
-                                       side="buy", qty=Decimal(qty))
-                            satellite_entry_pending = True
-                elif satellite_qty > 0 and not satellite_exit_pending:
-                    # invested: exit while trailing vol is stressed —
-                    # sell ONLY the confirmed satellite shares
-                    if vol is not None and vol > vol_threshold:
-                        eng.submit(decision_at=ts,
-                                   symbol=satellite_symbol,
-                                   side="sell", qty=satellite_qty)
-                        satellite_exit_pending = True
-            record.stamp(ts)
+        marks = eng.mark_prices(ts)
+        positions = eng.account.positions
+        pos = positions.get(satellite_symbol, Decimal("0"))
+        if baseline is None and budgets.keys() <= marks.keys():
+            # Start the satellite only after all core purchases are confirmed.
+            if all(positions.get(s) for s in budgets):
+                baseline = pos
+            else:
+                for s, amount in sorted(budgets.items()):
+                    if not positions.get(s):
+                        submit_research_buy(eng, ts, s, marks[s], amount)
+        if baseline is not None:
+            satellite_qty = max(Decimal("0"), pos - baseline)
+            vol = _spy_trailing_vol(eng, ts, vol_window, vol_symbol)
+            if vol is not None and not eng.has_pending(satellite_symbol):
+                if vol > vol_threshold and satellite_qty:
+                    eng.submit(decision_at=ts, symbol=satellite_symbol,
+                               side="sell", qty=satellite_qty)
+                elif vol <= vol_threshold and not satellite_qty and \
+                        satellite_symbol in marks and not eng.account.cash_unsettled:
+                    sleeve = eng.account.equity(marks) * (1 - core_fraction)
+                    submit_research_buy(
+                        eng, ts, satellite_symbol, marks[satellite_symbol], sleeve)
+        record.stamp(ts)
     eng.run_to_end()
-    record.stamp(eng.timeline[-1])
-    return {"satellite_open_at_end": satellite_qty > 0,
+    return {"core_bought": baseline is not None,
+            "satellite_open_at_end": satellite_qty > 0,
             "satellite_confirmed_qty_at_end": str(satellite_qty)}
 
 
@@ -473,33 +468,9 @@ def run_long_trend(eng: BacktestEngine, *, symbol: str, ma_n: int = 200,
     """Long-term trend candidate: full-notional in ``symbol`` while its
     close > MA(ma_n), else cash; trades only on state changes (low
     turnover by construction)."""
-    held = False
-    for ts in eng.timeline:
-        eng.run_to(ts)
-        closes = [b.close for b in eng.available_closes(symbol, ts)]
-        if len(closes) < ma_n:
-            record.stamp(ts)
-            continue
-        ma = sum(closes[-ma_n:], Decimal("0")) / ma_n
-        above = closes[-1] > ma
-        marks = eng.mark_prices(ts)
-        price = marks.get(symbol)
-        held_qty = eng.account.positions.get(symbol, Decimal("0"))
-        if above and not held and price is not None:
-            qty = max_affordable_qty(eng.account.cash_available, price,
-                                     eng.cost)
-            if qty > 0:
-                eng.submit(decision_at=ts, symbol=symbol, side="buy",
-                           qty=Decimal(qty))
-                held = True
-        elif not above and held and held_qty > 0:
-            eng.submit(decision_at=ts, symbol=symbol, side="sell",
-                       qty=held_qty)
-            held = False
-        record.stamp(ts)
-    eng.run_to_end()
-    record.stamp(eng.timeline[-1])
-    return {"held_at_end": held}
+    return run_binary_target(
+        eng, symbol=symbol, record=record, warmup=ma_n,
+        signal=lambda closes: closes[-1] > sum(closes[-ma_n:]) / ma_n)
 
 
 def run_vol_target(eng: BacktestEngine, *, symbol: str,
@@ -510,33 +481,28 @@ def run_vol_target(eng: BacktestEngine, *, symbol: str,
                    ) -> dict[str, object]:
     """Volatility-target candidate: exposure = min(1, target/vol20);
     rebalanced only when |target - current| exceeds the gap (low
-    turnover); current exposure read from the account truth."""
+    turnover). spy_closes remains accepted for compatibility. Prices are
+    read through the PIT accessor and exposure from the account."""
     last_weight = Decimal("0")
     last_rebalance: dt.date | None = None
     for ts in eng.timeline:
         eng.run_to(ts)
-        vol = _spy_trailing_vol(spy_closes, ts.date(), vol_window)
+        vol = _spy_trailing_vol(eng, ts, vol_window)
         marks = eng.mark_prices(ts)
         price = marks.get(symbol)
         if vol is None or price is None:
             record.stamp(ts)
             continue
-        target = Decimal(str(min(1.0, target_vol / vol)))
+        target = Decimal(str(min(1.0, target_vol / vol if vol > 0 else 1.0)))
         held_qty = eng.account.positions.get(symbol, Decimal("0"))
         equity = eng.account.equity(marks)
         current = (held_qty * price / equity) if equity > 0 else Decimal("0")
         week_passed = (last_rebalance is None
                        or (ts.date() - last_rebalance).days >= 5)
-        if week_passed and abs(target - current) >= rebalance_gap:
+        if (week_passed and abs(target - current) >= rebalance_gap
+                and not eng.has_pending(symbol)):
             if target > current:
-                add_notional = (target - current) * equity * SIZING_BUFFER
-                qty = max_affordable_qty(
-                    min(eng.account.cash_available,
-                        add_notional).quantize(Decimal("0.01")),
-                    price, eng.cost)
-                if qty > 0:
-                    eng.submit(decision_at=ts, symbol=symbol, side="buy",
-                               qty=Decimal(qty))
+                submit_research_buy(eng, ts, symbol, price, (target - current) * equity)
             elif held_qty > 0:
                 sell_qty = ((current - target) * equity / price) \
                     .quantize(Decimal("1"), rounding=ROUND_DOWN)
@@ -547,5 +513,4 @@ def run_vol_target(eng: BacktestEngine, *, symbol: str,
             last_rebalance = ts.date()
         record.stamp(ts)
     eng.run_to_end()
-    record.stamp(eng.timeline[-1])
     return {"last_target_weight": str(last_weight)}

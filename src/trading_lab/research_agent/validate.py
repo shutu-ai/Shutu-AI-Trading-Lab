@@ -44,7 +44,7 @@ from trading_lab.business.basis_contract import (
 from trading_lab.business.research import (
     CurveRecorder,
     curve_metrics,
-    max_affordable_qty,
+    run_return_rule,
     run_buy_hold,
     stressed_cost,
 )
@@ -144,49 +144,12 @@ FACTOR_RULES: Mapping[str, FactorRule] = {
 
 def run_factor_rule(eng: BacktestEngine, *, symbol: str, factor_name: str,
                     record: CurveRecorder) -> dict[str, object]:
-    """Candidate arm: factor-driven all-in/cash switch on ``symbol``.
-
-    同 ``run_ma_cross_full`` 的状态机形状（B2 模式）：决策状态
-    （decided_hold）只在翻转时下单—— Pit 收盘经 ``available_closes``
-    读取（决策只用已可用收盘，成交在下一 stamp 开盘）；仓位规模用
-    ``max_affordable_qty``（同一 SIZING_BUFFER/成本口径）。曲线在逐
-    stamp 步进中同步记录（先记录后归档）。"""
+    """Apply a registered factor through the shared cash and fill policy."""
     rule = FACTOR_RULES[factor_name]
     fn = FACTOR_LIBRARY[factor_name].fn
-    decided_hold: bool | None = None
-    decisions = 0
-    for ts in eng.timeline:
-        eng.run_to(ts)
-        closes = [float(b.close) for b in eng.available_closes(symbol, ts)]
-        if len(closes) < rule.warmup_closes:
-            record.stamp(ts)
-            continue
-        returns = [b / a - 1.0 for a, b in zip(closes, closes[1:])]
-        target = rule.should_hold(fn(returns))
-        held = eng.account.positions.get(symbol, Decimal("0")) > 0
-        entry = decided_hold is None or target != decided_hold
-        marks = eng.mark_prices(ts)
-        price = marks.get(symbol)
-        if entry and target and not held and price is not None:
-            qty = max_affordable_qty(eng.account.cash_available, price,
-                                     eng.cost)
-            if qty > 0:
-                eng.submit(decision_at=ts, symbol=symbol, side="buy",
-                           qty=Decimal(qty))
-                decisions += 1
-        elif entry and not target and held:
-            held_qty = eng.account.positions.get(symbol, Decimal("0"))
-            if held_qty > 0:
-                eng.submit(decision_at=ts, symbol=symbol, side="sell",
-                           qty=held_qty)
-                decisions += 1
-        decided_hold = target
-        record.stamp(ts)
-    eng.run_to_end()
-    record.stamp(eng.timeline[-1])
-    rejects = sum(1 for e in eng.events if e.kind == "REJECT")
-    return {"decisions": decisions, "rejects": rejects,
-            "held_at_end": decided_hold is True}
+    return run_return_rule(eng, symbol=symbol, record=record,
+                           warmup=rule.warmup_closes,
+                           should_hold=lambda returns: rule.should_hold(fn(returns)))
 
 
 # ---------------------------------------------------------------------------
@@ -435,6 +398,11 @@ def run_hypothesis_experiment(
                     "不参与任何判定，不得改称未见数据",
             "candidate": fw_candidate,
             BASELINE_LABEL: fw_baseline,
+            "same_symbol_buy_hold": {
+                f"x{level}": _run_baseline_full_window(
+                    window_bars, (spec.symbol,), level_costs[level], ds_hash,
+                    code_sha, initial_cash)
+                for level in stress_factors},
         },
         baseline_b1_full_window=fw_baseline,
         evidence_path=str(Path(output_dir) / "evidence"
@@ -470,10 +438,10 @@ def _run_candidate_full_window(spec: HypothesisSpec,
                                initial_cash: Decimal) -> Mapping[str, object]:
     eng = _engine_for(window_bars, cost, ds_hash, code_sha, initial_cash)
     rec = CurveRecorder(eng)
-    run_factor_rule(eng, symbol=spec.symbol,
-                    factor_name=spec.factor_name, record=rec)
-    return curve_metrics(rec.stamps, initial_cash=initial_cash, eng=eng,
-                         sessions=len(rec.stamps))
+    stats = run_factor_rule(eng, symbol=spec.symbol,
+                            factor_name=spec.factor_name, record=rec)
+    return {**curve_metrics(rec.stamps, initial_cash=initial_cash, eng=eng),
+            "execution": stats}
 
 
 def _run_baseline_full_window(window_bars: Mapping[str, Sequence],

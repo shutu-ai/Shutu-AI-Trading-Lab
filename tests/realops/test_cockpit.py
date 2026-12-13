@@ -1281,6 +1281,22 @@ def _assert_no_fabrication(src: dict, html: str) -> None:
         for tok in re.findall(r"\d+(?:\.\d+)?", str(value)):
             derived.add(tok)
 
+    # Verify the derived on-time chip separately against raw run modes.
+    # Never allow its decimal as a blanket exception elsewhere on the page.
+    files = src.get("production_evidence_files") or []
+    if files:
+        modes = []
+        for path in files:
+            row, status = mod.read_json(Path(path))
+            if status == "OK" and isinstance(row, dict):
+                modes.append(row.get("run_mode"))
+        normal = modes.count("NORMAL")
+        processed = normal + modes.count("CATCHUP")
+        expected = f"{round(normal / processed * 100, 1)}%" if processed else "INCONCLUSIVE"
+        rates = re.findall(r"按时率\s+(\d+(?:\.\d+)?%|INCONCLUSIVE)", visible)
+        assert rates == [expected], "on-time rate disagrees with run evidence"
+        visible = visible.replace(f"按时率 {expected}", "按时率", 1)
+
     # budget ledger sums / remaining (declared derivations)
     budget = src.get("budget_sqlite")
     if budget is not None and Path(budget).exists():
@@ -1413,6 +1429,23 @@ def test_no_fabricated_metric_values_fixtures(tmp_path):
     src = base_sources(tmp_path)
     html = mod.generate_html(sources=src, generated_at="2026-11-30T00:00:00Z")
     _assert_no_fabrication(src, html)
+
+
+def test_on_time_rate_must_match_raw_modes_even_for_known_numbers(tmp_path):
+    make_full_fixture_tree(tmp_path)
+    src = base_sources(tmp_path)
+    files = []
+    for i, mode in enumerate(["NORMAL"] + ["CATCHUP"] * 5 + ["NO_OP"]):
+        path = tmp_path / f"acceptance_evidence_{i}.json"
+        path.write_text(json.dumps({"run_mode": mode, "status": "COMPLETED"}),
+                        encoding="utf-8")
+        files.append(path)
+    src["production_evidence_files"] = files
+    html = mod.generate_html(sources=src, generated_at="2026-11-30T00:00:00Z")
+    assert "按时率 16.7%" in html
+    _assert_no_fabrication(src, html)
+    with pytest.raises(AssertionError, match="on-time rate"):
+        _assert_no_fabrication(src, html.replace("按时率 16.7%", "按时率 1%"))
 
 
 @pytest.mark.skipif(not SHUTU_REAL, reason="live C:\\shutu artifacts not present")

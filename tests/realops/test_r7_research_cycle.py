@@ -342,8 +342,7 @@ class TestFactorRuleArm:
 
     def test_insufficient_warmup_no_trades_but_curve_recorded(self):
         """预热不足（< 因子窗口+1 收盘）→ 不交易、不猜；曲线仍逐段记录。
-        （ stamps 数 = 10 个 session + 末尾复记 1 次——研究驱动器同款
-        模式，curve_metrics 以相邻对取差，复记不产生虚假收益。）"""
+        每个交易日只记录一次收盘估值。"""
         closes = [f"{100 + i:.2f}" for i in range(10)]      # < 21 收盘
         eng = _engine({"SPY": _series("SPY", closes)})
         rec = CurveRecorder(eng)
@@ -351,7 +350,7 @@ class TestFactorRuleArm:
                                  factor_name="momentum_20d", record=rec)
         assert result["decisions"] == 0
         assert eng.account.positions.get("SPY", Decimal("0")) == 0
-        assert len({s[0] for s in rec.stamps}) == 10   # 每个 session 有同步曲线
+        assert len(rec.stamps) == len({s[0] for s in rec.stamps}) == 10
 
     def test_arm_is_deterministic(self):
         closes = [f"{100 * (1.003 ** i):.4f}" for i in range(28)]

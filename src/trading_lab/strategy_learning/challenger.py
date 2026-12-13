@@ -87,7 +87,7 @@ HISTORY_CAP = 60
 #: the ONE legal comparison basis: both streams are BacktestEngine runs
 #: under DEFAULT_COST (+ DEFAULT_EXECUTION's T+2 settlement) — engine
 #: fees inside the daily returns, the same dataset/code contract
-BASIS_ENGINE = "engine_default_cost_v1"
+BASIS_ENGINE = "engine_default_cost_cash_v2"
 #: the DELETED legacy basis (a cost-free weighted-log rule stream) —
 #: kept as a named constant only so tests and disclosures can name what
 #: is no longer comparable; production never produces it again
