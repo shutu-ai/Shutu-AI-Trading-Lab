@@ -35,6 +35,7 @@ from typing import Callable, Mapping, Sequence
 from trading_lab.business.config import BusinessConfig
 from trading_lab.business.decision import demo_strategy_build_hashes
 from trading_lab.business.mockexec import (
+    MOCK_COMMISSION_PER_FILL,
     MOCK_INITIAL_CASH,
     MockExecutionStack,
 )
@@ -217,12 +218,15 @@ class ContinuousMockRunner:
         symbols = sorted(set(weights) | set(self._stack.ledger.positions))
         equity = self._stack.ledger.equity(self._marks)
         min_notional = min(MIN_ORDER_NOTIONAL, equity * Decimal("0.01"))
+        skipped: list[dict[str, str]] = []
         for symbol in symbols:
             # SIZING PRICE: the PIT decision mark ONLY. The future
             # next-open never sizes an order; without a legal decision
-            # price the leg records a NO_PRICE reason and no order.
+            # price the leg records a NO_DECISION_PRICE skip and no order.
             decision_price = marks.get(symbol)
             if decision_price is None or decision_price <= 0:
+                skipped.append(
+                    {"symbol": symbol, "reason": "NO_DECISION_PRICE"})
                 continue
             weight = weights.get(symbol, Decimal("0"))
             held_shares = self._stack.ledger.positions.get(
@@ -231,16 +235,37 @@ class ContinuousMockRunner:
             desired_notional = (weight * equity).quantize(Decimal("0.01"))
             delta = desired_notional - held_notional
             if abs(delta) < min_notional:
+                skipped.append({"symbol": symbol, "reason": "DUST_DELTA"})
                 continue
             side = "buy" if delta > 0 else "sell"
             # WHOLE SHARES, determined BEFORE submission at the decision
             # price (never at the future open)
             shares = (abs(delta) / decision_price).quantize(
                 Decimal("1"), rounding=ROUND_DOWN)
+            if shares <= 0:
+                skipped.append({"symbol": symbol, "reason": "DUST_DELTA"})
+                continue
             if side == "sell":
                 shares = min(shares, held_shares)
-            if shares <= 0:
-                continue
+            else:
+                # fee reserve + budget cap (same discipline as the
+                # research plane's cash_limit): a buy is sized against
+                # the cash that stays after THIS fill's commission, at
+                # decision-time information only. The RiskEngine's
+                # INSUFFICIENT_SETTLED_FUNDS remains the strict
+                # fixed-quantity rejection for anything still submitted.
+                buy_budget = (self._stack.ledger.cash
+                              - MOCK_COMMISSION_PER_FILL)
+                affordable = (
+                    (min(abs(delta), buy_budget) / decision_price).quantize(
+                        Decimal("1"), rounding=ROUND_DOWN)
+                    if buy_budget > 0 else Decimal("0"))
+                if affordable < 1:
+                    skipped.append(
+                        {"symbol": symbol,
+                         "reason": "INSUFFICIENT_CASH_FOR_BUY"})
+                    continue
+                shares = min(shares, affordable)
             # unified USD order contract: intent desired_change == risk
             # notional == OMS sealed quantity == broker order == fill
             # accumulation, all in USD; shares travel separately for
@@ -267,7 +292,7 @@ class ContinuousMockRunner:
                   else "RECORDED_REFUSAL" if refused else "NO_CHANGE")
         self.cycle_records.append(self._record(
             asof, decision, outcomes, action,
-            list(decision.no_trade_reasons)))
+            list(decision.no_trade_reasons), skipped))
         self.outcomes.extend(outcomes)
         return outcomes
 
@@ -284,7 +309,8 @@ class ContinuousMockRunner:
 
     def _record(self, asof: dt.datetime, decision: DecisionOutput,
                 outcomes: Sequence[ExecutionOutcome], action: str,
-                reasons: list[str]) -> dict[str, object]:
+                reasons: list[str],
+                skipped: Sequence[Mapping[str, str]] = ()) -> dict[str, object]:
         ledger = self._stack.ledger
         return {
             "asof_utc": asof.isoformat(),
@@ -292,6 +318,7 @@ class ContinuousMockRunner:
             "chosen": decision.chosen_strategy_id,
             "action": action,
             "reasons": reasons,
+            "skipped": [dict(s) for s in skipped],
             "outcomes": [
                 {"intent_id": o.intent_id, "state": o.outcome_state,
                  "risk_verdict": o.risk_verdict,

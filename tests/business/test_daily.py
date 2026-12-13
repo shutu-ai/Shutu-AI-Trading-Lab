@@ -321,7 +321,10 @@ class TestMissingMark:
 
 
 # ---------------------------------------------------------------------------
-# risk refusal (target weight 1.0 on a book with almost no settled cash)
+# risk refusal on a seeded over-cap book: the SELL above the order cap still
+# reaches the real RiskEngine and is REJECTED with reasons; the BUY that
+# cannot afford one share after the fee reserve is skipped BEFORE submission
+# (budget-capped sizing, 2026-12-13) — neither leg bypasses or retries.
 # ---------------------------------------------------------------------------
 
 
@@ -329,24 +332,8 @@ class TestRiskRefusal:
     def test_refusal_recorded_never_bypassed(self, tmp_path: Path,
                                              snapshot: Path) -> None:
         with workflow(tmp_path / "state", snapshot) as wf:
-            held = _run_cycles(wf, 1, 8)   # entry filled; book ~fully held
-            assert held[-1]["positions"], "book never entered"
-            asof = session_asof(9)
-            # 1) natural settled-funds refusal: the drained rebalance wants
-            #    the missing leg but settled cash is almost zero
-            natural = wf.apply_decision(
-                asof=asof, decision=_constructed_decision(
-                    {"QQQ": "1.0"}, asof))
-            natural_rejected = [o for b in natural.record["execution"]
-                                for o in b["outcomes"]
-                                if o["state"] == "REJECTED"]
-            assert natural_rejected, "natural settled-funds refusal missing"
-            assert any("INSUFFICIENT_SETTLED_FUNDS" in o["risk_reasons"]
-                       for o in natural_rejected)
-            # 2) forced refusal via an oversized target weight on an
-            #    over-cap book (ledger seeded directly, the same MOCK drill
-            #    as test_continuous.py): BOTH legs must be refused through
-            #    the real RiskEngine — no bypass, no partial send
+            # seeded over-cap book (the same MOCK drill as
+            # test_continuous.py): QQQ held far above the cap, cash dust
             wf.runner.ledger.positions["QQQ"] = Decimal("300")
             wf.runner.ledger.cash = Decimal("10.00")
             forced_asof = session_asof(11)
@@ -355,14 +342,20 @@ class TestRiskRefusal:
                     {"SPY": "1.0"}, forced_asof))
             assert forced.record["decision_status"] == "PENDING"
             executed = wf.run_daily_cycle(asof=session_asof(12))
+            # the unaffordable buy never became an order: recorded as a
+            # sizing-layer skip with its reason
+            step_rec = wf.runner.cycle_records[-1]
+            assert {"symbol": "SPY",
+                    "reason": "INSUFFICIENT_CASH_FOR_BUY"} \
+                in step_rec["skipped"]
         rec = executed.record
         assert rec["action"] == ACTION_REJECTED
         block = rec["execution"][0]
-        assert block["fills"] == 0 and block["refusals"] == 2
-        for outcome in block["outcomes"]:
-            assert outcome["state"] == "REJECTED"
-            assert any(r.startswith("ORDER_NOTIONAL_EXCEEDED")
-                       for r in outcome["risk_reasons"])
+        assert block["fills"] == 0 and block["refusals"] == 1
+        rejected = [o for o in block["outcomes"] if o["state"] == "REJECTED"]
+        assert len(rejected) == 1
+        assert any(r.startswith("ORDER_NOTIONAL_EXCEEDED")
+                   for r in rejected[0]["risk_reasons"])
         assert any(r.startswith("REJECTED:ORDER_NOTIONAL_EXCEEDED")
                    for r in rec["reasons"])
         assert rec["positions"].get("QQQ") == "300"   # refused order never
