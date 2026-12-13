@@ -6,6 +6,8 @@
 # （新 hypothesis id）；v1 家族 id 原样保留（不重做已归档研究）。
 # 机制权威：configs + 代码常量（本文件与 research_agent.hypothesis /
 # validate / factor_library 的预注册常量一致；漂移以先提交者为准）。
+# 漂移检测：tests/realops/test_prereg_yaml_pinning.py 将本文件与代码常量
+# 对账——任何一侧漂移即测试失败（2026-12-13 审查修复，不再静默）。
 
 study_id: r7-c-line-research-cycle
 prereg_version: r7-c-line-prereg-v2

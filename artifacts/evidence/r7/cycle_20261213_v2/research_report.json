@@ -1876,7 +1876,7 @@
     "promotion_note": "PASS（HIST-EXP）的下一站是影子账户前向观察（FWD-RUN），需另行授权——本轮无任何晋升"
   },
   "study_id": "r7-c-line-research-cycle",
-  "study_prereg": "r7-c-line-prereg-v1",
+  "study_prereg": "r7-c-line-prereg-v2",
   "trial_budget": {
     "cap_per_round": 12,
     "deferred": 0,

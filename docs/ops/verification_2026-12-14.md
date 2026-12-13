@@ -77,6 +77,11 @@ learning_blend           11203.70
 （`PENDING_NEXT_SESSION_OPEN` / `MISSING_MARK:*` / `SCORE_BELOW_MIN` /
 `INSUFFICIENT_CASH_FOR_BUY`（本分支后）等）。空白原因 = 核查不通过项。
 
+补充（2026-12-13 审查建议）：本分支 A3 部署后，被透支闸门挡下的买单会以
+ACKED 状态滞留于 FakeBroker（MOCK_ONLY 域内惰性、永不自动成交）。核查
+`exec/state` 或 OMS journal 中 ACKED 且无后续 fill 的订单数，记录其
+intent/coid 清单——数量单调增长即为异常信号，上报操作者。
+
 ## 5. 学习与自主研究的执行口径
 
 - `C:\shutu\state\learning\challenger.json`：12-14（或下一评估日）的

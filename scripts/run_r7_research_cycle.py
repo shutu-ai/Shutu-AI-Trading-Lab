@@ -154,9 +154,15 @@ def _build_report(*, specs, deferred_count, leftover, outcomes, window,
     open_combinations = [
         {"factor_name": s.factor_name, "symbol": s.symbol,
          "hypothesis_id": s.hypothesis_id} for s in leftover]
+    # 审查修复（2026-12-13）：prereg 标签来自本轮 specs 的真实值——
+    # 家族级 prereg（v1/v2 混合轮）不得被硬编码常量错标
+    prereg_labels = sorted({s.study_prereg for s in specs})
+    prereg_label = (prereg_labels[0] if len(prereg_labels) == 1
+                    else ("mixed:" + "+".join(prereg_labels))
+                    if prereg_labels else STUDY_PREREG)
     return {
         "study_id": STUDY_ID,
-        "study_prereg": STUDY_PREREG,
+        "study_prereg": prereg_label,
         "conclusion_label": CONCLUSION_LABEL,
         "honesty_note": "历史实验 ≠ 策略有效性（UNVERIFIED，直至前向窗口）"
                         "；登记簿 PASS ≠ 盈利证据",

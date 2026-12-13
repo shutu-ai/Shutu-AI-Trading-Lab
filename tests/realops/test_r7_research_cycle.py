@@ -773,6 +773,14 @@ class TestResearchCycleRunner:
             assert all("factor_name" in f and "reasons" in f
                        for f in nri["falsified"])
 
+    def test_cycle_report_prereg_label_matches_specs(self, tmp_path):
+        """审查修复（2026-12-13）：cycle 报告的 prereg 标签必须来自本轮
+        specs 的真实 prereg，而不是硬编码 v1 常量——v2 家族轮次的落盘
+        报告不得与其自身逐假设证据相互矛盾。"""
+        report, _, _ = self._run(
+            tmp_path, factors=("regime_gate_mom20_tau025",))
+        assert report["study_prereg"] == "r7-c-line-prereg-v2"
+
     def test_second_round_skips_registered_hypotheses(self, tmp_path):
         """闭环可重复运行：已登记组合（任何状态）不再重复试验。"""
         report1, registry_dir, _ = self._run(tmp_path)
