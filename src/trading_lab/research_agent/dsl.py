@@ -42,7 +42,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from trading_lab.backtest.engine import BacktestEngine, DEFAULT_COST
+from trading_lab.business.research_execution import ResearchEngine
+from trading_lab.backtest.engine import DEFAULT_COST
 from trading_lab.business.basis_contract import build_basis_contract
 from trading_lab.business.research import (
     CurveRecorder,
@@ -515,7 +516,7 @@ def compile_hypothesis(hyp: DslHypothesis) -> CompiledRule:
 # 驱动器（与 validate.run_factor_rule 同一状态机形状，B2 模式）
 # ---------------------------------------------------------------------------
 
-def run_dsl_rule(eng: BacktestEngine, *, symbol: str, rule: CompiledRule,
+def run_dsl_rule(eng: ResearchEngine, *, symbol: str, rule: CompiledRule,
                  record: CurveRecorder) -> dict[str, object]:
     """Only the signal differs from a registered factor."""
     return run_return_rule(eng, symbol=symbol, record=record,

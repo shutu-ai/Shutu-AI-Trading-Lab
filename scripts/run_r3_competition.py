@@ -20,7 +20,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from trading_lab.backtest.engine import BacktestEngine, DEFAULT_COST  # noqa: E402
+from trading_lab.business.research_execution import ResearchEngine  # noqa: E402
+from trading_lab.backtest.engine import DEFAULT_COST  # noqa: E402
 from trading_lab.business.research import (  # noqa: E402
     CurveRecorder, curve_metrics, regime_buckets, run_buy_hold,
     run_core_satellite, run_long_trend, run_vol_target,
@@ -40,7 +41,7 @@ def bars_between(bars, start, end):
 
 def _mk(bars, cost, ds_hash="r4-basis", code_sha="r4-basis",
         initial: Decimal | None = None):
-    eng = BacktestEngine(bars=bars, initial_cash=initial or INITIAL,
+    eng = ResearchEngine(bars=bars, initial_cash=initial or INITIAL,
                          seed=0, dataset_hash=ds_hash, code_hash=code_sha)
     eng.cost = cost
     return eng

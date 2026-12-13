@@ -26,9 +26,9 @@ for _p in (REPO_ROOT / "src", REPO_ROOT / "tests", REPO_ROOT,
     if _sp not in sys.path:
         sys.path.insert(0, _sp)
 
+from trading_lab.business.research_execution import ResearchEngine  # noqa: E402
 from trading_lab.backtest.engine import (  # noqa: E402
     DEFAULT_COST,
-    BacktestEngine,
 )
 from trading_lab.business.research import CurveRecorder  # noqa: E402
 from trading_lab.business.series import QUALITY_PIT_ASSUMED_NEXT_OPEN  # noqa: E402
@@ -90,7 +90,7 @@ TODAY = dt.date(2026, 12, 1)
 
 # ---------------------------------------------------------------------------
 # 1. the ENGINE-based incumbent: the fixed 70/30 core-satellite rule
-#    driven through the same BacktestEngine + DEFAULT_COST (fees in)
+#    driven through the same ResearchEngine + DEFAULT_COST (fees in)
 # ---------------------------------------------------------------------------
 
 N_SESSIONS = 260
@@ -136,8 +136,8 @@ def _bars(spy_closer=_spy_close, qqq_closer=_qqq_close,
 
 
 def _run_incumbent(bars: dict[str, list[MarketBar]]) -> tuple[
-        list[tuple[dt.date, float]], BacktestEngine, CurveRecorder]:
-    eng = BacktestEngine(bars=bars, initial_cash=Decimal("100000"),
+        list[tuple[dt.date, float]], ResearchEngine, CurveRecorder]:
+    eng = ResearchEngine(bars=bars, initial_cash=Decimal("100000"),
                          seed=0, dataset_hash="test", code_hash="test")
     eng.cost = DEFAULT_COST
     rec = CurveRecorder(eng)

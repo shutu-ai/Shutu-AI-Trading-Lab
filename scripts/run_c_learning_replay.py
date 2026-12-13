@@ -19,7 +19,8 @@ if str(REPO_ROOT / "src") not in sys.path:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from trading_lab.backtest.engine import BacktestEngine, DEFAULT_COST  # noqa: E402
+from trading_lab.business.research_execution import ResearchEngine  # noqa: E402
+from trading_lab.backtest.engine import DEFAULT_COST  # noqa: E402
 from trading_lab.business.basis_contract import build_basis_contract  # noqa: E402
 from trading_lab.business.research import (  # noqa: E402
     CurveRecorder, run_buy_hold, run_long_trend, run_vol_target,
@@ -68,7 +69,7 @@ def main(argv=None) -> int:
             ("vol_target_10",
              lambda eng, rec: run_vol_target(
                  eng, symbol="SPY", record=rec, spy_closes=spy_closes))):
-        eng = BacktestEngine(bars=bars, initial_cash=Decimal("100000"),
+        eng = ResearchEngine(bars=bars, initial_cash=Decimal("100000"),
                              seed=0, dataset_hash=contract["dataset_hash"],
                              code_hash=contract["code_sha"])
         eng.cost = DEFAULT_COST

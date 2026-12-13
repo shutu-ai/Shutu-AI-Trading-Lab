@@ -39,7 +39,8 @@ for _p in (REPO_ROOT / "src", REPO_ROOT / "tests", REPO_ROOT,
     if _sp not in sys.path:
         sys.path.insert(0, _sp)
 
-from trading_lab.backtest.engine import BacktestEngine, DEFAULT_COST  # noqa: E402
+from trading_lab.business.research_execution import ResearchEngine  # noqa: E402
+from trading_lab.backtest.engine import DEFAULT_COST  # noqa: E402
 from trading_lab.business.research import CurveRecorder  # noqa: E402
 from trading_lab.contracts import AdjustmentKind, MarketBar  # noqa: E402
 from trading_lab.research_agent.experiment_registry import (  # noqa: E402
@@ -109,8 +110,8 @@ def _series(symbol: str, closes: list[str]) -> list[MarketBar]:
     return [_bar(symbol, i, close=c) for i, c in enumerate(closes)]
 
 
-def _engine(bars, initial: Decimal = Decimal("100000")) -> BacktestEngine:
-    return BacktestEngine(bars=bars, initial_cash=initial, seed=0,
+def _engine(bars, initial: Decimal = Decimal("100000")) -> ResearchEngine:
+    return ResearchEngine(bars=bars, initial_cash=initial, seed=0,
                           dataset_hash="synthetic-test-ds",
                           code_hash="synthetic-test-code")
 

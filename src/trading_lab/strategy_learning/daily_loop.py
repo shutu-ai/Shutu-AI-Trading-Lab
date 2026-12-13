@@ -52,7 +52,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Mapping
 
-from trading_lab.backtest.engine import BacktestEngine, DEFAULT_COST
+from trading_lab.business.research_execution import ResearchEngine
+from trading_lab.backtest.engine import DEFAULT_COST
 from trading_lab.business.basis_contract import build_basis_contract
 from trading_lab.business.research import (
     CurveRecorder,
@@ -255,7 +256,7 @@ def strategy_daily_returns(
 
     streams: dict[str, list[tuple[dt.date, float]]] = {}
     for name, driver in drivers:
-        eng = BacktestEngine(bars=bars, initial_cash=Decimal("100000"),
+        eng = ResearchEngine(bars=bars, initial_cash=Decimal("100000"),
                              seed=0, dataset_hash=contract["dataset_hash"],
                              code_hash=contract["code_sha"])
         eng.cost = DEFAULT_COST

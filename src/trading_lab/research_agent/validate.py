@@ -36,7 +36,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from trading_lab.backtest.engine import BacktestEngine, DEFAULT_COST
+from trading_lab.business.research_execution import ResearchEngine
+from trading_lab.backtest.engine import DEFAULT_COST
 from trading_lab.business.basis_contract import (
     assert_equal_basis,
     build_basis_contract,
@@ -142,7 +143,7 @@ FACTOR_RULES: Mapping[str, FactorRule] = {
 }
 
 
-def run_factor_rule(eng: BacktestEngine, *, symbol: str, factor_name: str,
+def run_factor_rule(eng: ResearchEngine, *, symbol: str, factor_name: str,
                     record: CurveRecorder) -> dict[str, object]:
     """Apply a registered factor through the shared cash and fill policy."""
     rule = FACTOR_RULES[factor_name]
@@ -269,15 +270,15 @@ def _bars_between(bars: Mapping[str, Sequence],
 
 
 def _engine_for(bars: Mapping[str, Sequence], cost, ds_hash: str,
-                code_sha: str, initial_cash: Decimal) -> BacktestEngine:
-    eng = BacktestEngine(bars=bars, initial_cash=initial_cash, seed=0,
+                code_sha: str, initial_cash: Decimal) -> ResearchEngine:
+    eng = ResearchEngine(bars=bars, initial_cash=initial_cash, seed=0,
                          dataset_hash=ds_hash, code_hash=code_sha)
     eng.cost = cost
     return eng
 
 
 def _score_segment(label: str, start: dt.date, end: dt.date, arm: str,
-                   stamps, eng: BacktestEngine, initial_cash: Decimal,
+                   stamps, eng: ResearchEngine, initial_cash: Decimal,
                    ) -> SegmentScore:
     """Segment scoring (R3 method): period-start base, segment-scoped
     fees/turnover/DD, contiguous within-segment log returns only."""

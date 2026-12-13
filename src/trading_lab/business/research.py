@@ -30,7 +30,8 @@ import math
 from decimal import Decimal, ROUND_DOWN
 from typing import Callable, Mapping, Sequence
 
-from trading_lab.backtest.engine import BacktestEngine, CostModel, DEFAULT_COST
+from trading_lab.business.research_execution import ResearchEngine
+from trading_lab.backtest.engine import CostModel, DEFAULT_COST
 from trading_lab.backtest.arms import MA_GRID
 
 __all__ = [
@@ -58,7 +59,7 @@ class CurveRecorder:
     fees so SEGMENT metrics (R3 A2: fees/turnover/DD scoped to the
     scored window) are exact deltas, never whole-run values."""
 
-    def __init__(self, eng: BacktestEngine) -> None:
+    def __init__(self, eng: ResearchEngine) -> None:
         self._eng = eng
         self._stamps: list[tuple[dt.datetime, Decimal, Decimal,
                                  Decimal, Decimal]] = []
@@ -107,7 +108,7 @@ def max_affordable_qty(cash: Decimal, price: Decimal,
 
 
 def submit_research_buy(
-    eng: BacktestEngine, ts: dt.datetime, symbol: str, price: Decimal,
+    eng: ResearchEngine, ts: dt.datetime, symbol: str, price: Decimal,
     allocation: Decimal, *, remaining: Decimal | None = None,
 ) -> bool:
     """Reserve a settled sleeve including entry cost, retaining an exit fee."""
@@ -124,7 +125,7 @@ def submit_research_buy(
     return True
 
 
-def run_buy_hold(eng: BacktestEngine, *, symbols: Sequence[str],
+def run_buy_hold(eng: ResearchEngine, *, symbols: Sequence[str],
                  record: CurveRecorder) -> dict[str, object]:
     """Equal, separately reserved cash sleeves across the universe."""
     if not symbols or len(set(symbols)) != len(symbols):
@@ -134,7 +135,7 @@ def run_buy_hold(eng: BacktestEngine, *, symbols: Sequence[str],
                                  record=record)
 
 
-def run_binary_target(eng: BacktestEngine, *, symbol: str, record: CurveRecorder,
+def run_binary_target(eng: ResearchEngine, *, symbol: str, record: CurveRecorder,
                       warmup: int, signal: Callable[[Sequence[Decimal]], bool],
                       ) -> dict[str, object]:
     """Reconcile an all-in/cash signal with actual fills at each decision.
@@ -179,7 +180,7 @@ def run_binary_target(eng: BacktestEngine, *, symbol: str, record: CurveRecorder
             "held_at_end": eng.account.positions.get(symbol, 0) > 0}
 
 
-def run_return_rule(eng: BacktestEngine, *, symbol: str, record: CurveRecorder,
+def run_return_rule(eng: ResearchEngine, *, symbol: str, record: CurveRecorder,
                     warmup: int, should_hold: Callable[[Sequence[float]], bool],
                     ) -> dict[str, object]:
     """The same execution policy for registered factors and compiled rules."""
@@ -191,7 +192,7 @@ def run_return_rule(eng: BacktestEngine, *, symbol: str, record: CurveRecorder,
                              signal=signal)
 
 
-def execution_stats(eng: BacktestEngine) -> dict[str, int]:
+def execution_stats(eng: ResearchEngine) -> dict[str, int]:
     """Count residual cancellations separately from outright rejections."""
     return {"decisions": sum(e.kind == "DECISION" for e in eng.events),
             "fills": sum(e.kind == "FILL" for e in eng.events),
@@ -202,7 +203,7 @@ def execution_stats(eng: BacktestEngine) -> dict[str, int]:
             "end_cancels": sum(e.detail == "end_of_data" for e in eng.events)}
 
 
-def run_ma_cross_full(eng: BacktestEngine, *, symbol: str,
+def run_ma_cross_full(eng: ResearchEngine, *, symbol: str,
                       short_n: int, long_n: int,
                       record: CurveRecorder) -> dict[str, object]:
     def above(closes: Sequence[Decimal]) -> bool:
@@ -216,7 +217,7 @@ def run_ma_cross_full(eng: BacktestEngine, *, symbol: str,
 
 def curve_metrics(curve: Sequence[tuple[dt.datetime, Decimal, Decimal,
                                         Decimal, Decimal]],
-                  *, initial_cash: Decimal, eng: BacktestEngine | None = None,
+                  *, initial_cash: Decimal, eng: ResearchEngine | None = None,
                   sessions: int | None = None) -> dict[str, object]:
     """Preregistered metric set over a (segment of a) contemporaneous
     curve. R3 A2: fees/turnover are SEGMENT deltas from the cumulative
@@ -373,7 +374,7 @@ def stressed_cost(base: CostModel, factor: int) -> CostModel:
 SAT_VOL_THRESHOLD = 0.25
 
 
-def _spy_trailing_vol(eng: BacktestEngine, ts: dt.datetime, window: int,
+def _spy_trailing_vol(eng: ResearchEngine, ts: dt.datetime, window: int,
                       symbol: str = "SPY") -> float | None:
     # The caller may have supplied all historical closes. Only the engine
     # knows which bars are information-available at this instant.
@@ -387,7 +388,7 @@ def _spy_trailing_vol(eng: BacktestEngine, ts: dt.datetime, window: int,
     return math.sqrt(var) * math.sqrt(252.0)
 
 
-def run_weighted_buy_hold(eng: BacktestEngine, *,
+def run_weighted_buy_hold(eng: ResearchEngine, *,
                           weights: Mapping[str, Decimal],
                           record: CurveRecorder) -> dict[str, object]:
     """Generalized B1: all-in at the first jointly markable stamp with
@@ -408,7 +409,7 @@ def run_weighted_buy_hold(eng: BacktestEngine, *,
     return {"bought": all(eng.account.positions.get(s) for s in budgets)}
 
 
-def run_core_satellite(eng: BacktestEngine, *,
+def run_core_satellite(eng: ResearchEngine, *,
                        core_weights: Mapping[str, Decimal],
                        core_fraction: Decimal,
                        satellite_symbol: str,
@@ -462,7 +463,7 @@ def run_core_satellite(eng: BacktestEngine, *,
             "satellite_confirmed_qty_at_end": str(satellite_qty)}
 
 
-def run_long_trend(eng: BacktestEngine, *, symbol: str, ma_n: int = 200,
+def run_long_trend(eng: ResearchEngine, *, symbol: str, ma_n: int = 200,
                    record: CurveRecorder,
                    ) -> dict[str, object]:
     """Long-term trend candidate: full-notional in ``symbol`` while its
@@ -473,7 +474,7 @@ def run_long_trend(eng: BacktestEngine, *, symbol: str, ma_n: int = 200,
         signal=lambda closes: closes[-1] > sum(closes[-ma_n:]) / ma_n)
 
 
-def run_vol_target(eng: BacktestEngine, *, symbol: str,
+def run_vol_target(eng: ResearchEngine, *, symbol: str,
                    target_vol: float = 0.10, vol_window: int = 20,
                    rebalance_gap: Decimal = Decimal("0.10"),
                    record: CurveRecorder,

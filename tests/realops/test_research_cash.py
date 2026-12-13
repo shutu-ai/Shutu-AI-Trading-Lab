@@ -5,7 +5,8 @@ from decimal import Decimal as D
 
 import pytest
 
-from trading_lab.backtest.engine import BacktestEngine, BacktestError
+from trading_lab.business.research_execution import ResearchEngine
+from trading_lab.backtest.engine import BacktestError
 from trading_lab.business.research import (
     CurveRecorder, curve_metrics, run_binary_target, run_buy_hold,
 )
@@ -24,7 +25,7 @@ def engine(opens, *, symbols=("SPY",), volumes=None, delay=1, cash="1000"):
                 source="FAKE_TRANSPORT", adjustment=AdjustmentKind.RAW,
                 quality="SYNTHETIC")
 
-    eng = BacktestEngine(bars={s: list(series(s)) for s in symbols},
+    eng = ResearchEngine(bars={s: list(series(s)) for s in symbols},
                          initial_cash=D(cash), seed=0)
     eng.execution = replace(eng.execution, order_delay_bars=delay)
     return eng

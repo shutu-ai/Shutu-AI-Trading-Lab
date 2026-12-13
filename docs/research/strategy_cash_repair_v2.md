@@ -59,9 +59,11 @@
 
 - 输入目录为 `cycle_20261201/evidence`、`ai_cycle_20261202_round1/evidence`、`ai_cycle_20261202_round2/evidence`、`ai_cycle_20261210_120408/evidence`。
 - 快照为 `research_window_2020-07-27_2026-11-27` 与 `production_20261210_043002`。两份输入只计上述开发窗口，原始价格不含公司行动，信息可用时间采用下一开盘假定。
-- 执行版本为 `research-cash-v2`。回放工具和 src/trading_lab 下 Python 源文件的规范化摘要为 `c3bc5c1d282512c25aba7a10079874c091b099a6bfd60498aae76a9021f0b680`。
+- 执行版本为 `research-cash-v2`。回放工具和 src/trading_lab 下 Python 源文件的规范化摘要为 `ca599793527599ce2c424903b0760092e4deaab12fc8adb0e1388dbb97e528f9`。
 - 证据范围为 HIST-EXP-UNVERIFIED。真实前向仍为 PENDING_FORWARD_WINDOW。R7 登记范围仅有两只 ETF，使用个股前还需核实历史成分、退市、企业行为和数据用途许可。没有修改授权、上线或晋升。
 
 ## 回归范围
 
-最终定向回归覆盖 backtest、validation、no_lookahead、business、realops（不含 production_wrapper）、r11 与 architecture，1,406 项通过，1 项需付费网关的测试按默认设置跳过。独立架构检查扫描 102 个文件，违规 0 项。此前较大范围回归发现驾驶舱的数字溯源测试漏计按时率。现由测试直接从运行记录复算，并加入错误百分比必须被拒绝的负例。未改动驾驶舱运行逻辑。
+首版定向回归覆盖 backtest、validation、no_lookahead、business、realops（不含 production_wrapper）、r11 与 architecture，1,406 项通过，1 项需付费网关的测试按默认设置跳过。独立架构检查扫描 102 个文件，违规 0 项。此前较大范围回归发现驾驶舱的数字溯源测试漏计按时率。现由测试直接从运行记录复算，并加入错误百分比必须被拒绝的负例。未改动驾驶舱运行逻辑。
+
+首版远端全量测试发现两项 M3-R2 历史代码身份校验失败。已恢复归档内核原始字节，将预算策略隔离到业务层 ResearchEngine，由原内核处理时钟、成交、交收和记账。原有身份断言及归档哈希未改。复测含两项身份校验，360 项通过，1 项付费调用跳过。60 组离线回放的全部结果字段与隔离前一致。架构扫描 103 个文件，违规 0 项。

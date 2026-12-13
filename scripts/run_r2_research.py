@@ -28,7 +28,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from trading_lab.backtest.engine import BacktestEngine, CostModel, DEFAULT_COST  # noqa: E402
+from trading_lab.business.research_execution import ResearchEngine  # noqa: E402
+from trading_lab.backtest.engine import CostModel, DEFAULT_COST  # noqa: E402
 from trading_lab.backtest.arms import MA_GRID  # noqa: E402
 from trading_lab.business.research import (  # noqa: E402
     RESEARCH_VERSION, SIZING_BUFFER, CurveRecorder, curve_metrics,
@@ -66,7 +67,7 @@ def sessions_in(bars, start, end):
 
 
 def run_b1(bars, cost):
-    eng = BacktestEngine(bars=bars, initial_cash=INITIAL_CASH,
+    eng = ResearchEngine(bars=bars, initial_cash=INITIAL_CASH,
                          seed=0, dataset_hash="r2-b1", code_hash="r2")
     eng.cost = cost
     rec = CurveRecorder(eng)
@@ -78,7 +79,7 @@ def run_b1(bars, cost):
 
 
 def run_b2(bars, cost, short, long_n, metric_start=None):
-    eng = BacktestEngine(bars=bars, initial_cash=INITIAL_CASH,
+    eng = ResearchEngine(bars=bars, initial_cash=INITIAL_CASH,
                          seed=0, dataset_hash="r2-b2", code_hash="r2")
     eng.cost = cost
     rec = CurveRecorder(eng)
