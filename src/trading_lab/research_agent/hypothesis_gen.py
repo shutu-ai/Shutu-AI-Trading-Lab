@@ -35,6 +35,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Protocol
 
 from pydantic import ValidationError
@@ -62,7 +63,9 @@ from trading_lab.research_agent.experiment_registry import (
     ExperimentRegistry,
     HypothesisLedger,
     HypothesisRecord,
+    RegistryIntegrityError,
 )
+from trading_lab.security.canonical import canonical_digest
 
 __all__ = [
     "AI_HYPOTHESIS_CAP_PER_ROUND",
@@ -73,10 +76,15 @@ __all__ = [
     "MAX_HISTORY_ENTRIES",
     "MAX_STATEMENT_CHARS",
     "REQUIRED_REPLY_KEYS",
+    "SUPERSESSION_DISCLOSURE",
+    "SUPERSSESSION_FIELDS",
+    "SUPERSESSION_GENESIS",
     "load_research_history",
     "parse_hypothesis_reply",
+    "read_supersession_register",
     "register_dsl_hypotheses",
     "scrub_text",
+    "supersession_row_digest",
 ]
 
 #: 本轮登记预算上限（如实登记；解析侧强制——超出者拒绝并披露）
@@ -123,6 +131,7 @@ def scrub_text(value: str, limit: int) -> str:
 def load_research_history(*, experiments: ExperimentRegistry,
                           hypotheses: HypothesisLedger,
                           max_entries: int = MAX_HISTORY_ENTRIES,
+                          supersession_path: Path | None = None,
                           ) -> dict[str, object]:
     """Verified research history for the generator (verify-before-read:
     a tampered ledger refuses entirely — generation never runs over an
@@ -151,7 +160,7 @@ def load_research_history(*, experiments: ExperimentRegistry,
     falsified = [e for e in entries if e["status"] == ARCHIVED]
     validated = [e for e in entries if e["status"] == VALIDATED]
     bounded = entries[-max_entries:]
-    return {
+    history: dict[str, object] = {
         "summary": {
             "experiments_total": len(exp_rows),
             "verdict_distribution": {v: verdict_counts.get(v, 0)
@@ -173,6 +182,82 @@ def load_research_history(*, experiments: ExperimentRegistry,
             "新方向都可以，但同一被证伪规则的原样重提不会被登记（同 id "
             "拒绝）"),
     }
+    if supersession_path is not None:
+        sup_rows = read_supersession_register(supersession_path)
+        if sup_rows:
+            history["cash_v2_supersession"] = {
+                "count": len(sup_rows),
+                "entries": sup_rows[-max_entries:],
+                "disclosure": SUPERSESSION_DISCLOSURE,
+            }
+    return history
+
+
+# ---------------------------------------------------------------------------
+# Cash V2 supersession register（2026-12-13 指令 §3）——追加式、哈希链。
+# 旧判定永不改写：本登记只记录"哪条旧结论被 research-cash-v2 回放替代、
+# 公平基准是什么"。读取与账本同款 verify-before-read：文件缺失返回空表
+# （键缺席），篡改以 RegistryIntegrityError 整体拒绝。
+# ---------------------------------------------------------------------------
+
+SUPERSSESSION_FIELDS = (
+    "hypothesis_id", "factor_name", "symbol", "old_verdict", "old_status",
+    "cash_v2_verdict", "cash_v2_return_regular", "cash_v2_max_drawdown",
+    "same_symbol_buy_hold_return", "benchmark_5050_return", "evidence_ref",
+    "replay_code_sha", "superseded_at",
+)
+_SUPERSESSION_CHAIN_FIELDS = ("seq", "ts_utc", "prev_digest", "digest")
+SUPERSESSION_GENESIS = "GENESIS"
+#: the register lives NEXT TO the registries the round reads
+SUPERSESSION_REGISTER_FILENAME = "supersession_cash_v2.jsonl"
+SUPERSESSION_DISCLOSURE = (
+    "旧判定已被 research-cash-v2 回放替代（old_verdict 保留原值，本登记只"
+    "追加不改写）；公平基准 = 同标的买入持有与 B1 50/50 各半；证据范围 "
+    "HIST-EXP-UNVERIFIED——历史实验 ≠ 策略有效性")
+
+
+def supersession_row_digest(seq: int, ts_utc: str, prev_digest: str,
+                            content: Mapping[str, object]) -> str:
+    """Hash-chain digest over the register row's exact content + chain."""
+    return canonical_digest({
+        **{f: content[f] for f in SUPERSSESSION_FIELDS},
+        "seq": seq, "ts_utc": ts_utc, "prev_digest": prev_digest})
+
+
+def read_supersession_register(path: Path | str) -> list[dict[str, object]]:
+    """All register rows after full-chain verification. Missing file ->
+    empty list (the injected key stays absent); a tampered file refuses
+    entirely — the generator never runs over a partially-verified history."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    expected_fields = set(SUPERSSESSION_FIELDS) | set(_SUPERSESSION_CHAIN_FIELDS)
+    rows: list[dict[str, object]] = []
+    prev = SUPERSESSION_GENESIS
+    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(),
+                             start=1):
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise RegistryIntegrityError(
+                f"supersession line {i}: malformed JSON ({exc})") from exc
+        if not isinstance(row, dict) or set(row) != expected_fields:
+            raise RegistryIntegrityError(
+                f"supersession line {i}: field set mismatch "
+                f"(file written around the API?)")
+        if row["seq"] != i or row["prev_digest"] != prev:
+            raise RegistryIntegrityError(
+                f"supersession line {i}: chain broken — line deleted or "
+                "reordered")
+        content = {f: row[f] for f in SUPERSSESSION_FIELDS}
+        if supersession_row_digest(row["seq"], row["ts_utc"],
+                                   row["prev_digest"], content) != row["digest"]:
+            raise RegistryIntegrityError(
+                f"supersession line {i}: digest mismatch — content was "
+                "edited after archival")
+        prev = row["digest"]
+        rows.append(row)
+    return rows
 
 
 # ---------------------------------------------------------------------------

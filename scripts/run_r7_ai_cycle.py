@@ -74,6 +74,7 @@ from trading_lab.research_agent.experiment_registry import (  # noqa: E402
 )
 from trading_lab.research_agent.hypothesis_gen import (  # noqa: E402
     AI_HYPOTHESIS_CAP_PER_ROUND,
+    SUPERSESSION_REGISTER_FILENAME,
     GenerationOutcome,
     HypothesisGenerator,
     load_research_history,
@@ -221,8 +222,11 @@ def run_ai_cycle(
     ledger, exp_registry = _open_registries(Path(registry_dir))
 
     # -- 登记历史（verify-before-read：篡改的登记簿拒绝服务）-----------
-    history = load_research_history(experiments=exp_registry,
-                                    hypotheses=ledger)
+    # Cash V2 supersession（2026-12-13 指令 §3）与登记簿同目录：
+    # 存在即注入（下一轮读取修复结果与公平基准），篡改整体拒绝
+    history = load_research_history(
+        experiments=exp_registry, hypotheses=ledger,
+        supersession_path=Path(registry_dir) / SUPERSESSION_REGISTER_FILENAME)
 
     # -- AI 假设生成（经既有网关防线；注入 client 或签批 activation）---
     if client is None:
@@ -544,8 +548,9 @@ def _dry_run(*, snapshot_dir: Path, output_dir: Path, registry_dir: Path,
     """授权核对预览：只读历史 + 产出首轮 prompt 预览，不调 LLM、
     不花预算、不登记、不实验。"""
     ledger, exp_registry = _open_registries(registry_dir)
-    history = load_research_history(experiments=exp_registry,
-                                    hypotheses=ledger)
+    history = load_research_history(
+        experiments=exp_registry, hypotheses=ledger,
+        supersession_path=registry_dir / SUPERSESSION_REGISTER_FILENAME)
     from trading_lab.research_agent.hypothesis_gen import (
         build_generation_prompt,
     )
