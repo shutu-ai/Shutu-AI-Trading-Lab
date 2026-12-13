@@ -13,15 +13,27 @@ or skip BEFORE submission, at decision-time information only.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
+from typing import Iterator
 
 import pytest
 
 from trading_lab.business.config import load_config
 from trading_lab.business.continuous import ContinuousMockRunner
+from trading_lab.business.daily import ACTION_REJECTED, DailyWorkflow
+from trading_lab.business.mockexec import FILL_BLOCKED_OVERDRAFT_GUARD
+from trading_lab.business.series import QUALITY_PIT_ASSUMED_NEXT_OPEN
+from trading_lab.business.snapshot_source import (
+    ADMISSION_RESTRICTED, COLLECTED_STATUS, LICENSE_UNVERIFIED,
+    MANIFEST_SCHEMA, NAMESPACE_MARKER, PIT_LEVEL_ASSUMED, SOURCE_PROBE,
+    TRANSPORT_MODE_PROBE)
 from trading_lab.business.types import DecisionOutput
-from trading_lab.contracts import AllocationItem, TargetPortfolio
+from trading_lab.contracts import (
+    AdjustmentKind, AllocationItem, MarketBar, TargetPortfolio)
 
 REPO = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
@@ -108,3 +120,142 @@ class TestFeeReserveAndBudgetCap:
             {"symbol": "QQQ", "reason": "NO_DECISION_PRICE"},
             {"symbol": "SPY", "reason": "DUST_DELTA"},
         ]
+
+
+# ---------------------------------------------------------------------------
+# A3: overdraft guard — a fill that would make ledger cash negative is
+# blocked BEFORE any book write (broker / OMS / ledger stay untouched)
+# ---------------------------------------------------------------------------
+
+_GUARD_SESSION_DATES = [dt.date(2024, 1, d) for d in (2, 3, 4)]
+
+
+def _guard_bar(symbol: str, index: int, close: Decimal) -> MarketBar:
+    session_date = _GUARD_SESSION_DATES[index - 1]
+    return MarketBar(
+        asset_id=symbol,
+        ts_event_utc=dt.datetime.combine(session_date, dt.time(21, 0),
+                                         tzinfo=UTC),
+        ts_available_utc=dt.datetime.combine(
+            session_date + dt.timedelta(days=1), dt.time(13, 30),
+            tzinfo=UTC),
+        interval="1Day",
+        open=close, high=close + Decimal("1.00"),
+        low=close - Decimal("1.00"), close=close,
+        volume=Decimal("1000000"), source=SOURCE_PROBE,
+        adjustment=AdjustmentKind.RAW,
+        quality=QUALITY_PIT_ASSUMED_NEXT_OPEN,
+    )
+
+
+def _write_gap_snapshot(root: Path) -> Path:
+    """SPY closes 400 then opens/closes 500 next session: a +25% gap
+    between the decision mark and the fill price."""
+    specs = {
+        "SPY": [_guard_bar("SPY", 1, Decimal("400.00")),
+                _guard_bar("SPY", 2, Decimal("500.00")),
+                _guard_bar("SPY", 3, Decimal("500.00"))],
+        "QQQ": [_guard_bar("QQQ", i, Decimal("300.00")) for i in (1, 2, 3)],
+    }
+    root.mkdir(parents=True, exist_ok=True)
+    all_dates = [b.ts_event_utc.date() for bars in specs.values()
+                 for b in bars]
+    symbols: dict[str, object] = {}
+    for symbol, bars in specs.items():
+        directory = root / symbol
+        directory.mkdir(parents=True, exist_ok=True)
+        payload = "\n".join(b.model_dump_json() for b in bars) + "\n"
+        bars_path = directory / "bars.jsonl"
+        bars_path.write_text(payload, encoding="utf-8")
+        symbols[symbol] = {"row_count": len(bars),
+                           "bars_sha256": hashlib.sha256(
+                               bars_path.read_bytes()).hexdigest()}
+    manifest: dict[str, object] = {
+        "schema": MANIFEST_SCHEMA, "status": COLLECTED_STATUS,
+        "namespace": NAMESPACE_MARKER,
+        "window": {"start": min(all_dates).isoformat(),
+                   "end": max(all_dates).isoformat()},
+        "transport": {"mode": TRANSPORT_MODE_PROBE, "label": "FAKE_TRANSPORT",
+                      "real_network_used": False},
+        "calendar_supply": {"version": "NYSE-2017-2025-TEST-v1",
+                            "hash": "a" * 64, "hash_frozen": "b" * 64},
+        "symbols": symbols,
+        "license": {"status": LICENSE_UNVERIFIED},
+        "pit": {"level": PIT_LEVEL_ASSUMED,
+                "rule": "daily_close_available_next_open"},
+        "admission": {"status": ADMISSION_RESTRICTED},
+    }
+    (root / "collection_manifest.json").write_text(
+        json.dumps(manifest, sort_keys=True), encoding="utf-8")
+    return root
+
+
+class TestOverdraftGuard:
+    def test_gap_up_overdraft_blocked_before_any_book_write(self, runner):
+        """A submitted-and-acked order whose next-open fill would cost more
+        than the ledger's cash (gap-up) is blocked: no broker fill event,
+        no OMS fill, no ledger mutation, order stays ACKED."""
+        marks = {"QQQ": Decimal("400.00")}
+        out = runner.step(asof=_ts(1),
+                          decision=_decision({"QQQ": "1.0"}, _ts(1)),
+                          marks=marks, next_opens={"QQQ": Decimal("420.00")})
+        cash = runner._stack.ledger.cash
+        assert cash == Decimal("40000.00"), f"cash mutated to {cash}"
+        assert runner._stack.ledger.fill_log == []
+        blocked = [o for o in out if o.outcome_state
+                   == FILL_BLOCKED_OVERDRAFT_GUARD]
+        assert len(blocked) == 1
+        assert blocked[0].risk_reasons[0].startswith("OVERDRAFT_GUARD:")
+        assert "cash=40000.00" in blocked[0].risk_reasons[0]
+        acked = [o for o in out if o.outcome_state == "ACKED"]
+        assert acked, "order never reached the broker"
+        lookup = runner._stack.fake_broker.get_order(acked[0].client_order_id)
+        assert lookup.found and lookup.state == "ACKED"
+
+    def test_sell_fill_never_blocked(self, runner):
+        """Sells release cash — the guard is buy-side only, even on a gap."""
+        runner._stack.ledger.cash = Decimal("10.00")
+        runner._stack.ledger.positions = {"QQQ": Decimal("100")}
+        marks = {"QQQ": Decimal("400.00")}
+        out = runner.step(asof=_ts(1),
+                          decision=_decision({}, _ts(1)),
+                          marks=marks, next_opens={"QQQ": Decimal("300.00")})
+        # a gap-down sell fills 30000 USD of the 40000 sealed order ->
+        # PARTIALLY_FILLED is the honest broker state; never blocked
+        assert any(o.outcome_state in ("FILLED", "PARTIALLY_FILLED")
+                   for o in out), "sell leg was blocked"
+        # 10 + 100 x 300 - 1 fee
+        assert runner._stack.ledger.cash == Decimal("30009.00")
+
+    def test_daily_record_counts_blocked_as_refusal(self, tmp_path: Path):
+        """The DailyWorkflow layer counts a blocked fill as a refusal with
+        the guard reason surfaced in the cycle record."""
+        snapshot = _write_gap_snapshot(tmp_path / "snapshot")
+
+        def _asof(i: int) -> dt.datetime:
+            return dt.datetime.combine(_GUARD_SESSION_DATES[i - 1],
+                                       dt.time(21, 0), tzinfo=UTC)
+
+        @contextmanager
+        def wf_ctx() -> Iterator[DailyWorkflow]:
+            wf = DailyWorkflow.open(
+                config=load_config(REPO / "configs/business_mvp_demo.yaml"),
+                snapshot_dir=snapshot, state_dir=tmp_path / "state")
+            try:
+                yield wf
+            finally:
+                wf.close()
+
+        with wf_ctx() as wf:
+            pending = wf.apply_decision(
+                asof=_asof(2), decision=_decision({"SPY": "1.0"}, _asof(2)))
+            assert pending.record["decision_status"] == "PENDING"
+            executed = wf.run_daily_cycle(asof=_asof(3))
+        rec = executed.record
+        assert rec["action"] == ACTION_REJECTED
+        block = rec["execution"][0]
+        assert block["fills"] == 0 and block["refusals"] == 1
+        assert any(r.startswith("FILL_BLOCKED_OVERDRAFT_GUARD:OVERDRAFT_GUARD")
+                   for r in rec["reasons"])
+        assert rec["cash"] == "40000.00"
+        assert rec["positions"] == {}

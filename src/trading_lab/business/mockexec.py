@@ -66,6 +66,7 @@ __all__ = [
     "RISK_BUDGET_ID",
     "PORTFOLIO_PRODUCER_ID",
     "MOCK_INITIAL_CASH",
+    "FILL_BLOCKED_OVERDRAFT_GUARD",
     "demo_build_hash",
     "MockAccountLedger",
     "MockExecutionStack",
@@ -75,6 +76,14 @@ EXECUTION_BACKEND = "FAKE_BROKER"
 BROKER_BEHAVIOR = "MOCK_ONLY"
 RISK_BUDGET_ID = "BUSINESS_DEMO_RISK_BUDGET"
 PORTFOLIO_PRODUCER_ID = "business_mvp_orchestrator_v1"
+
+#: A buy-side fill whose real cost (shares x fill price + commission) would
+#: push the ledger cash negative is blocked BEFORE any book write — the
+#: broker order stays ACKED (caller-driven fills never auto-fill later), the
+#: OMS journal and the mock ledger stay untouched, and the next session's
+#: target re-derivation self-heals. The fill-time counterpart of the
+#: research plane's affordable-share cap (research-cash-v2).
+FILL_BLOCKED_OVERDRAFT_GUARD = "FILL_BLOCKED_OVERDRAFT_GUARD"
 
 # Mock accounts are sized UNDER the pinned order cap so a full-allocation
 # decision fits one compliant intent (documented demo prior, not tuning).
@@ -407,6 +416,30 @@ class MockExecutionStack:
             raise ValueError(f"side must be buy/sell (got {side!r})")
         if shares <= 0:
             raise ValueError(f"fill shares must be positive (got {shares})")
+        if side == "buy":
+            needed = ((abs(shares) * price).quantize(Decimal("0.01"))
+                      + MOCK_COMMISSION_PER_FILL)
+            if self.ledger.cash < needed:
+                guard = (f"OVERDRAFT_GUARD:cash={self.ledger.cash},"
+                         f"needed={needed}")
+                return ExecutionOutcome(
+                    decision_asof_utc=outcome.decision_asof_utc,
+                    intent_id=outcome.intent_id,
+                    client_order_id=outcome.client_order_id,
+                    outcome_state=FILL_BLOCKED_OVERDRAFT_GUARD,
+                    delivered=True,
+                    acknowledged=True,
+                    risk_verdict=outcome.risk_verdict,
+                    risk_reasons=(guard,),
+                    order_notional_usd=outcome.order_notional_usd,
+                    order_shares=outcome.order_shares,
+                    fill_qty=None,
+                    fill_price=None,
+                    notes=outcome.notes + (
+                        f"order_usd={outcome.order_notional_usd}",
+                        guard,
+                    ),
+                )
         coid = outcome.client_order_id
         fill_usd = (abs(shares) * price).quantize(Decimal("0.01"))
         # the execution price differs from the decision price, so shares x
