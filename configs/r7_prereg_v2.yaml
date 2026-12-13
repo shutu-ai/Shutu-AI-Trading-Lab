@@ -1,0 +1,71 @@
+# ============================================================================
+# R7 C线 RESEARCH PRE-REGISTRATION v2 — 新机制家族（2026-12-13 指令 §4）
+# ============================================================================
+# 提交先于任何 v2 回合运行（git commit 顺序即证明）。v1 判据/分段/判定机
+# 不变；本文件只扩张假设家族。v2 家族的 study_prereg = r7-c-line-prereg-v2
+# （新 hypothesis id）；v1 家族 id 原样保留（不重做已归档研究）。
+# 机制权威：configs + 代码常量（本文件与 research_agent.hypothesis /
+# validate / factor_library 的预注册常量一致；漂移以先提交者为准）。
+
+study_id: r7-c-line-research-cycle
+prereg_version: r7-c-line-prereg-v2
+conclusion_label: HIST-EXP-UNVERIFIED
+llm_participation: NONE
+base_prereg: r7-c-line-prereg-v1        # v1 家族（momentum_20d 等）不变
+
+universe: {symbols: [SPY, QQQ], start: "2020-07-27", end: "2026-11-27"}
+capital: {initial_cash: "100000.00", cost: formal-defaults, sizing_buffer: "0.995"}
+
+hypothesis_enumeration:
+  trial_cap_per_round: 12
+  # 新机制家族 4 因子 × 2 标的 = 8 条（一轮内完成；v1 组合已登记自动跳过）
+  new_factors:
+    # 家族 1：市场状态门控动量——门控在因子值内部完成（同一收益流的
+    # 20d 年化实现波动 ≤ τ 时才取 momentum_20d 值，否则无信号=现金）
+    - {factor: regime_gate_mom20_tau020, tau: 0.20,
+       rule: "hold while gated_momentum(τ) > 0, else cash"}
+    - {factor: regime_gate_mom20_tau025, tau: 0.25,
+       rule: "hold while gated_momentum(τ) > 0, else cash"}
+    - {factor: regime_gate_mom20_tau030, tau: 0.30,
+       rule: "hold while gated_momentum(τ) > 0, else cash"}
+    # 家族 2：跨资产确认——本标的与固定配对标的（SPY<->QQQ）的 20 日动量
+    # 同时 > 0 才持有；配对标的在同一引擎同一时点按 PIT 读取
+    # （research.py run_return_rule(other_symbol=...)，单一执行政策）
+    - {factor: xasset_mom20, pair: "SPY<->QQQ",
+       rule: "hold while BOTH own and partner momentum_20d > 0, else cash"}
+
+walk_forward:   # 与 v1 完全一致（R3 分段）
+  folds: [{id: F1, train_end: "2022-07-25", test_end: "2023-07-25"},
+          {id: F2, train_end: "2023-07-25", test_end: "2024-07-24"},
+          {id: F3, train_end: "2024-07-24", test_end: "2025-07-24"}]
+  final_oos_start: "2025-07-25"
+
+comparisons:
+  cost_stress_factors: [1, 2, 3]
+  baseline: B1 50/50 SPY+QQQ 买入持有（同一等基契约）——仅描述性对照
+  seven_dimension_reporting:
+    # 指令 §4 的七个质量维度：REPORTING ONLY，不进入判定输入
+    dimensions: [buy_hold_comparison, risk_matched_comparison,
+                 drawdown_and_risk_adjusted, regime_stability,
+                 cost_sensitivity, trade_sample_significance,
+                 ai_incremental_value]
+    module: trading_lab.research_agent.research_metrics
+    scope_label: HIST-EXP-UNVERIFIED
+
+deferred_families:
+  # 如实登记为需要驱动器扩展；本轮不实现、不运行、不注册假设
+  - {factor: dynamic_size_voltarget,
+     requires: REQUIRES_DRIVER_EXTENSION,
+     note: "仓位=f(波动) 的数量函数——现有 all-in/cash 信号政策不支持，
+            需扩展 run_binary_target 的目标形态后方可预注册"}
+  - {factor: ai_event_gate,
+     requires: REQUIRES_DRIVER_EXTENSION,
+     note: "信息事件驱动开平仓——研究面引擎无 info 通道，需经 R10 信息
+            网桥按事件时间准入后方可预注册"}
+
+honesty:
+  - 历史实验 ≠ 策略有效性；PASS 不构成盈利证据，晋升需既有竞争门 +
+    操作者签批（lifecycle.py）。
+  - 全窗口结果仅以 FULL_WINDOW_DEVELOPMENT 标注，不参与判定。
+  - 七维度为描述性报告；回归分段（vol terciles）为全窗口分位——构造性
+    前视，仅作披露性分析，绝不可交易化。

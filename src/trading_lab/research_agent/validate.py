@@ -122,8 +122,32 @@ class FactorRule:
 
     factor_name: str
     warmup_closes: int                       # 因子窗口 + 1 个收盘
-    should_hold: Callable[[float | None], bool]
+    should_hold: Callable[..., bool]
     description: str
+    #: prereg v2 cross-asset confirmation: "PAIR" resolves to the fixed
+    #: 2-ETF partner of the hypothesis symbol (SPY<->QQQ); a literal
+    #: pins the partner. None = single-stream rule (v1 semantics).
+    other_symbol: str | None = None
+
+
+#: the fixed pair universe (preregistered — the R7 registry is SPY/QQQ)
+PAIR_PARTNER: Mapping[str, str] = {"SPY": "QQQ", "QQQ": "SPY"}
+PAIR_SENTINEL = "PAIR"
+
+
+def _hold_positive(value: float | None) -> bool:
+    return value is not None and value > 0.0
+
+
+def _hold_low_vol(value: float | None) -> bool:
+    return value is not None and value <= LOW_VOL_THRESHOLD
+
+
+def _hold_pair_positive(value: float | None,
+                        other_value: float | None) -> bool:
+    """Cross-asset confirmation: BOTH the symbol's and the partner's
+    factor values must be defined and positive."""
+    return _hold_positive(value) and _hold_positive(other_value)
 
 
 FACTOR_RULES: Mapping[str, FactorRule] = {
@@ -140,6 +164,24 @@ FACTOR_RULES: Mapping[str, FactorRule] = {
         should_hold=_hold_low_vol,
         description=f"hold while realized_vol_20d <= {LOW_VOL_THRESHOLD}, "
                     "else cash"),
+    # -- prereg v2（2026-12-13 指令 §4）新机制家族 -------------------------
+    "regime_gate_mom20_tau020": FactorRule(
+        factor_name="regime_gate_mom20_tau020", warmup_closes=VOL_WINDOW + 1,
+        should_hold=_hold_positive,
+        description="hold while gated momentum (vol<=0.20) > 0, else cash"),
+    "regime_gate_mom20_tau025": FactorRule(
+        factor_name="regime_gate_mom20_tau025", warmup_closes=VOL_WINDOW + 1,
+        should_hold=_hold_positive,
+        description="hold while gated momentum (vol<=0.25) > 0, else cash"),
+    "regime_gate_mom20_tau030": FactorRule(
+        factor_name="regime_gate_mom20_tau030", warmup_closes=VOL_WINDOW + 1,
+        should_hold=_hold_positive,
+        description="hold while gated momentum (vol<=0.30) > 0, else cash"),
+    "xasset_mom20": FactorRule(
+        factor_name="xasset_mom20", warmup_closes=MOMENTUM_WINDOW + 1,
+        should_hold=_hold_pair_positive, other_symbol=PAIR_SENTINEL,
+        description="hold while BOTH own and pair partner's momentum_20d "
+                    "> 0, else cash"),
 }
 
 
@@ -148,9 +190,18 @@ def run_factor_rule(eng: ResearchEngine, *, symbol: str, factor_name: str,
     """Apply a registered factor through the shared cash and fill policy."""
     rule = FACTOR_RULES[factor_name]
     fn = FACTOR_LIBRARY[factor_name].fn
+    if rule.other_symbol is None:
+        return run_return_rule(eng, symbol=symbol, record=record,
+                               warmup=rule.warmup_closes,
+                               should_hold=lambda returns:
+                               rule.should_hold(fn(returns)))
+    other = (PAIR_PARTNER[symbol] if rule.other_symbol == PAIR_SENTINEL
+             else rule.other_symbol)
     return run_return_rule(eng, symbol=symbol, record=record,
                            warmup=rule.warmup_closes,
-                           should_hold=lambda returns: rule.should_hold(fn(returns)))
+                           should_hold=lambda returns, other_returns:
+                           rule.should_hold(fn(returns), fn(other_returns)),
+                           other_symbol=other)
 
 
 # ---------------------------------------------------------------------------

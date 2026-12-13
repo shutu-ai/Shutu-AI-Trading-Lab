@@ -37,6 +37,7 @@ __all__ = [
     "MAX_TRIALS_PER_ROUND",
     "STATEMENT_TEMPLATES",
     "STUDY_PREREG",
+    "STUDY_PREREG_V2",
     "HypothesisSpec",
     "enumerate_unverified",
     "hypothesis_id_for",
@@ -45,12 +46,15 @@ __all__ = [
 
 #: 判据/模板的预注册版本标签——变化即新假设 id（commit 先于运行）
 STUDY_PREREG = "r7-c-line-prereg-v1"
+#: prereg v2（2026-12-13 指令 §4）——仅作用于新机制家族；v1 家族 id 不变
+STUDY_PREREG_V2 = "r7-c-line-prereg-v2"
 
 #: 本轮试验数上限（预注册，如实登记；超出者如实披露 deferred）
 MAX_TRIALS_PER_ROUND = 12
 
 #: 预注册假设模板库——键与 factor_library 的注册因子一一对应（模板
-#: 扩张 = 因子扩张，同走人工评审 PR）。{symbol} 由枚举绑定。
+#: 扩张 = 因子扩张，同走人工评审 PR）。{symbol} 由枚举绑定；跨资产
+#: 模板另用 {other}（固定配对标的，枚举解析）。
 STATEMENT_TEMPLATES: Mapping[str, str] = {
     "momentum_20d": (
         "{symbol} 20 日动量具有时序预测力：动量(∏(1+r)−1, 20d) > 0 时持有 "
@@ -64,6 +68,35 @@ STATEMENT_TEMPLATES: Mapping[str, str] = {
         "{symbol} 低波动状态具有时序预测力：20d 实现波动(年化) <= 0.25 时"
         "持有 {symbol}，否则现金；检验窗口=全样本 WF（R3 分段，3 折+最终 "
         "OOS），成本压力 x1/x2/x3"),
+    # -- prereg v2 新机制家族（市场状态门控 / 跨资产确认）-----------------
+    "regime_gate_mom20_tau020": (
+        "{symbol} 20 日动量的低波动门控具有时序预测力：20d 实现波动(年化) "
+        "<= 0.20 且动量(∏(1+r)−1, 20d) > 0 时持有 {symbol}，否则现金；"
+        "检验窗口=全样本 WF（R3 分段，3 折+最终 OOS），成本压力 x1/x2/x3"),
+    "regime_gate_mom20_tau025": (
+        "{symbol} 20 日动量的低波动门控具有时序预测力：20d 实现波动(年化) "
+        "<= 0.25 且动量(∏(1+r)−1, 20d) > 0 时持有 {symbol}，否则现金；"
+        "检验窗口=全样本 WF（R3 分段，3 折+最终 OOS），成本压力 x1/x2/x3"),
+    "regime_gate_mom20_tau030": (
+        "{symbol} 20 日动量的低波动门控具有时序预测力：20d 实现波动(年化) "
+        "<= 0.30 且动量(∏(1+r)−1, 20d) > 0 时持有 {symbol}，否则现金；"
+        "检验窗口=全样本 WF（R3 分段，3 折+最终 OOS），成本压力 x1/x2/x3"),
+    "xasset_mom20": (
+        "{symbol} 与其固定配对标的 {other} 的 20 日动量同时为正具有联合时序"
+        "预测力：两侧动量(∏(1+r)−1, 20d) 同时 > 0 时持有 {symbol}，否则现金；"
+        "配对标的在同一引擎同一时点按 PIT 读取；检验窗口=全样本 WF（R3 分段，"
+        "3 折+最终 OOS），成本压力 x1/x2/x3"),
+}
+
+#: 固定配对宇宙（R7 登记范围仅 SPY/QQQ；预注册，不随枚举扩展）
+PAIR_PARTNER: Mapping[str, str] = {"SPY": "QQQ", "QQQ": "SPY"}
+
+#: 家族级预注册标签：新机制家族用 v2，库家族保持 v1（旧 id 不变）
+FACTOR_PREREG: Mapping[str, str] = {
+    "regime_gate_mom20_tau020": STUDY_PREREG_V2,
+    "regime_gate_mom20_tau025": STUDY_PREREG_V2,
+    "regime_gate_mom20_tau030": STUDY_PREREG_V2,
+    "xasset_mom20": STUDY_PREREG_V2,
 }
 
 
@@ -112,8 +145,11 @@ def enumerate_unverified(
     for factor_name in names:                       # registration order
         statement_tpl = STATEMENT_TEMPLATES[factor_name]
         for symbol in sorted(symbols):
-            statement = statement_tpl.format(symbol=symbol)
-            hid = hypothesis_id_for(factor_name, symbol, statement)
+            statement = statement_tpl.format(
+                symbol=symbol, other=PAIR_PARTNER.get(symbol, ""))
+            hid = hypothesis_id_for(
+                factor_name, symbol, statement,
+                study_prereg=FACTOR_PREREG.get(factor_name, STUDY_PREREG))
             if hid in registered:
                 continue
             if len(specs) >= trial_cap:
@@ -121,7 +157,8 @@ def enumerate_unverified(
                 continue
             specs.append(HypothesisSpec(
                 hypothesis_id=hid, factor_name=factor_name, symbol=symbol,
-                statement=statement, study_prereg=STUDY_PREREG))
+                statement=statement,
+                study_prereg=FACTOR_PREREG.get(factor_name, STUDY_PREREG)))
     return specs, deferred
 
 

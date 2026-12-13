@@ -34,7 +34,7 @@ def engine(opens, *, symbols=("SPY",), volumes=None, delay=1, cash="1000"):
 def binary(eng, off=()):
     rec = CurveRecorder(eng)
     result = run_binary_target(eng, symbol="SPY", record=rec, warmup=1,
-                               signal=lambda closes: len(closes) not in off)
+                               signal=lambda closes, ts: len(closes) not in off)
     assert eng.conservation_report()["ok"]
     assert eng.account.cash_available == eng.unreserved_cash >= 0
     assert [s[0] for s in rec.stamps] == list(eng.timeline)
