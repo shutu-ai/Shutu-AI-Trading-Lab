@@ -42,13 +42,13 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from trading_lab.backtest.engine import BacktestEngine, DEFAULT_COST
+from trading_lab.business.research_execution import ResearchEngine
+from trading_lab.backtest.engine import DEFAULT_COST
 from trading_lab.business.basis_contract import build_basis_contract
 from trading_lab.business.research import (
     CurveRecorder,
     curve_metrics,
-    max_affordable_qty,
-    run_buy_hold,
+    run_return_rule,
     stressed_cost,
 )
 from trading_lab.business.snapshot_source import load_historical_snapshot
@@ -61,8 +61,13 @@ from trading_lab.research_agent.validate import (
     FINAL_OOS_START,
     FULL_WINDOW_LABEL,
     INITIAL_CASH,
-    MIN_RETURNS_REQUIRED,
-    MIN_STAMPS_REQUIRED,
+    _bars_between,
+    _day_end,
+    _day_start,
+    _engine_for,
+    _pooled_stats,
+    _run_baseline_full_window,
+    _score_segment,
     RESEARCH_WINDOW_END,
     RESEARCH_WINDOW_START,
     STRESS_FACTORS,
@@ -511,111 +516,11 @@ def compile_hypothesis(hyp: DslHypothesis) -> CompiledRule:
 # 驱动器（与 validate.run_factor_rule 同一状态机形状，B2 模式）
 # ---------------------------------------------------------------------------
 
-def run_dsl_rule(eng: BacktestEngine, *, symbol: str, rule: CompiledRule,
+def run_dsl_rule(eng: ResearchEngine, *, symbol: str, rule: CompiledRule,
                  record: CurveRecorder) -> dict[str, object]:
-    """Candidate arm: compiled-rule all-in/cash switch on ``symbol``.
-
-    决策状态（decided_hold）只在翻转时下单——PIT 收盘经
-    ``available_closes`` 读取（决策只用已可用收盘，成交在下一 stamp
-    开盘）；仓位规模用 ``max_affordable_qty``（同一 SIZING_BUFFER/
-    成本口径）；曲线逐 stamp 同步记录（先记录后归档）。"""
-    decided_hold: bool | None = None
-    decisions = 0
-    for ts in eng.timeline:
-        eng.run_to(ts)
-        closes = [float(b.close) for b in eng.available_closes(symbol, ts)]
-        if len(closes) < rule.warmup_closes:
-            record.stamp(ts)
-            continue
-        returns = [b / a - 1.0 for a, b in zip(closes, closes[1:])]
-        target = rule.should_hold(returns)
-        held = eng.account.positions.get(symbol, Decimal("0")) > 0
-        entry = decided_hold is None or target != decided_hold
-        marks = eng.mark_prices(ts)
-        price = marks.get(symbol)
-        if entry and target and not held and price is not None:
-            qty = max_affordable_qty(eng.account.cash_available, price,
-                                     eng.cost)
-            if qty > 0:
-                eng.submit(decision_at=ts, symbol=symbol, side="buy",
-                           qty=Decimal(qty))
-                decisions += 1
-        elif entry and not target and held:
-            held_qty = eng.account.positions.get(symbol, Decimal("0"))
-            if held_qty > 0:
-                eng.submit(decision_at=ts, symbol=symbol, side="sell",
-                           qty=held_qty)
-                decisions += 1
-        decided_hold = target
-        record.stamp(ts)
-    eng.run_to_end()
-    record.stamp(eng.timeline[-1])
-    return {"decisions": decisions,
-            "rejects": sum(1 for e in eng.events if e.kind == "REJECT"),
-            "held_at_end": decided_hold is True}
-
-
-# ---------------------------------------------------------------------------
-# 等基独立实验（镜像 validate.run_hypothesis_experiment；验证层只读）
-# ---------------------------------------------------------------------------
-
-def _day_start(d: dt.date) -> dt.datetime:
-    return dt.datetime(d.year, d.month, d.day, tzinfo=dt.timezone.utc)
-
-
-def _day_end(d: dt.date) -> dt.datetime:
-    return dt.datetime(d.year, d.month, d.day, 23, 59,
-                       tzinfo=dt.timezone.utc)
-
-
-def _bars_between(bars: Mapping[str, Sequence], start: dt.datetime,
-                  end: dt.datetime) -> dict[str, list]:
-    return {s: [b for b in v if start <= b.ts_event_utc <= end]
-            for s, v in bars.items()}
-
-
-def _engine_for(bars: Mapping[str, Sequence], cost, ds_hash: str,
-                code_sha: str, initial_cash: Decimal) -> BacktestEngine:
-    eng = BacktestEngine(bars=bars, initial_cash=initial_cash, seed=0,
-                         dataset_hash=ds_hash, code_hash=code_sha)
-    eng.cost = cost
-    return eng
-
-
-def _score_segment(label: str, start: dt.date, end: dt.date, arm: str,
-                   stamps, eng: BacktestEngine, initial_cash: Decimal,
-                   ) -> SegmentScore:
-    """R3 scoring: period-start base, segment-scoped deltas, contiguous
-    within-segment log returns only（与 validate._score_segment 同法）。"""
-    seg = [s for s in stamps if s[0] >= _day_start(start)]
-    ds_hash = str(eng.run_id["dataset_hash"])
-    if len(seg) < MIN_STAMPS_REQUIRED:
-        return SegmentScore(label=label, start=start.isoformat(),
-                            end=end.isoformat(), arm=arm, stamps=len(seg),
-                            daily_log_returns=(), dataset_hash=ds_hash)
-    rets = []
-    for (_, e0, *_), (_, e1, *_) in zip(seg, seg[1:]):
-        if e0 > 0 and e1 > 0:
-            rets.append(math.log(float(e1) / float(e0)))
-    metrics = curve_metrics(seg, initial_cash=initial_cash, eng=eng,
-                            sessions=len(seg))
-    return SegmentScore(label=label, start=start.isoformat(),
-                        end=end.isoformat(), arm=arm, stamps=len(seg),
-                        daily_log_returns=tuple(rets), dataset_hash=ds_hash,
-                        metrics=metrics)
-
-
-def _pooled_stats(rets: Sequence[float]) -> dict[str, Any]:
-    pooled: dict[str, Any] = {"returns_count": len(rets), "sharpe": None,
-                              "return": None}
-    if len(rets) >= MIN_RETURNS_REQUIRED:      # 预注册常量与 validate 同源
-        mean = sum(rets) / len(rets)
-        var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
-        std = math.sqrt(var)
-        if std > 0:
-            pooled["sharpe"] = round(mean / std * math.sqrt(252.0), 4)
-        pooled["return"] = round(math.exp(sum(rets)) - 1.0, 6)
-    return pooled
+    """Only the signal differs from a registered factor."""
+    return run_return_rule(eng, symbol=symbol, record=record,
+                           warmup=rule.warmup_closes, should_hold=rule.should_hold)
 
 
 def run_dsl_experiment(
@@ -665,7 +570,7 @@ def run_dsl_experiment(
                                       initial_cash)
         for level in stress_factors}
     fw_baseline = {
-        f"x{level}": _run_baseline(window_bars, baseline_symbols,
+        f"x{level}": _run_baseline_full_window(window_bars, baseline_symbols,
                                    level_costs[level], ds_hash, code_sha,
                                    initial_cash)
         for level in stress_factors}
@@ -702,6 +607,11 @@ def run_dsl_experiment(
                     "不参与任何判定，不得改称未见数据",
             "candidate": fw_candidate,
             BASELINE_LABEL: fw_baseline,
+            "same_symbol_buy_hold": {
+                f"x{level}": _run_baseline_full_window(
+                    window_bars, (hyp.symbol,), level_costs[level], ds_hash,
+                    code_sha, initial_cash)
+                for level in stress_factors},
         },
         baseline_b1_full_window=fw_baseline,
         evidence_path=str(Path(output_dir) / "evidence"
@@ -736,19 +646,9 @@ def _run_full_window(rule: CompiledRule, symbol: str,
                      initial_cash: Decimal) -> Mapping[str, object]:
     eng = _engine_for(window_bars, cost, ds_hash, code_sha, initial_cash)
     rec = CurveRecorder(eng)
-    run_dsl_rule(eng, symbol=symbol, rule=rule, record=rec)
-    return curve_metrics(rec.stamps, initial_cash=initial_cash, eng=eng,
-                         sessions=len(rec.stamps))
-
-
-def _run_baseline(window_bars: Mapping[str, Sequence],
-                  symbols: Sequence[str], cost, ds_hash: str, code_sha: str,
-                  initial_cash: Decimal) -> Mapping[str, object]:
-    eng = _engine_for(window_bars, cost, ds_hash, code_sha, initial_cash)
-    rec = CurveRecorder(eng)
-    run_buy_hold(eng, symbols=symbols, record=rec)
-    return curve_metrics(rec.stamps, initial_cash=initial_cash, eng=eng,
-                         sessions=len(rec.stamps))
+    stats = run_dsl_rule(eng, symbol=symbol, rule=rule, record=rec)
+    return {**curve_metrics(rec.stamps, initial_cash=initial_cash, eng=eng),
+            "execution": stats}
 
 
 def _evidence_dict(hyp: DslHypothesis, rule: CompiledRule,

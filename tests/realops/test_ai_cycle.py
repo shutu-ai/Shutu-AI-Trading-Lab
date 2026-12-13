@@ -69,7 +69,7 @@ from trading_lab.research_agent.hypothesis_gen import (  # noqa: E402
     register_dsl_hypotheses,
     scrub_text,
 )
-from trading_lab.backtest.engine import BacktestEngine  # noqa: E402
+from trading_lab.business.research_execution import ResearchEngine  # noqa: E402
 from trading_lab.business.providers import (  # noqa: E402
     DATA_FENCE_BEGIN,
     DATA_FENCE_END,
@@ -435,8 +435,8 @@ def _series(symbol: str, closes: list[str]) -> list[MarketBar]:
     return [_bar(symbol, i, close=c) for i, c in enumerate(closes)]
 
 
-def _engine(bars, initial: Decimal = Decimal("100000")) -> BacktestEngine:
-    return BacktestEngine(bars=bars, initial_cash=initial, seed=0,
+def _engine(bars, initial: Decimal = Decimal("100000")) -> ResearchEngine:
+    return ResearchEngine(bars=bars, initial_cash=initial, seed=0,
                           dataset_hash="synthetic-test-ds",
                           code_hash="synthetic-test-code")
 

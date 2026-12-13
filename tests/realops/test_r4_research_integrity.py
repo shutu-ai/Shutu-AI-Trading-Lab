@@ -24,7 +24,7 @@ for _p in (REPO_ROOT / "src", REPO_ROOT / "tests", REPO_ROOT):
     if _sp not in sys.path:
         sys.path.insert(0, _sp)
 
-from trading_lab.backtest.engine import BacktestEngine  # noqa: E402
+from trading_lab.business.research_execution import ResearchEngine  # noqa: E402
 from trading_lab.business.research import (  # noqa: E402
     CurveRecorder, run_core_satellite,
 )
@@ -63,7 +63,7 @@ def _engine(days=40):
                 - Decimal(j) * Decimal("2")                # oscillating crash
         spy.append(_bar("SPY", d, base_spy + drift))
         qqq.append(_bar("QQQ", d, base_qqq + drift * Decimal("0.6")))
-    eng = BacktestEngine(bars={"SPY": spy, "QQQ": qqq},
+    eng = ResearchEngine(bars={"SPY": spy, "QQQ": qqq},
                          initial_cash=Decimal("100000"), seed=0,
                          dataset_hash="r4-t11", code_hash="r4-t11")
     closes = [(b.ts_event_utc, b.close) for b in spy]

@@ -39,7 +39,8 @@ for _p in (REPO_ROOT / "src", REPO_ROOT / "tests", REPO_ROOT,
     if _sp not in sys.path:
         sys.path.insert(0, _sp)
 
-from trading_lab.backtest.engine import BacktestEngine, DEFAULT_COST  # noqa: E402
+from trading_lab.business.research_execution import ResearchEngine  # noqa: E402
+from trading_lab.backtest.engine import DEFAULT_COST  # noqa: E402
 from trading_lab.business.research import CurveRecorder  # noqa: E402
 from trading_lab.contracts import AdjustmentKind, MarketBar  # noqa: E402
 from trading_lab.research_agent.experiment_registry import (  # noqa: E402
@@ -109,8 +110,8 @@ def _series(symbol: str, closes: list[str]) -> list[MarketBar]:
     return [_bar(symbol, i, close=c) for i, c in enumerate(closes)]
 
 
-def _engine(bars, initial: Decimal = Decimal("100000")) -> BacktestEngine:
-    return BacktestEngine(bars=bars, initial_cash=initial, seed=0,
+def _engine(bars, initial: Decimal = Decimal("100000")) -> ResearchEngine:
+    return ResearchEngine(bars=bars, initial_cash=initial, seed=0,
                           dataset_hash="synthetic-test-ds",
                           code_hash="synthetic-test-code")
 
@@ -342,8 +343,7 @@ class TestFactorRuleArm:
 
     def test_insufficient_warmup_no_trades_but_curve_recorded(self):
         """预热不足（< 因子窗口+1 收盘）→ 不交易、不猜；曲线仍逐段记录。
-        （ stamps 数 = 10 个 session + 末尾复记 1 次——研究驱动器同款
-        模式，curve_metrics 以相邻对取差，复记不产生虚假收益。）"""
+        每个交易日只记录一次收盘估值。"""
         closes = [f"{100 + i:.2f}" for i in range(10)]      # < 21 收盘
         eng = _engine({"SPY": _series("SPY", closes)})
         rec = CurveRecorder(eng)
@@ -351,7 +351,7 @@ class TestFactorRuleArm:
                                  factor_name="momentum_20d", record=rec)
         assert result["decisions"] == 0
         assert eng.account.positions.get("SPY", Decimal("0")) == 0
-        assert len({s[0] for s in rec.stamps}) == 10   # 每个 session 有同步曲线
+        assert len(rec.stamps) == len({s[0] for s in rec.stamps}) == 10
 
     def test_arm_is_deterministic(self):
         closes = [f"{100 * (1.003 ** i):.4f}" for i in range(28)]
