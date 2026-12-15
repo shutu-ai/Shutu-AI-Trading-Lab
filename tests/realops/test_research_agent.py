@@ -143,10 +143,14 @@ class TestFactorPurityAndRegistry:
         for fn in (momentum_20d, mean_reversion_zscore_5d, realized_vol_20d):
             assert fn(rets) == fn(rets)
 
-    def test_preregistered_library_exactly_three_factors(self):
-        """Phase 1 预注册恰好 3 个因子——多一个都是未经 PR 的扩张。"""
+    def test_preregistered_library_exactly_the_pinned_roster(self):
+        """预注册库必须与固定名单完全一致——多一个都是未经 PR 的扩张。
+        Phase 1 恰好 3 个；prereg v2（2026-12-13 §4）经本分支 PR 扩张为
+        3 + 4（门控动量 ×3 档 + 跨资产确认）。"""
         assert set(list_factors()) == {
-            "momentum_20d", "mean_reversion_zscore_5d", "realized_vol_20d"}
+            "momentum_20d", "mean_reversion_zscore_5d", "realized_vol_20d",
+            "regime_gate_mom20_tau020", "regime_gate_mom20_tau025",
+            "regime_gate_mom20_tau030", "xasset_mom20"}
         for name, spec in FACTOR_LIBRARY.items():
             assert spec.preregistered is True
             assert spec.description
