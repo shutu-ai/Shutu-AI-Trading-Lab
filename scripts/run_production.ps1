@@ -23,8 +23,14 @@
 #    a Monday target), past target -> run the catch-up immediately.
 # 2. EVIDENCE: $CycleExit was referenced but never assigned, so
 #    acceptance_evidence.json reported cycle_exit: null. Captured now.
-# 3. HONESTY: the publication-wait comment claimed a 12h bound; the loop
-#    is bounded by the task's ExecutionTimeLimit (P1DT6H). Stated as such.
+# 3. HONESTY (2026-12-05): the publication-wait comment claimed a 12h
+#    bound; the loop was bounded by the task's ExecutionTimeLimit.
+#    (2026-12-15 directive §2): the SAME-DAY publication WAIT is REMOVED
+#    entirely — a same-day firing whose close+publication has not passed
+#    exits NO_OP and the 23:30 evening trigger owns the D-0 decision.
+#    The 06:30 morning trigger only checks/backfills COMPLETED sessions
+#    and can no longer park for hours or IgnoreNew-refuse the evening
+#    trigger.
 #
 # 2026-12-05 readiness-gate fixes (P0, evidence:
 # artifacts/evidence/ops/2026-12-05_readiness_gate/):
@@ -188,11 +194,14 @@ function Write-Evidence {
 }
 
 # ---- run lock (M7, release-freeze round): the ops-vs-tests mutex -----------
-# The publication wait can hold a run for HOURS with zero file writes —
-# mtime-based active-run detection goes blind exactly there. The lock is
-# created before any operational stage and heartbeat-touched in the wait
-# loop and at every stage/evidence boundary. It is NEVER deleted:
-# staleness (>30 min without a heartbeat) is what marks the run idle.
+# A long critical stage (a live update stalling on the vendor) can hold
+# the run for a long time with zero file writes — mtime-based active-run
+# detection goes blind exactly there. The lock is created before any
+# operational stage and heartbeat-touched at every stage/evidence
+# boundary. It is NEVER deleted: staleness (>30 min without a heartbeat)
+# is what marks the run idle. (2026-12-15 §2: the publication wait that
+# used to park a run for hours is gone — a same-day pre-close firing
+# exits NO_OP; the evening trigger owns the D-0 decision.)
 # Task-vs-task overlap stays covered by the scheduler's IgnoreNew; this
 # lock covers run-vs-testsuite (tests/conftest.py refuses to start a
 # pytest session while the lock is fresh — tests/helpers_production_guard.py).
@@ -376,10 +385,9 @@ Touch-RunLock
 # CLEAN (git status --porcelain empty). Any drift — a pull, a checkout,
 # an edit left by Claude Code / Codex — BLOCKs before any stage runs:
 # formal operations run the approved code, never whatever the tree
-# happens to hold right now. The gate is RE-INVOKED after the same-day
-# publication wait (which parks the process unattended for up to ~14.75
-# hours): drift during that window must not execute under a frozen
-# evidence record.
+# happens to hold right now. (2026-12-15 §2: the wrapper no longer
+# parks unattended — the single pre-stage gate invocation covers the
+# whole run.)
 function Test-FreezeGate {
     if (-not $ExpectedRepoSha) { return }
     $freezeHead = ""
@@ -438,25 +446,28 @@ if ((UtcNow).Date -lt $Target) {
     exit 0
 }
 # PAST target (a missed session): fall through and run the catch-up NOW —
-# the wait loop below is naturally skipped because that session's
-# close+publication moment has long passed. run_mode is provisionally
+# its close+publication moment has long passed. run_mode is provisionally
 # CATCHUP here (an early abort must not report NORMAL) and is
 # RE-DERIVED after the merge from the decision target (review M-5).
 if ((UtcNow).Date -gt $Target) { $S.run_mode = "CATCHUP" }
 
+# SAME-DAY PRE-CLOSE guard (directive 2026-12-15 §2): the 06:30 morning
+# trigger only checks/backfills COMPLETED sessions — it must NOT wait
+# for today's close. When the target is TODAY and the close+publication
+# instant has not passed, exit NO_OP: the 23:30 evening trigger owns the
+# D-0 decision. 错窗补跑 (a PAST target), the trading calendar and the
+# PIT constraints are unchanged. The wait loop this replaces parked the
+# morning instance for hours and IgnoreNew-refused the evening trigger.
+if ((UtcNow).Date -eq $Target -and (UtcNow) -lt $targetCloseUtc) {
+    $S.status = "NO_OP"; $S.exit = 0; $S.run_mode = "NO_OP"
+    Add-Stage "no_op" 0 $false ("target {0} is today but close+publication ({1} UTC) has not passed — the evening trigger owns the D-0 decision (no same-day waiting)" -f $TargetIso, $targetCloseUtc.ToString("yyyy-MM-dd HH:mm"))
+    Write-Evidence
+    Write-Host "[production] target session $TargetIso is today but its close+publication has not passed — nothing to do (the evening trigger owns the D-0 decision)"
+    exit 0
+}
+
 # initial evidence BEFORE any stage: a crash during a stage still leaves
 # the run identity + stages-so-far (§5 per-cycle evidence)
-Write-Evidence
-
-# SAME-DAY: wait for the target session's close + publication (bounded by
-# the task's P1DT6H ExecutionTimeLimit, not by any in-script bound)
-while ((UtcNow).Date -eq $Target -and (UtcNow) -lt $targetCloseUtc) {
-    Write-Host "[production] waiting for $((Get-Date $targetCloseUtc).ToString('yyyy-MM-dd HH:mm')) UTC (target session close + publication; bounded by the task's P1DT6H execution limit)"
-    Touch-RunLock
-    Start-Sleep -Seconds 900
-}
-# drift during the unattended wait must not execute under a frozen record
-Test-FreezeGate
 Write-Evidence
 
 # ---- collection-range END (R11 wave-2 §5) ----------------------------------

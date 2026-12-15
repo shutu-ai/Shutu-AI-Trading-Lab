@@ -24,7 +24,7 @@ import pytest
 
 from trading_lab.business.config import load_config
 from trading_lab.business.continuous import ContinuousMockRunner
-from trading_lab.business.daily import ACTION_REJECTED, DailyWorkflow
+from trading_lab.business.daily import DailyWorkflow
 from trading_lab.business.mockexec import FILL_BLOCKED_OVERDRAFT_GUARD
 from trading_lab.business.series import QUALITY_PIT_ASSUMED_NEXT_OPEN
 from trading_lab.business.snapshot_source import (
@@ -123,8 +123,66 @@ class TestFeeReserveAndBudgetCap:
 
 
 # ---------------------------------------------------------------------------
-# A3: overdraft guard — a fill that would make ledger cash negative is
-# blocked BEFORE any book write (broker / OMS / ledger stay untouched)
+# Directive 2026-12-15 §5 成交时缩量 + 订单终结: a fill is sized to what
+# the ledger cash affords at the REAL fill price; the unaffordable
+# remainder terminates (CANCELLED), never a stuck-ACKED order; a fill
+# that cannot afford one share blocks before any book write AND
+# terminates the order.
+# ---------------------------------------------------------------------------
+
+class TestFillTimeShrinkAndTermination:
+    def test_gap_up_buy_shrinks_to_affordable_at_fill_price(self, runner):
+        """The order sized at the decision price meets a gap-up fill price:
+        the affordable portion fills at the REAL price, cash stays >= 0,
+        conservation holds, and the outcome is a fill (never a block)."""
+        marks = {"QQQ": Decimal("400.00")}
+        out = runner.step(asof=_ts(1),
+                          decision=_decision({"QQQ": "1.0"}, _ts(1)),
+                          marks=marks, next_opens={"QQQ": Decimal("420.00")})
+        ledger = runner._stack.ledger
+        # A2 decision-time cap: 99 shares / 39600 USD; fill at 420:
+        # affordable = floor((40000-1)/420) = 95 -> 95*420 + 1 fee
+        assert ledger.cash == Decimal("99.00")
+        assert ledger.positions == {"QQQ": Decimal("95")}
+        assert ledger.conservation_report()["ok"] is True
+        filled = [o for o in out if o.fill_qty is not None]
+        assert len(filled) == 1
+        assert filled[0].fill_qty == Decimal("95")
+        assert filled[0].fill_price == Decimal("420.00")
+        assert any("fill_time_shrink:" in n for n in filled[0].notes), \
+            "the shrink must be disclosed in the outcome notes"
+        assert all(o.outcome_state != FILL_BLOCKED_OVERDRAFT_GUARD
+                   for o in out), \
+            "an affordable portion must fill, not block"
+
+    def test_unaffordable_fill_blocks_and_terminates_the_order(self, runner):
+        """A fill that cannot afford ONE share blocks the fill AND
+        terminates the order — no ACKED-stuck remainder, no book write."""
+        runner._stack.ledger.cash = Decimal("400.00")
+        marks = {"QQQ": Decimal("100.00")}
+        out = runner.step(asof=_ts(1),
+                          decision=_decision({"QQQ": "1.0"}, _ts(1)),
+                          marks=marks, next_opens={"QQQ": Decimal("500.00")})
+        # decision-time: budget 399 -> 3 shares ordered (300 USD);
+        # fill at 500: affordable = floor(399/500) = 0 -> block + terminate
+        blocked = [o for o in out
+                   if o.outcome_state == FILL_BLOCKED_OVERDRAFT_GUARD]
+        assert len(blocked) == 1
+        assert blocked[0].risk_reasons[0].startswith("OVERDRAFT_GUARD:")
+        assert any("order_terminal=CANCELLED" in n
+                   for n in blocked[0].notes), \
+            "the blocked order must terminate"
+        lookup = runner._stack.fake_broker.get_order(
+            blocked[0].client_order_id)
+        assert lookup.found and lookup.state == "CANCELLED", \
+            "the broker order must reach the CANCELLED terminal state"
+        assert runner._stack.ledger.fill_log == []
+        assert runner._stack.ledger.cash == Decimal("400.00")
+
+
+# ---------------------------------------------------------------------------
+# A3 (residual): the sell leg is never blocked; the DailyWorkflow layer
+# counts a shrunk fill as a fill and a blocked fill as a refusal.
 # ---------------------------------------------------------------------------
 
 _GUARD_SESSION_DATES = [dt.date(2024, 1, d) for d in (2, 3, 4)]
@@ -191,27 +249,6 @@ def _write_gap_snapshot(root: Path) -> Path:
 
 
 class TestOverdraftGuard:
-    def test_gap_up_overdraft_blocked_before_any_book_write(self, runner):
-        """A submitted-and-acked order whose next-open fill would cost more
-        than the ledger's cash (gap-up) is blocked: no broker fill event,
-        no OMS fill, no ledger mutation, order stays ACKED."""
-        marks = {"QQQ": Decimal("400.00")}
-        out = runner.step(asof=_ts(1),
-                          decision=_decision({"QQQ": "1.0"}, _ts(1)),
-                          marks=marks, next_opens={"QQQ": Decimal("420.00")})
-        cash = runner._stack.ledger.cash
-        assert cash == Decimal("40000.00"), f"cash mutated to {cash}"
-        assert runner._stack.ledger.fill_log == []
-        blocked = [o for o in out if o.outcome_state
-                   == FILL_BLOCKED_OVERDRAFT_GUARD]
-        assert len(blocked) == 1
-        assert blocked[0].risk_reasons[0].startswith("OVERDRAFT_GUARD:")
-        assert "cash=40000.00" in blocked[0].risk_reasons[0]
-        acked = [o for o in out if o.outcome_state == "ACKED"]
-        assert acked, "order never reached the broker"
-        lookup = runner._stack.fake_broker.get_order(acked[0].client_order_id)
-        assert lookup.found and lookup.state == "ACKED"
-
     def test_sell_fill_never_blocked(self, runner):
         """Sells release cash — the guard is buy-side only, even on a gap."""
         runner._stack.ledger.cash = Decimal("10.00")
@@ -227,9 +264,11 @@ class TestOverdraftGuard:
         # 10 + 100 x 300 - 1 fee
         assert runner._stack.ledger.cash == Decimal("30009.00")
 
-    def test_daily_record_counts_blocked_as_refusal(self, tmp_path: Path):
-        """The DailyWorkflow layer counts a blocked fill as a refusal with
-        the guard reason surfaced in the cycle record."""
+    def test_daily_record_counts_shrunk_fill_as_fill(self, tmp_path: Path):
+        """Directive 2026-12-15 §5: the workflow counts a shrunk fill as a
+        FILL (the executed portion) — the SPY gap-up (400 -> 500) fills
+        the affordable 79 shares at the real price and the order
+        terminates; the day is NOT a refusal day."""
         snapshot = _write_gap_snapshot(tmp_path / "snapshot")
 
         def _asof(i: int) -> dt.datetime:
@@ -252,10 +291,10 @@ class TestOverdraftGuard:
             assert pending.record["decision_status"] == "PENDING"
             executed = wf.run_daily_cycle(asof=_asof(3))
         rec = executed.record
-        assert rec["action"] == ACTION_REJECTED
         block = rec["execution"][0]
-        assert block["fills"] == 0 and block["refusals"] == 1
-        assert any(r.startswith("FILL_BLOCKED_OVERDRAFT_GUARD:OVERDRAFT_GUARD")
-                   for r in rec["reasons"])
-        assert rec["cash"] == "40000.00"
-        assert rec["positions"] == {}
+        assert block["fills"] == 1 and block["refusals"] == 0, \
+            "the affordable portion counts as a fill, not a refusal"
+        assert rec["cash"] == "499.00"          # 40000 - 79*500 - 1 fee
+        assert Decimal(str(rec["positions"]["SPY"])) == 79
+        assert not any(r.startswith("FILL_BLOCKED_OVERDRAFT_GUARD")
+                       for r in rec["reasons"])

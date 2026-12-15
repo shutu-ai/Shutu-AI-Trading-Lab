@@ -71,21 +71,28 @@ def test_stage_exit_codes_are_captured_into_evidence():
         "the null-prone legacy field is gone"
 
 
-def test_publication_wait_heartbeat_touches_the_run_lock():
-    """M7 (release-freeze round): the publication wait is the long silent
-    window — up to hours of 900 s sleeps with zero file writes, exactly
-    where the mtime-based active-run detection goes blind. The run-lock
-    heartbeat must be touched INSIDE the wait loop so the conftest gate
-    stays live through it. The wait cannot be exercised live (a real
-    900 s sleep per iteration), so this is pinned by code contract."""
+def test_wrapper_never_parks_and_pre_close_guard_is_no_op():
+    """Directive 2026-12-15 §2 (migrated from the M7 wait-loop pin): the
+    same-day publication WAIT is REMOVED — the 06:30 morning trigger only
+    checks/backfills COMPLETED sessions, so a same-day firing whose
+    close+publication has not passed must exit NO_OP before any stage
+    (the 23:30 evening trigger owns the D-0 decision). The old loop
+    parked the morning instance for hours and IgnoreNew-refused the
+    evening trigger. Code contract: no Start-Sleep may exist anywhere in
+    the wrapper (it must never park), the guard stays defined, and the
+    run-lock heartbeat survives through the per-stage touches."""
     code = _script_code()
-    start = code.find("while ((UtcNow).Date -eq $Target")
-    assert start != -1, "the publication-wait loop must stay defined"
-    end = code.find("\n}", start)
-    assert end != -1, "unterminated publication-wait loop"
-    loop_body = code[start:end]
-    assert "Touch-RunLock" in loop_body, \
-        "the wait loop must heartbeat the run-lock (M7 mutex coverage)"
+    assert "Start-Sleep" not in code, \
+        "the wrapper must never park (no in-script sleep, directive §2)"
+    guard = code.find("(UtcNow) -lt $targetCloseUtc")
+    assert guard != -1, \
+        "the same-day pre-close NO_OP guard must stay defined"
+    assert "while ((UtcNow).Date -eq $Target" not in code, \
+        "the publication-wait loop must stay removed (directive 2026-12-15 §2)"
+    assert "evening trigger owns the D-0 decision" in code
+    first_stage = code.find("Invoke-Stage ")
+    assert first_stage != -1 and guard < first_stage, \
+        "the pre-close guard runs before any stage"
 
 
 def test_stage_start_heartbeats_the_run_lock():
@@ -107,21 +114,19 @@ def test_stage_start_heartbeats_the_run_lock():
         "the lock must be touched before the stage process starts"
 
 
-def test_freeze_gate_rechecked_after_publication_wait():
-    """Final-review finding 2: the freeze gate evaluated only BEFORE the
-    same-day publication wait leaves up to ~14.75 h unattended drift
-    unverified — an agent editing the frozen tree during the window
-    would execute modified code under a 'frozen' evidence record. The
-    gate must be re-invoked AFTER the wait (before any stage runs)."""
+def test_freeze_gate_single_pre_stage_call_site():
+    """Final-review finding 2, migrated (directive 2026-12-15 §2): the
+    gate used to be RE-INVOKED after the same-day publication wait —
+    that park no longer exists, so the wrapper keeps ONE pre-stage
+    freeze-gate invocation covering the whole run."""
     code = _script_code()
-    wait_end = code.find("while ((UtcNow).Date -eq $Target")
-    assert wait_end != -1
-    after_wait = code.find("Test-FreezeGate", wait_end)
-    assert after_wait != -1, \
-        "the freeze gate must be re-invoked after the publication wait"
-    first_call = code.find("Test-FreezeGate")
-    assert first_call != -1 and first_call < wait_end, \
-        "the gate keeps its pre-wait call site"
+    gate = code.find("Test-FreezeGate")
+    assert gate != -1, "the freeze gate must stay defined"
+    assert code.find("Test-FreezeGate", gate + 1) == -1, \
+        "exactly one gate invocation (no unattended park to re-check)"
+    first_stage = code.find("Invoke-Stage ")
+    assert first_stage != -1 and gate < first_stage, \
+        "the gate runs before any stage"
 
 
 def test_current_data_authorized_set_only_after_scope_check():

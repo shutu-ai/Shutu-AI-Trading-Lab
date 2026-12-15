@@ -24,7 +24,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -77,11 +77,14 @@ BROKER_BEHAVIOR = "MOCK_ONLY"
 RISK_BUDGET_ID = "BUSINESS_DEMO_RISK_BUDGET"
 PORTFOLIO_PRODUCER_ID = "business_mvp_orchestrator_v1"
 
-#: A buy-side fill whose real cost (shares x fill price + commission) would
-#: push the ledger cash negative is blocked BEFORE any book write — the
-#: broker order stays ACKED (caller-driven fills never auto-fill later), the
-#: OMS journal and the mock ledger stay untouched, and the next session's
-#: target re-derivation self-heals. The fill-time counterpart of the
+#: A buy-side fill is sized to what the ledger cash ACTUALLY affords at
+#: the real fill price (directive 2026-12-15 §5 成交时缩量): the
+#: affordable portion fills, the unaffordable remainder is TERMINATED on
+#: the broker (no ACKED-stuck order). A fill that cannot afford one share
+#: is blocked BEFORE any book write — broker order CANCELLED, OMS journal
+#: and mock ledger untouched, next session's target re-derivation
+#: self-heals. RiskEngine's strict INSUFFICIENT_SETTLED_FUNDS stays the
+#: submission-time authority; this is the fill-time counterpart of the
 #: research plane's affordable-share cap (research-cash-v2).
 FILL_BLOCKED_OVERDRAFT_GUARD = "FILL_BLOCKED_OVERDRAFT_GUARD"
 
@@ -416,30 +419,49 @@ class MockExecutionStack:
             raise ValueError(f"side must be buy/sell (got {side!r})")
         if shares <= 0:
             raise ValueError(f"fill shares must be positive (got {shares})")
+        shrunk_requested = None
         if side == "buy":
             needed = ((abs(shares) * price).quantize(Decimal("0.01"))
                       + MOCK_COMMISSION_PER_FILL)
             if self.ledger.cash < needed:
-                guard = (f"OVERDRAFT_GUARD:cash={self.ledger.cash},"
-                         f"needed={needed}")
-                return ExecutionOutcome(
-                    decision_asof_utc=outcome.decision_asof_utc,
-                    intent_id=outcome.intent_id,
-                    client_order_id=outcome.client_order_id,
-                    outcome_state=FILL_BLOCKED_OVERDRAFT_GUARD,
-                    delivered=True,
-                    acknowledged=True,
-                    risk_verdict=outcome.risk_verdict,
-                    risk_reasons=(guard,),
-                    order_notional_usd=outcome.order_notional_usd,
-                    order_shares=outcome.order_shares,
-                    fill_qty=None,
-                    fill_price=None,
-                    notes=outcome.notes + (
-                        f"order_usd={outcome.order_notional_usd}",
-                        guard,
-                    ),
-                )
+                # directive 2026-12-15 §5 成交时缩量: fill what the ledger
+                # cash actually affords at the REAL fill price — the
+                # affordable portion fills, cash never goes negative.
+                budget = self.ledger.cash - MOCK_COMMISSION_PER_FILL
+                affordable = ((budget / price).to_integral_value(
+                    rounding=ROUND_DOWN) if budget > 0 else Decimal("0"))
+                if affordable >= 1:
+                    shrunk_requested = abs(shares)
+                    shares = affordable
+                else:
+                    # §5 order termination: nothing affordable -> block
+                    # the fill AND terminate the order (no ACKED-stuck
+                    # remainder); no book write happens.
+                    receipt = self._refs.broker.cancel_order(
+                        outcome.client_order_id,
+                        self._refs.fence.monotonic_epoch)
+                    guard = (f"OVERDRAFT_GUARD:cash={self.ledger.cash},"
+                             f"needed={needed}")
+                    return ExecutionOutcome(
+                        decision_asof_utc=outcome.decision_asof_utc,
+                        intent_id=outcome.intent_id,
+                        client_order_id=outcome.client_order_id,
+                        outcome_state=FILL_BLOCKED_OVERDRAFT_GUARD,
+                        delivered=True,
+                        acknowledged=True,
+                        risk_verdict=outcome.risk_verdict,
+                        risk_reasons=(guard,),
+                        order_notional_usd=outcome.order_notional_usd,
+                        order_shares=outcome.order_shares,
+                        fill_qty=None,
+                        fill_price=None,
+                        notes=outcome.notes + (
+                            f"order_usd={outcome.order_notional_usd}",
+                            guard,
+                            "order_terminal=CANCELLED" if receipt.cancelled
+                            else "order_terminal=CANCEL_PENDING",
+                        ),
+                    )
         coid = outcome.client_order_id
         fill_usd = (abs(shares) * price).quantize(Decimal("0.01"))
         # the execution price differs from the decision price, so shares x
@@ -470,6 +492,26 @@ class MockExecutionStack:
             f"shares_at_decision_price={outcome.order_shares}",
             f"fill_usd={fill_usd}",
         )
+        if shrunk_requested is not None:
+            # §5 order termination: cancel the unaffordable remainder.
+            # Under the USD-order contract the journal may already show
+            # the order fully consumed at the capped USD notional (the
+            # ledger still records the REAL share count) — only a real
+            # PARTIALLY_FILLED remainder is cancelled; the outcome_state
+            # stays the PRE-cancel fill state so the workflow counts the
+            # executed portion as a fill, never as a refusal.
+            if terminal == "PARTIALLY_FILLED":
+                receipt = self._refs.broker.cancel_order(
+                    coid, self._refs.fence.monotonic_epoch)
+                remainder_terminal = ("CANCELLED" if receipt.cancelled
+                                      else "CANCEL_PENDING")
+            else:
+                remainder_terminal = terminal
+            notes = notes + (
+                f"fill_time_shrink:requested_shares={shrunk_requested},"
+                f"affordable_shares={abs(shares)},fill_price={price}",
+                f"order_terminal={remainder_terminal}",
+            )
         return ExecutionOutcome(
             decision_asof_utc=outcome.decision_asof_utc,
             intent_id=outcome.intent_id,
