@@ -145,9 +145,17 @@ def load_research_history(*, experiments: ExperimentRegistry,
     latest: dict[str, object] = {}
     for row in hyp_rows:                       # archival order, latest wins
         latest[row.hypothesis_id] = row
+    # 2026-12-15 §5 研究证据有效视图: entries whose hypothesis_id appears
+    # in the verified supersession register carry a "superseded" marker —
+    # the OLD verdict stays verbatim (登记簿永不改写), the view only makes
+    # the replacement fact visible to every consumer (AI prompt, reports).
+    sup_rows: list[dict[str, object]] = []
+    if supersession_path is not None:
+        sup_rows = read_supersession_register(supersession_path)
+    sup_by_id = {r["hypothesis_id"]: r for r in sup_rows}
     entries = []
     for row in latest.values():                # type: ignore[union-attr]
-        entries.append({
+        entry: dict[str, object] = {
             "hypothesis_id": row.hypothesis_id,
             "factor_name": row.factor_name,
             "symbol": row.symbol,
@@ -155,7 +163,16 @@ def load_research_history(*, experiments: ExperimentRegistry,
             "verdict": row.verdict,
             "reasons": list(row.reasons),
             "statement": row.statement[:MAX_STATEMENT_CHARS],
-        })
+        }
+        sup = sup_by_id.get(row.hypothesis_id)
+        if sup is not None:
+            entry["superseded"] = {
+                "cash_v2_verdict": sup["cash_v2_verdict"],
+                "old_verdict": sup["old_verdict"],
+                "evidence_ref": sup["evidence_ref"],
+                "superseded_at": sup["superseded_at"],
+            }
+        entries.append(entry)
 
     falsified = [e for e in entries if e["status"] == ARCHIVED]
     validated = [e for e in entries if e["status"] == VALIDATED]
@@ -182,14 +199,12 @@ def load_research_history(*, experiments: ExperimentRegistry,
             "新方向都可以，但同一被证伪规则的原样重提不会被登记（同 id "
             "拒绝）"),
     }
-    if supersession_path is not None:
-        sup_rows = read_supersession_register(supersession_path)
-        if sup_rows:
-            history["cash_v2_supersession"] = {
-                "count": len(sup_rows),
-                "entries": sup_rows[-max_entries:],
-                "disclosure": SUPERSESSION_DISCLOSURE,
-            }
+    if sup_rows:
+        history["cash_v2_supersession"] = {
+            "count": len(sup_rows),
+            "entries": sup_rows[-max_entries:],
+            "disclosure": SUPERSESSION_DISCLOSURE,
+        }
     return history
 
 

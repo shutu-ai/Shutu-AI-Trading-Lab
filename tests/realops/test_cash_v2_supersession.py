@@ -145,6 +145,34 @@ class TestHistoryInjection:
             supersession_path=tmp_path / "nope.jsonl")
         assert "cash_v2_supersession" not in history
 
+    def test_entries_carry_superseded_marker_valid_view(self, tmp_path):
+        """2026-12-15 §5 研究证据有效视图: entries whose hypothesis_id is in
+        the register carry the "superseded" marker (old verdict verbatim,
+        replacement facts attached); entries absent from the register are
+        untouched."""
+        ids = [f"{i:06d}" + "0" * 58 for i in range(3)]
+        _seed_ledger(tmp_path, ids)
+        replay = _write_replay(tmp_path, [
+            _replay_row(ids[0], "qqq_vol25_lowvol_gate_026", "PASS", "PASS"),
+            _replay_row(ids[1], "mean_reversion_zscore_5d", "FAIL", "PASS"),
+        ])
+        register_main(["--replay", str(replay),
+                       "--registry-dir", str(tmp_path)])
+        history = load_research_history(
+            experiments=ExperimentRegistry(tmp_path / "experiments.jsonl"),
+            hypotheses=HypothesisLedger(tmp_path / "hypotheses.jsonl"),
+            supersession_path=tmp_path / "supersession_cash_v2.jsonl")
+        by_id = {e["hypothesis_id"]: e
+                 for e in history["latest_by_hypothesis"]}
+        marked = by_id[ids[0]]
+        assert marked["superseded"]["cash_v2_verdict"] == "PASS"
+        assert marked["superseded"]["old_verdict"] == "PASS"
+        assert marked["superseded"]["evidence_ref"]
+        assert marked["verdict"] != "SUPERSEDED", \
+            "the old verdict is never rewritten — only annotated"
+        assert "superseded" not in by_id[ids[2]], \
+            "a hypothesis absent from the register carries no marker"
+
     def test_tampered_register_refuses_history(self, tmp_path):
         ids, exp, sup = self._prepare(tmp_path)
         good = json.loads(sup.read_text(encoding="utf-8").splitlines()[0])
