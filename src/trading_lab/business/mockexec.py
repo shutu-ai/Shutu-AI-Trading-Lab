@@ -201,6 +201,7 @@ class _StackRefs:
     audit: AuditLog
     journal: OrderJournal
     fence: FenceCoordinator
+    egress: BrokerEgress
     broker: FakeBroker
     ks: KillSwitch
     risk: RiskEngine
@@ -277,6 +278,7 @@ class MockExecutionStack:
             ),
         )
         self._refs = _StackRefs(audit=audit, journal=journal, fence=fence,
+                                egress=egress,
                                 broker=broker, ks=ks, risk=risk, oms=oms,
                                 gate=gate, producer=producer,
                                 secrets=secrets, policy=policy)
@@ -436,10 +438,13 @@ class MockExecutionStack:
                 else:
                     # §5 order termination: nothing affordable -> block
                     # the fill AND terminate the order (no ACKED-stuck
-                    # remainder); no book write happens.
-                    receipt = self._refs.broker.cancel_order(
-                        outcome.client_order_id,
-                        self._refs.fence.monotonic_epoch)
+                    # remainder); no book write happens. The cancel goes
+                    # through the fence-wrapped egress plane (a FRESH
+                    # token — fencing take-over semantics), audited and
+                    # journal-checked like every other broker action.
+                    token = self._refs.fence.acquire(self._now_fn())
+                    receipt = self._refs.egress.cancel(
+                        token, outcome.client_order_id)
                     guard = (f"OVERDRAFT_GUARD:cash={self.ledger.cash},"
                              f"needed={needed}")
                     return ExecutionOutcome(
@@ -501,8 +506,8 @@ class MockExecutionStack:
             # stays the PRE-cancel fill state so the workflow counts the
             # executed portion as a fill, never as a refusal.
             if terminal == "PARTIALLY_FILLED":
-                receipt = self._refs.broker.cancel_order(
-                    coid, self._refs.fence.monotonic_epoch)
+                token = self._refs.fence.acquire(self._now_fn())
+                receipt = self._refs.egress.cancel(token, coid)
                 remainder_terminal = ("CANCELLED" if receipt.cancelled
                                       else "CANCEL_PENDING")
             else:
