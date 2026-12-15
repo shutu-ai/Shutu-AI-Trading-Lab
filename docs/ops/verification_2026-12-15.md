@@ -89,13 +89,19 @@ NO_OP 退出，等待循环删除；晚间 23:30 实例持有 D-0；错窗补跑
 | 验收项 | 状态 | 依据 |
 |---|---|---|
 | R10_RUNNING | **PASS** | tick 1863 实时、heartbeat 08:13Z、单实例锁 pid 36572 活跃 |
-| MARKET_COLLECTION_RECOVERED | **OBSERVING** | 行情采集从未中断（bars 至 12-14 完整）；今日会话 13:30 UTC 开盘后验证实时 bar 恢复 |
+| MARKET_COLLECTION_RECOVERED | **PASS** | 今日会话已重开：phase=IN_SESSION、stream SUBSCRIBED/HEALTHY、tick 2379；`stream/bars/2026-12-15.jsonl` 在位（13:30 UTC 开盘后实测） |
 | DAILY_RUN_RECOVERED | **OBSERVING** | 今日链 RUNNING 中（设计内等待）；23:15 UTC 后按 12-14 模式完成决策后转 PASS |
 | MORNING_EVENING_NO_CONFLICT | **PENDING_DEPLOY** | §2 修复完成合并部署后验证 |
 | LEDGER_INTEGRITY | **PASS** | §4 八账本三重复核 |
 | SINGLE_INSTANCE | **PASS** | runtime.pid=36572 活跃；IgnoreNew 拒绝重复触发（0x800710E0）；VerifyOnly 门待补跑记录 |
 | AUTO_RECOVERY_VERIFIED | **PENDING_DEPLOY** | §3 验证器日间巡检+受控恢复实现并部署后验证 |
 | OPS_VERIFIER_HEALTHY | **PASS_WITH_SCOPE** | 12-15 00:20 正常运行并 exit 1=如实上报 ANOMALY（新鲜度 78.2h，见 §2 根因）；验证器行为正确 |
+
+**R10 分析自愈实测（13:35 UTC 窗口后复核）**：`fired_windows` 新增
+`2026-12-15T13:35`；`last_analysis_at = 2026-12-15T13:35:06Z`（窗口分秒
+命中根因预测）；`analyzed_events` 103→104（新 gdelt 事件被消费）；
+`assessment_latest.json` 15:35:11 本地重写。**§4 根因结论（输入饿停、
+管线按设计运行）被实测确认；进程零干预恢复。**
 
 安全边界未变：`HOLDOUT=SEALED`、`PAPER_WRITE=NOT_AUTHORIZED`、
 `LIVE_TRADING=PROHIBITED`。本轮零 LLM 调用、零生产写入。
