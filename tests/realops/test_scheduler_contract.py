@@ -90,9 +90,10 @@ def test_wrapper_never_parks_and_pre_close_guard_is_no_op():
     assert "while ((UtcNow).Date -eq $Target" not in code, \
         "the publication-wait loop must stay removed (directive 2026-12-15 §2)"
     assert "evening trigger owns the D-0 decision" in code
-    first_stage = code.find("Invoke-Stage ")
+    first_stage = code.find('Invoke-Stage "')
     assert first_stage != -1 and guard < first_stage, \
-        "the pre-close guard runs before any stage"
+        "the pre-close guard runs before any stage CALL (the function " \
+        "definition is not a call site)"
 
 
 def test_stage_start_heartbeats_the_run_lock():
@@ -120,13 +121,13 @@ def test_freeze_gate_single_pre_stage_call_site():
     that park no longer exists, so the wrapper keeps ONE pre-stage
     freeze-gate invocation covering the whole run."""
     code = _script_code()
-    gate = code.find("Test-FreezeGate")
-    assert gate != -1, "the freeze gate must stay defined"
-    assert code.find("Test-FreezeGate", gate + 1) == -1, \
+    gate_calls = [m.start() for m in
+                  re.finditer(r"(?<!function )Test-FreezeGate", code)]
+    assert len(gate_calls) == 1, \
         "exactly one gate invocation (no unattended park to re-check)"
-    first_stage = code.find("Invoke-Stage ")
-    assert first_stage != -1 and gate < first_stage, \
-        "the gate runs before any stage"
+    first_stage = code.find('Invoke-Stage "')
+    assert first_stage != -1 and gate_calls[0] < first_stage, \
+        "the gate runs before any stage CALL"
 
 
 def test_current_data_authorized_set_only_after_scope_check():
