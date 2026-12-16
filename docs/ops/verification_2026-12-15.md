@@ -89,7 +89,7 @@ NO_OP 退出，等待循环删除；晚间 23:30 实例持有 D-0；错窗补跑
 | 验收项 | 状态 | 依据 |
 |---|---|---|
 | R10_RUNNING | **PASS** | tick 1863 实时、heartbeat 08:13Z、单实例锁 pid 36572 活跃 |
-| MARKET_COLLECTION_RECOVERED | **PASS** | 今日会话已重开：phase=IN_SESSION、stream SUBSCRIBED/HEALTHY、tick 2379；`stream/bars/2026-12-15.jsonl` 在位（13:30 UTC 开盘后实测） |
+| MARKET_COLLECTION_RECOVERED | **PASS** | 今日会话已重开：phase=IN_SESSION、stream SUBSCRIBED/HEALTHY、tick 2379；`stream/bars/2026-12-15.jsonl` 在位。**勘误（12-16 裁决 §6）**：本文初稿"13:30 UTC 开盘"为报告笔误——美股冬令时 9:30 ET = **14:30 UTC**；运行时日历与会话逻辑无误，日历文件本身不含该错误 |
 | DAILY_RUN_RECOVERED | **PASS** | 12-15 证据：COMPLETED exit 0、NORMAL、target 2026-12-15、decision_asof 21:30:03Z real_clock、cutoff=12-14T21:00Z（声明 PIT 规则）、13 stage 全 0、PENDING pending_open=1 REAL:DEEPSEEK；八账本 processed 均含 12-15。23:30 晚间触发无 evidence 文件=再度被 IgnoreNew 拒（晨间实例 23:30:15 收尾）——部署前最后一次 |
 | MORNING_EVENING_NO_CONFLICT | **PENDING_DEPLOY** | §2 修复完成合并部署后验证 |
 | LEDGER_INTEGRITY | **PASS** | §4 八账本三重复核 |
@@ -125,8 +125,22 @@ NO_OP 退出，等待循环删除；晚间 23:30 实例持有 D-0；错窗补跑
    （有限重试/退避/次数上限/单实例核查/事故证据；授权失败、风控违规、
    账本不一致、未知订单态、状态损坏一律 fail-closed；正常等待/无交易日/
    NO_OP 不触发误重启）。
-5. 合并与部署顺序（阈值先声明后执行）：head 双平台 CI 绿 →
-   **本地全量回归**（今晚生产链完成、隔离锁变陈旧后，~00:00 本地）→
-   main CI → 静默窗重冻结部署（~00:05–00:15，晨触发 06:30 前）→
-   次晨核验 §7 验收项转 PASS。
+5. 合并与部署顺序（阈值先声明后执行，12-16 裁决 §2/§3 确认）：head 双平台 CI 绿 →
+   **本地全量回归**（今晚生产链完成、隔离锁变陈旧后）→ 自动合并 →
+   main CI 通过后才部署 → 安全窗口内重冻结/任务版本同步/单实例验证/
+   账本核查（不限具体分钟）→ 次晨核验验收项转 PASS。
+
+## 7. 2026-12-16 运营部署补充裁决（落档与执行状态）
+
+| # | 裁决 | 执行状态 |
+|---|---|---|
+| 1 | 不干扰 336f761 现行实例，保留 12-16 正常 D-0 | ✓ 今日实例未触碰，D-0 今晚按旧流程完成 |
+| 2 | head 双平台 CI + 本地全量回归 → 自动合并；main CI 通过后才部署 | head CI 绿；本地回归今晚锁陈旧后执行 |
+| 3 | 安全窗口内重冻结/任务版本同步/单实例验证/账本核查，不限分钟 | 按 §6 第 5 条 runbook 执行 |
+| 4 | MORNING_EVENING_NO_CONFLICT：次日晨间 NO_OP 实测 + 晚间独立 D-0 后才 PASS | 维持 PENDING_DEPLOY，判据照此执行 |
+| 5 | 成交金额 vs OMS/Broker/账本一致性，关注 CANCEL_PENDING 与余量终结 | 12-15 复核：conservation ×8 + 持仓回放 ×8；C 组 broker_event_seq=4/intent_seq=2 自洽；**全状态文件 0 个 CANCEL 状态**（新终结路径部署后才有；烟雾测试已验证 CANCELLED 终态）。不强制产生交易 ✓ |
+| 6 | 冬令时开盘核查 | **报告笔误**（13:30→14:30 UTC 已勘误）；运行时日历/会话逻辑无错 |
+| 7 | OpsVerifier 日间巡检+受控恢复：完成功能，未实际验证保持 PENDING | 已批准下一会话实施（方案存档）；AUTO_RECOVERY_VERIFIED 维持 PENDING |
+| 8 | Cash V2 替代证据=有效研究依据；旧统计标注历史口径 | ✓ B2 有效视图带 `superseded` 标注 + SUPERSESSION_DISCLOSURE（HIST-EXP-UNVERIFIED 在位）；历史 20 条判定保留原值 |
+| 9 | 2027 日历 + AUTH-A/C 续期纳入 12-20 前统一核查，未授权不自行展期 | **基线已核**：AUTH-A-CONTINUOUS-20261130 scope end **2026-12-31**（6/日）；日历 `nyse-2026-current-operator-v1` valid_until **2026-12-31**、无 2027 会话。2027-01 首个会话起链将 fail-closed BLOCKED——两项均须操作者签批（操作者专属），列为 12-20 前最高优先 |
 
