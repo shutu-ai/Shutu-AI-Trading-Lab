@@ -153,20 +153,18 @@ NO_OP 退出，等待循环删除；晚间 23:30 实例持有 D-0；错窗补跑
    数据源静默（合法 CADENCE_WAIT、无新信息）/ 可恢复异常（进程异常退出、
    可确认卡死、可恢复网络、无写入者残留锁）/ 必须人工的安全异常（授权、
    风控、账本、未知订单态、状态损坏）。
-3. **授权有效期盘点（12-16 只读）**：
-   - AUTH-A-CONTINUOUS-20261130：verifier 台账 expires **2027-12-31**
-     （2026-12-12 已签 `AUTH-A_C_RENEWAL_SIGNED_2026-12-12.md`）；
-   - AUTH-C-UNATTENDED-OPS-20261205：expires **2027-12-31**（同上）；
-   - **差异待操作者确认**：机器可读 scope 记录
-     `C:\shutu\secrets\continuous_data_authorization_record.json` 仍为
-     end=2026-12-31——签署（2027-12-31）与落地（2026-12-31）不一致，
-     2027-01-01 起链会 BLOCKED。若 12-12 签署即为有效授权，需把 scope
-     记录同步至 2027-12-31（仅落地已签范围，**不自行扩大、不自行签署**，
-     等待操作者确认后执行）；
-   - AUTH-A-RT（stream iex，两批）：end **2027-03-08**，按 14 天提醒前置
-     约需 2027-02 中旬续期材料；
+3. **授权有效期盘点（12-16 只读 + 已授权同步）**：
+   - **AUTH-A 已同步（最终裁决 §1）**：12-12 签署文件（同范围展期 12 个月、
+     ref/预算不变）核对无误后，机器可读记录
+     `secrets\continuous_data_authorization_record.json` scope.end
+     2026-12-31 → **2027-12-31**（字节级最小替换，kind/symbols/start/
+     budget 校验不变）。签署文件、运行闸门、验证器台账三者现已一致。
+     2027 日历 valid_until 为剩余阻塞（见第 4 条，常设授权覆盖）；
+   - **AUTH-A-RT 保持 2027-03-08**（最终裁决 §4 明示，覆盖 12-12 文件的
+     RT 随延表述）：2027-02 中旬由 §3 QuickCheck 自动生成续期提醒与材料；
    - 其余信息源授权（fed_press/gdelt/edgar/bea/bls，auth_states.json）：
-     schema 无顶层 scope.end，下会话逐源盘点。
+     schema 无顶层 scope.end，下会话逐源盘点，不自行扩大；
+   - 授权一致性检查并入现有 OpsVerifier（最终裁决 §5，随 §3 实施）。
 4. 2027 交易日历：待备（交易日/半日/节假日/夏冬令时），**不得凭记忆手写**，
    以 NYSE 官方日历为准（source_refs 已在 configs/current_calendar.yaml）；
    valid_until 同步延长需操作者确认。
