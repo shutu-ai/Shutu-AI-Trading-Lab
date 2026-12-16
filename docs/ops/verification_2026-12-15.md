@@ -90,7 +90,7 @@ NO_OP 退出，等待循环删除；晚间 23:30 实例持有 D-0；错窗补跑
 |---|---|---|
 | R10_RUNNING | **PASS** | tick 1863 实时、heartbeat 08:13Z、单实例锁 pid 36572 活跃 |
 | MARKET_COLLECTION_RECOVERED | **PASS** | 今日会话已重开：phase=IN_SESSION、stream SUBSCRIBED/HEALTHY、tick 2379；`stream/bars/2026-12-15.jsonl` 在位（13:30 UTC 开盘后实测） |
-| DAILY_RUN_RECOVERED | **OBSERVING** | 今日链 RUNNING 中（设计内等待）；23:15 UTC 后按 12-14 模式完成决策后转 PASS |
+| DAILY_RUN_RECOVERED | **PASS** | 12-15 证据：COMPLETED exit 0、NORMAL、target 2026-12-15、decision_asof 21:30:03Z real_clock、cutoff=12-14T21:00Z（声明 PIT 规则）、13 stage 全 0、PENDING pending_open=1 REAL:DEEPSEEK；八账本 processed 均含 12-15。23:30 晚间触发无 evidence 文件=再度被 IgnoreNew 拒（晨间实例 23:30:15 收尾）——部署前最后一次 |
 | MORNING_EVENING_NO_CONFLICT | **PENDING_DEPLOY** | §2 修复完成合并部署后验证 |
 | LEDGER_INTEGRITY | **PASS** | §4 八账本三重复核 |
 | SINGLE_INSTANCE | **PASS** | runtime.pid=36572 活跃；IgnoreNew 拒绝重复触发（0x800710E0）；VerifyOnly 门待补跑记录 |
