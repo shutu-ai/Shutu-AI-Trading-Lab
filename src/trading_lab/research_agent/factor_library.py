@@ -31,12 +31,15 @@ __all__ = [
     "FactorSpec",
     "MR_WINDOW",
     "MOMENTUM_WINDOW",
+    "REGIME_TAUS",
     "VOL_WINDOW",
     "compute_factor",
+    "gated_momentum",
     "list_factors",
     "mean_reversion_zscore_5d",
     "momentum_20d",
     "realized_vol_20d",
+    "xasset_momentum_20d",
 ]
 
 MOMENTUM_WINDOW = 20
@@ -109,6 +112,38 @@ def realized_vol_20d(daily_returns: Sequence[float]) -> float | None:
     return _sample_std(values[-VOL_WINDOW:]) * math.sqrt(ANNUALIZATION_DAYS)
 
 
+#: prereg v2（2026-12-13 指令 §4）：市场状态门控动量的三个预注册 τ 档
+REGIME_TAUS = (0.20, 0.25, 0.30)
+
+
+def gated_momentum(tau: float) -> Callable[[Sequence[float]], float | None]:
+    """市场状态门控动量（复合因子）：仅当同一收益流的 20d 年化实现波动
+    ≤ ``tau`` 时返回 momentum_20d 值，否则 ``None``（缺信号 = 持有判定
+    为假，走既有 hold-positive 规则路径，无需新管线）。
+
+    门控在因子值内部完成，两路子因子取自同一收益流（同一 PIT 序列），
+    不引入第二价格源；样本不足或任一路子因子无定义 → ``None``。
+    """
+    def fn(daily_returns: Sequence[float]) -> float | None:
+        mom = momentum_20d(daily_returns)
+        if mom is None:
+            return None
+        vol = realized_vol_20d(daily_returns)
+        if vol is None or vol > tau:
+            return None
+        return mom
+    return fn
+
+
+def xasset_momentum_20d(daily_returns: Sequence[float]) -> float | None:
+    """跨资产确认因子：本标的侧的 20d 动量（配对标的侧由规则层在
+    同一引擎同一时点上读取，见 ``validate.FactorRule.other_symbol``）。
+
+    本函数只依赖本标的收益流；确认语义 = 双侧动量同时 > 0。
+    """
+    return momentum_20d(daily_returns)
+
+
 @dataclass(frozen=True)
 class FactorSpec:
     """One preregistered factor: pure function + preregistered window."""
@@ -142,6 +177,32 @@ FACTOR_LIBRARY: Mapping[str, FactorSpec] = {
         window=VOL_WINDOW,
         description="annualized (×√252) sample std of the last 20 "
                     "daily returns",
+    ),
+    # -- prereg v2（2026-12-13 指令 §4）新机制家族 -------------------------
+    "regime_gate_mom20_tau020": FactorSpec(
+        name="regime_gate_mom20_tau020",
+        fn=gated_momentum(REGIME_TAUS[0]), window=VOL_WINDOW,
+        description="momentum_20d only while 20d annualized vol <= 0.20 "
+                    "(regime gate inside the factor value)",
+    ),
+    "regime_gate_mom20_tau025": FactorSpec(
+        name="regime_gate_mom20_tau025",
+        fn=gated_momentum(REGIME_TAUS[1]), window=VOL_WINDOW,
+        description="momentum_20d only while 20d annualized vol <= 0.25 "
+                    "(regime gate inside the factor value)",
+    ),
+    "regime_gate_mom20_tau030": FactorSpec(
+        name="regime_gate_mom20_tau030",
+        fn=gated_momentum(REGIME_TAUS[2]), window=VOL_WINDOW,
+        description="momentum_20d only while 20d annualized vol <= 0.30 "
+                    "(regime gate inside the factor value)",
+    ),
+    "xasset_mom20": FactorSpec(
+        name="xasset_mom20",
+        fn=xasset_momentum_20d, window=MOMENTUM_WINDOW,
+        description="own momentum_20d; the rule layer additionally "
+                    "requires the fixed pair partner's momentum_20d > 0 "
+                    "at the same stamp (pair-confirm semantics)",
     ),
 }
 

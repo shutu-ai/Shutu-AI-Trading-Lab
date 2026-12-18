@@ -21,30 +21,10 @@ sys.path.insert(0, str(ROOT / "src"))
 from trading_lab.business import research
 from trading_lab.research_agent import dsl, validate as va
 from trading_lab.research_agent.hypothesis import hypothesis_id_for
+from trading_lab.research_agent.research_metrics import paired_months
 
 FAMILY = 20
 WINDOW = (*va.WF_FOLDS, ("FINAL_OOS", va.FINAL_OOS_START, va.RESEARCH_WINDOW_END))
-
-
-def paired_months(candidate, benchmark):
-    """Exploratory one-sided sign test, Bonferroni across the fixed family."""
-    unknown = {"status": "INCONCLUSIVE", "adjusted_p": None}
-    if not candidate or candidate.keys() != benchmark.keys():
-        return unknown
-    months = defaultdict(float)
-    for day in sorted(candidate):
-        delta = candidate[day] - benchmark[day]
-        if not math.isfinite(delta):
-            return unknown
-        months[day.strftime("%Y-%m")] += delta
-    wins = sum(d > 0 for d in months.values())
-    n = sum(d != 0 for d in months.values())
-    if n < 12:
-        return {**unknown, "wins": wins, "months": n}
-    upper = sum(math.comb(n, k) for k in range(wins, n + 1)) / 2**n
-    p = min(1.0, upper * FAMILY)
-    return {"wins": wins, "months": n, "raw_p": upper, "adjusted_p": p,
-            "status": "FLAG" if p <= 0.05 else "NO_FLAG"}
 
 
 def segment_returns(stamps):

@@ -171,9 +171,12 @@ class TestHypothesisId:
 class TestEnumerateUnverified:
     def test_full_cross_product_in_deterministic_order(self, tmp_path):
         ledger = HypothesisLedger(tmp_path / "hypotheses.jsonl")
+        # prereg v2 扩张后 7 因子 × 2 标的 = 14；cap 提到 14 以看到全积
         specs, deferred = enumerate_unverified(
-            symbols=("SPY", "QQQ"), ledger=ledger)
-        assert len(specs) == 6 and deferred == 0
+            symbols=("SPY", "QQQ"), ledger=ledger,
+            trial_cap=2 * len(list_factors()))
+        assert deferred == 0
+        assert len(specs) == 2 * len(list_factors())
         # factor registration order × sorted symbols
         expected = [(f, s) for f in list_factors() for s in ("QQQ", "SPY")]
         assert [(s.factor_name, s.symbol) for s in specs] == expected
@@ -189,12 +192,13 @@ class TestEnumerateUnverified:
         assert specs == [] and deferred == 0
 
     def test_trial_cap_enforced_with_disclosed_deferral(self, tmp_path):
-        """每轮试验数上限 12（预注册）：本轮 6 ≤ 12 全量；cap 收紧时
-        返回前 cap 个并如实披露 deferred 数量。"""
+        """每轮试验数上限 12（预注册）：cap 收紧时返回前 cap 个并如实
+        披露 deferred 数量（prereg v2 扩张后全积 = 14）。"""
         ledger = HypothesisLedger(tmp_path / "hypotheses.jsonl")
+        total = 2 * len(list_factors())
         specs, deferred = enumerate_unverified(
             symbols=("SPY", "QQQ"), ledger=ledger, trial_cap=4)
-        assert len(specs) == 4 and deferred == 2
+        assert len(specs) == 4 and deferred == total - 4
         assert MAX_TRIALS_PER_ROUND == 12        # 预注册上限本身
 
     def test_specs_bind_statement_symbol_and_prereg(self, tmp_path):
@@ -768,6 +772,14 @@ class TestResearchCycleRunner:
             assert nri["falsified"]
             assert all("factor_name" in f and "reasons" in f
                        for f in nri["falsified"])
+
+    def test_cycle_report_prereg_label_matches_specs(self, tmp_path):
+        """审查修复（2026-12-13）：cycle 报告的 prereg 标签必须来自本轮
+        specs 的真实 prereg，而不是硬编码 v1 常量——v2 家族轮次的落盘
+        报告不得与其自身逐假设证据相互矛盾。"""
+        report, _, _ = self._run(
+            tmp_path, factors=("regime_gate_mom20_tau025",))
+        assert report["study_prereg"] == "r7-c-line-prereg-v2"
 
     def test_second_round_skips_registered_hypotheses(self, tmp_path):
         """闭环可重复运行：已登记组合（任何状态）不再重复试验。"""

@@ -93,6 +93,36 @@ def test_future_target_is_no_op(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Directive 2026-12-15 §2: a SAME-DAY morning firing whose close+publication
+# has not passed must exit NO_OP — the 06:30 trigger only checks/backfills
+# COMPLETED sessions; the 23:30 evening trigger owns the D-0 decision. The
+# old behavior (a 900s wait loop parking the morning instance until 21:15Z)
+# held the task Running all day and IgnoreNew-refused the evening trigger.
+# ---------------------------------------------------------------------------
+
+
+def test_same_day_morning_before_close_is_no_op(tmp_path):
+    shim = ShimPython(tmp_path / "shim")
+    shim.configure({"next_trading_day.py": [
+        {"exit": 0, "stdout": _deriv("2026-12-04", BOUNDED_1204)}]})
+    secrets = _secrets(tmp_path)
+    run = _run(tmp_path, shim, secrets, [],
+               now="2026-12-04T04:30:00Z")   # morning firing, pre-close
+    assert run.returncode == 0, run.output
+    assert "evening trigger owns the D-0 decision" in run.output
+    ev = run.evidence
+    assert ev is not None and ev["status"] == "NO_OP"
+    assert ev["run_mode"] == "NO_OP"
+    assert ev["target_session"] == "2026-12-04"
+    assert ev["stages"]["no_op"]["exit"] == 0
+    assert _calls(shim, "update_market_data.py") == [], \
+        "a pre-close morning NO_OP collects nothing (AUTH-A budget untouched)"
+    assert _calls(shim, "run_business_mvp.py") == [], \
+        "a pre-close morning NO_OP decides nothing (D-0 belongs to the " \
+        "evening trigger)"
+
+
+# ---------------------------------------------------------------------------
 # CATCH-UP: Saturday firing for the missed Wednesday session
 # ---------------------------------------------------------------------------
 

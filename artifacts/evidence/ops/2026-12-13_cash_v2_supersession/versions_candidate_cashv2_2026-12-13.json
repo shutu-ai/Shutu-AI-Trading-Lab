@@ -1,0 +1,2083 @@
+{
+  "basis": "engine_default_cost_cash_v2",
+  "basis_contract_sha256": "67a8914a59ffdee716a0d6874945fd74f817e0d6481ac5e7f9bd140089111276",
+  "created_at": "2026-12-13T10:21:12.301732+00:00",
+  "learning_method": "inverse_vol_weights",
+  "note": "Cash V2 执行口径下的候选重推导：与生产版本同一学习机制（inverse_vol_weights 因果月度回放）、同一三条库策略流，仅执行口径不同；生产 versions.json 只读未改",
+  "production_reference": {
+    "file_sha256_at_read": "cf1a05d8d0fde537bb0fc822f1290f403bcc3352d13852b2841a2d16ab694044",
+    "last_version": "496489236af3a3eb"
+  },
+  "promotion": "PROHIBITED without operator sign-off via the lifecycle machine (lifecycle.py) — this candidate file is never read by production blending; adoption requires the standing competition/promotion gate",
+  "replay": {
+    "baseline_total_return_pct": 73.27,
+    "basis_contract_sha256": "67a8914a59ffdee716a0d6874945fd74f817e0d6481ac5e7f9bd140089111276",
+    "causal_note": "weights for each month are learned ONLY from strictly prior trailing stamps; forward data is never visible to training",
+    "learned_blend_total_return_pct": 71.33,
+    "learning_status": "LEARNING_REPLAY_VERIFIED",
+    "method": "inverse_vol_weights",
+    "parameter_diffs": [
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.347728,
+            0.351687
+          ],
+          "long_trend_200": [
+            0.004795,
+            0.005165
+          ],
+          "vol_target_10": [
+            0.647477,
+            0.643148
+          ]
+        },
+        "from_version": "102d1eed82372295",
+        "to_version": "e171fc93d8896cc8"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.351687,
+            0.344073
+          ],
+          "long_trend_200": [
+            0.005165,
+            0.005371
+          ],
+          "vol_target_10": [
+            0.643148,
+            0.650556
+          ]
+        },
+        "from_version": "e171fc93d8896cc8",
+        "to_version": "3d882cbfb4caeacd"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.344073,
+            0.335179
+          ],
+          "long_trend_200": [
+            0.005371,
+            0.003725
+          ],
+          "vol_target_10": [
+            0.650556,
+            0.661096
+          ]
+        },
+        "from_version": "3d882cbfb4caeacd",
+        "to_version": "f871aebd05ead0cf"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.335179,
+            0.389831
+          ],
+          "long_trend_200": [
+            0.003725,
+            0.003759
+          ],
+          "vol_target_10": [
+            0.661096,
+            0.60641
+          ]
+        },
+        "from_version": "f871aebd05ead0cf",
+        "to_version": "2337822f51df4162"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.389831,
+            0.400883
+          ],
+          "long_trend_200": [
+            0.003759,
+            0.003888
+          ],
+          "vol_target_10": [
+            0.60641,
+            0.595229
+          ]
+        },
+        "from_version": "2337822f51df4162",
+        "to_version": "678ee6e6e072e4be"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.400883,
+            0.362466
+          ],
+          "long_trend_200": [
+            0.003888,
+            0.004461
+          ],
+          "vol_target_10": [
+            0.595229,
+            0.633073
+          ]
+        },
+        "from_version": "678ee6e6e072e4be",
+        "to_version": "8d03eac7fe23d2aa"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.362466,
+            0.332182
+          ],
+          "long_trend_200": [
+            0.004461,
+            0.003634
+          ],
+          "vol_target_10": [
+            0.633073,
+            0.664184
+          ]
+        },
+        "from_version": "8d03eac7fe23d2aa",
+        "to_version": "d404f4454a805fa8"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.332182,
+            0.171754
+          ],
+          "long_trend_200": [
+            0.003634,
+            0.544642
+          ],
+          "vol_target_10": [
+            0.664184,
+            0.283603
+          ]
+        },
+        "from_version": "d404f4454a805fa8",
+        "to_version": "1e640711eb24d83c"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.171754,
+            0.253987
+          ],
+          "long_trend_200": [
+            0.544642,
+            0.427444
+          ],
+          "vol_target_10": [
+            0.283603,
+            0.318568
+          ]
+        },
+        "from_version": "1e640711eb24d83c",
+        "to_version": "4602d879d19fc249"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.253987,
+            0.297379
+          ],
+          "long_trend_200": [
+            0.427444,
+            0.369292
+          ],
+          "vol_target_10": [
+            0.318568,
+            0.333329
+          ]
+        },
+        "from_version": "4602d879d19fc249",
+        "to_version": "98cde6e0f4a3fc3c"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.297379,
+            0.33792
+          ],
+          "long_trend_200": [
+            0.369292,
+            0.331593
+          ],
+          "vol_target_10": [
+            0.333329,
+            0.330487
+          ]
+        },
+        "from_version": "98cde6e0f4a3fc3c",
+        "to_version": "55eee3a7a4892861"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.33792,
+            0.322011
+          ],
+          "long_trend_200": [
+            0.331593,
+            0.336935
+          ],
+          "vol_target_10": [
+            0.330487,
+            0.341054
+          ]
+        },
+        "from_version": "55eee3a7a4892861",
+        "to_version": "04e83d4a64eee55d"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.322011,
+            0.302366
+          ],
+          "long_trend_200": [
+            0.336935,
+            0.330013
+          ],
+          "vol_target_10": [
+            0.341054,
+            0.367621
+          ]
+        },
+        "from_version": "04e83d4a64eee55d",
+        "to_version": "2f7024d5310582c6"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.302366,
+            0.300844
+          ],
+          "long_trend_200": [
+            0.330013,
+            0.334062
+          ],
+          "vol_target_10": [
+            0.367621,
+            0.365094
+          ]
+        },
+        "from_version": "2f7024d5310582c6",
+        "to_version": "1737d6fc9cd2daf4"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.300844,
+            0.280855
+          ],
+          "long_trend_200": [
+            0.334062,
+            0.32251
+          ],
+          "vol_target_10": [
+            0.365094,
+            0.396635
+          ]
+        },
+        "from_version": "1737d6fc9cd2daf4",
+        "to_version": "acc59a229adf4402"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.280855,
+            0.260283
+          ],
+          "long_trend_200": [
+            0.32251,
+            0.330896
+          ],
+          "vol_target_10": [
+            0.396635,
+            0.408821
+          ]
+        },
+        "from_version": "acc59a229adf4402",
+        "to_version": "1c3ceeef1f42c663"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.260283,
+            0.22586
+          ],
+          "long_trend_200": [
+            0.330896,
+            0.332695
+          ],
+          "vol_target_10": [
+            0.408821,
+            0.441445
+          ]
+        },
+        "from_version": "1c3ceeef1f42c663",
+        "to_version": "977aa111bd718b3b"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.22586,
+            0.189049
+          ],
+          "long_trend_200": [
+            0.332695,
+            0.383596
+          ],
+          "vol_target_10": [
+            0.441445,
+            0.427355
+          ]
+        },
+        "from_version": "977aa111bd718b3b",
+        "to_version": "e9cc90ec63b1612f"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.189049,
+            0.174125
+          ],
+          "long_trend_200": [
+            0.383596,
+            0.41835
+          ],
+          "vol_target_10": [
+            0.427355,
+            0.407525
+          ]
+        },
+        "from_version": "e9cc90ec63b1612f",
+        "to_version": "fd840d547f15410a"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.174125,
+            0.123669
+          ],
+          "long_trend_200": [
+            0.41835,
+            0.564904
+          ],
+          "vol_target_10": [
+            0.407525,
+            0.311427
+          ]
+        },
+        "from_version": "fd840d547f15410a",
+        "to_version": "05d2b81b5f3b05cd"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.123669,
+            0.079443
+          ],
+          "long_trend_200": [
+            0.564904,
+            0.708163
+          ],
+          "vol_target_10": [
+            0.311427,
+            0.212394
+          ]
+        },
+        "from_version": "05d2b81b5f3b05cd",
+        "to_version": "895c06074abbbf66"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.079443,
+            0.251857
+          ],
+          "long_trend_200": [
+            0.708163,
+            0.004952
+          ],
+          "vol_target_10": [
+            0.212394,
+            0.743191
+          ]
+        },
+        "from_version": "895c06074abbbf66",
+        "to_version": "37dc22a871b4ee3e"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.251857,
+            0.26709
+          ],
+          "long_trend_200": [
+            0.004952,
+            0.00442
+          ],
+          "vol_target_10": [
+            0.743191,
+            0.72849
+          ]
+        },
+        "from_version": "37dc22a871b4ee3e",
+        "to_version": "7e2f834f3fd1b9ab"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.26709,
+            0.293944
+          ],
+          "long_trend_200": [
+            0.00442,
+            0.004493
+          ],
+          "vol_target_10": [
+            0.72849,
+            0.701563
+          ]
+        },
+        "from_version": "7e2f834f3fd1b9ab",
+        "to_version": "444b68759c1f1672"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.293944,
+            0.289182
+          ],
+          "long_trend_200": [
+            0.004493,
+            0.004856
+          ],
+          "vol_target_10": [
+            0.701563,
+            0.705962
+          ]
+        },
+        "from_version": "444b68759c1f1672",
+        "to_version": "e3d8bc5aca6e1b85"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.289182,
+            0.27264
+          ],
+          "long_trend_200": [
+            0.004856,
+            0.004975
+          ],
+          "vol_target_10": [
+            0.705962,
+            0.722385
+          ]
+        },
+        "from_version": "e3d8bc5aca6e1b85",
+        "to_version": "91568e096b984dfa"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.27264,
+            0.118131
+          ],
+          "long_trend_200": [
+            0.004975,
+            0.56403
+          ],
+          "vol_target_10": [
+            0.722385,
+            0.317839
+          ]
+        },
+        "from_version": "91568e096b984dfa",
+        "to_version": "eb8afbb234f66cb1"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.118131,
+            0.14999
+          ],
+          "long_trend_200": [
+            0.56403,
+            0.476695
+          ],
+          "vol_target_10": [
+            0.317839,
+            0.373314
+          ]
+        },
+        "from_version": "eb8afbb234f66cb1",
+        "to_version": "f047209cffe7130a"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.14999,
+            0.198003
+          ],
+          "long_trend_200": [
+            0.476695,
+            0.357192
+          ],
+          "vol_target_10": [
+            0.373314,
+            0.444804
+          ]
+        },
+        "from_version": "f047209cffe7130a",
+        "to_version": "d77067abc230ff1f"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.198003,
+            0.234496
+          ],
+          "long_trend_200": [
+            0.357192,
+            0.317249
+          ],
+          "vol_target_10": [
+            0.444804,
+            0.448256
+          ]
+        },
+        "from_version": "d77067abc230ff1f",
+        "to_version": "938b1853e3588b0d"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.234496,
+            0.255915
+          ],
+          "long_trend_200": [
+            0.317249,
+            0.308968
+          ],
+          "vol_target_10": [
+            0.448256,
+            0.435116
+          ]
+        },
+        "from_version": "938b1853e3588b0d",
+        "to_version": "fa1c1aec6bfe5690"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.255915,
+            0.276414
+          ],
+          "long_trend_200": [
+            0.308968,
+            0.315462
+          ],
+          "vol_target_10": [
+            0.435116,
+            0.408123
+          ]
+        },
+        "from_version": "fa1c1aec6bfe5690",
+        "to_version": "0689bbc4159397f1"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.276414,
+            0.279614
+          ],
+          "long_trend_200": [
+            0.315462,
+            0.324611
+          ],
+          "vol_target_10": [
+            0.408123,
+            0.395775
+          ]
+        },
+        "from_version": "0689bbc4159397f1",
+        "to_version": "dec4ca172d949c56"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.279614,
+            0.271574
+          ],
+          "long_trend_200": [
+            0.324611,
+            0.328071
+          ],
+          "vol_target_10": [
+            0.395775,
+            0.400355
+          ]
+        },
+        "from_version": "dec4ca172d949c56",
+        "to_version": "0006a7eaf5de8ec0"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.271574,
+            0.277095
+          ],
+          "long_trend_200": [
+            0.328071,
+            0.351523
+          ],
+          "vol_target_10": [
+            0.400355,
+            0.371382
+          ]
+        },
+        "from_version": "0006a7eaf5de8ec0",
+        "to_version": "a03275b75fb43f32"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.277095,
+            0.287262
+          ],
+          "long_trend_200": [
+            0.351523,
+            0.343634
+          ],
+          "vol_target_10": [
+            0.371382,
+            0.369104
+          ]
+        },
+        "from_version": "a03275b75fb43f32",
+        "to_version": "6ee9cdb96b420123"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.287262,
+            0.276927
+          ],
+          "long_trend_200": [
+            0.343634,
+            0.346331
+          ],
+          "vol_target_10": [
+            0.369104,
+            0.376741
+          ]
+        },
+        "from_version": "6ee9cdb96b420123",
+        "to_version": "b0bf69bcd268fa25"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.276927,
+            0.264099
+          ],
+          "long_trend_200": [
+            0.346331,
+            0.348852
+          ],
+          "vol_target_10": [
+            0.376741,
+            0.387049
+          ]
+        },
+        "from_version": "b0bf69bcd268fa25",
+        "to_version": "7e01f1297bd0bf0f"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.264099,
+            0.267337
+          ],
+          "long_trend_200": [
+            0.348852,
+            0.356344
+          ],
+          "vol_target_10": [
+            0.387049,
+            0.376319
+          ]
+        },
+        "from_version": "7e01f1297bd0bf0f",
+        "to_version": "bbd402d6c802e8ba"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.267337,
+            0.284314
+          ],
+          "long_trend_200": [
+            0.356344,
+            0.343007
+          ],
+          "vol_target_10": [
+            0.376319,
+            0.372679
+          ]
+        },
+        "from_version": "bbd402d6c802e8ba",
+        "to_version": "e469c16a22aa5b28"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.284314,
+            0.297357
+          ],
+          "long_trend_200": [
+            0.343007,
+            0.342972
+          ],
+          "vol_target_10": [
+            0.372679,
+            0.35967
+          ]
+        },
+        "from_version": "e469c16a22aa5b28",
+        "to_version": "7ea3c12bd810f076"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.297357,
+            0.284656
+          ],
+          "long_trend_200": [
+            0.342972,
+            0.341634
+          ],
+          "vol_target_10": [
+            0.35967,
+            0.373709
+          ]
+        },
+        "from_version": "7ea3c12bd810f076",
+        "to_version": "2b7b13e00f77aa70"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.284656,
+            0.284484
+          ],
+          "long_trend_200": [
+            0.341634,
+            0.340712
+          ],
+          "vol_target_10": [
+            0.373709,
+            0.374804
+          ]
+        },
+        "from_version": "2b7b13e00f77aa70",
+        "to_version": "199638b24bfeec9b"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.284484,
+            0.287864
+          ],
+          "long_trend_200": [
+            0.340712,
+            0.336358
+          ],
+          "vol_target_10": [
+            0.374804,
+            0.375778
+          ]
+        },
+        "from_version": "199638b24bfeec9b",
+        "to_version": "a993c277715a0538"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.287864,
+            0.28624
+          ],
+          "long_trend_200": [
+            0.336358,
+            0.340738
+          ],
+          "vol_target_10": [
+            0.375778,
+            0.373021
+          ]
+        },
+        "from_version": "a993c277715a0538",
+        "to_version": "d4ca219320285f7a"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.28624,
+            0.273604
+          ],
+          "long_trend_200": [
+            0.340738,
+            0.347791
+          ],
+          "vol_target_10": [
+            0.373021,
+            0.378605
+          ]
+        },
+        "from_version": "d4ca219320285f7a",
+        "to_version": "0ec9a1902211a544"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.273604,
+            0.261252
+          ],
+          "long_trend_200": [
+            0.347791,
+            0.32337
+          ],
+          "vol_target_10": [
+            0.378605,
+            0.415378
+          ]
+        },
+        "from_version": "0ec9a1902211a544",
+        "to_version": "2195212d559e1cf8"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.261252,
+            0.256141
+          ],
+          "long_trend_200": [
+            0.32337,
+            0.31403
+          ],
+          "vol_target_10": [
+            0.415378,
+            0.429829
+          ]
+        },
+        "from_version": "2195212d559e1cf8",
+        "to_version": "c98fd7976dc5207d"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.256141,
+            0.245644
+          ],
+          "long_trend_200": [
+            0.31403,
+            0.302584
+          ],
+          "vol_target_10": [
+            0.429829,
+            0.451772
+          ]
+        },
+        "from_version": "c98fd7976dc5207d",
+        "to_version": "415d195636f5eaa3"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.245644,
+            0.277609
+          ],
+          "long_trend_200": [
+            0.302584,
+            0.330639
+          ],
+          "vol_target_10": [
+            0.451772,
+            0.391752
+          ]
+        },
+        "from_version": "415d195636f5eaa3",
+        "to_version": "9249cb1037139b67"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.277609,
+            0.290289
+          ],
+          "long_trend_200": [
+            0.330639,
+            0.337208
+          ],
+          "vol_target_10": [
+            0.391752,
+            0.372503
+          ]
+        },
+        "from_version": "9249cb1037139b67",
+        "to_version": "f4b17010e89109d8"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.290289,
+            0.274897
+          ],
+          "long_trend_200": [
+            0.337208,
+            0.325003
+          ],
+          "vol_target_10": [
+            0.372503,
+            0.400101
+          ]
+        },
+        "from_version": "f4b17010e89109d8",
+        "to_version": "5e7e42c28920d515"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.274897,
+            0.270227
+          ],
+          "long_trend_200": [
+            0.325003,
+            0.326591
+          ],
+          "vol_target_10": [
+            0.400101,
+            0.403182
+          ]
+        },
+        "from_version": "5e7e42c28920d515",
+        "to_version": "6e8932c3f7e1c2e0"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.270227,
+            0.248875
+          ],
+          "long_trend_200": [
+            0.326591,
+            0.344747
+          ],
+          "vol_target_10": [
+            0.403182,
+            0.406377
+          ]
+        },
+        "from_version": "6e8932c3f7e1c2e0",
+        "to_version": "0ca9786e1647c597"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.248875,
+            0.159736
+          ],
+          "long_trend_200": [
+            0.344747,
+            0.495521
+          ],
+          "vol_target_10": [
+            0.406377,
+            0.344743
+          ]
+        },
+        "from_version": "0ca9786e1647c597",
+        "to_version": "da07b05beb4a5e33"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.159736,
+            0.145004
+          ],
+          "long_trend_200": [
+            0.495521,
+            0.521235
+          ],
+          "vol_target_10": [
+            0.344743,
+            0.333761
+          ]
+        },
+        "from_version": "da07b05beb4a5e33",
+        "to_version": "2efbe419601c76cc"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.145004,
+            0.140248
+          ],
+          "long_trend_200": [
+            0.521235,
+            0.531518
+          ],
+          "vol_target_10": [
+            0.333761,
+            0.328233
+          ]
+        },
+        "from_version": "2efbe419601c76cc",
+        "to_version": "be698ada2b023106"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.140248,
+            0.252051
+          ],
+          "long_trend_200": [
+            0.531518,
+            0.335125
+          ],
+          "vol_target_10": [
+            0.328233,
+            0.412824
+          ]
+        },
+        "from_version": "be698ada2b023106",
+        "to_version": "cc5290b2f8951bb1"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.252051,
+            0.30276
+          ],
+          "long_trend_200": [
+            0.335125,
+            0.33165
+          ],
+          "vol_target_10": [
+            0.412824,
+            0.365591
+          ]
+        },
+        "from_version": "cc5290b2f8951bb1",
+        "to_version": "b2e91d3842385d54"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.30276,
+            0.308379
+          ],
+          "long_trend_200": [
+            0.33165,
+            0.338869
+          ],
+          "vol_target_10": [
+            0.365591,
+            0.352752
+          ]
+        },
+        "from_version": "b2e91d3842385d54",
+        "to_version": "42a57e8fc30e0ed7"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.308379,
+            0.291842
+          ],
+          "long_trend_200": [
+            0.338869,
+            0.340045
+          ],
+          "vol_target_10": [
+            0.352752,
+            0.368112
+          ]
+        },
+        "from_version": "42a57e8fc30e0ed7",
+        "to_version": "1118f844a4df685c"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.291842,
+            0.278732
+          ],
+          "long_trend_200": [
+            0.340045,
+            0.332218
+          ],
+          "vol_target_10": [
+            0.368112,
+            0.38905
+          ]
+        },
+        "from_version": "1118f844a4df685c",
+        "to_version": "b4c9a919fabf539e"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.278732,
+            0.272273
+          ],
+          "long_trend_200": [
+            0.332218,
+            0.33064
+          ],
+          "vol_target_10": [
+            0.38905,
+            0.397087
+          ]
+        },
+        "from_version": "b4c9a919fabf539e",
+        "to_version": "db27b7ae47f00bd3"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.272273,
+            0.275158
+          ],
+          "long_trend_200": [
+            0.33064,
+            0.329148
+          ],
+          "vol_target_10": [
+            0.397087,
+            0.395695
+          ]
+        },
+        "from_version": "db27b7ae47f00bd3",
+        "to_version": "0f7db78a07fbb83e"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.275158,
+            0.283409
+          ],
+          "long_trend_200": [
+            0.329148,
+            0.33742
+          ],
+          "vol_target_10": [
+            0.395695,
+            0.37917
+          ]
+        },
+        "from_version": "0f7db78a07fbb83e",
+        "to_version": "713df15bb5c1b793"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.283409,
+            0.276009
+          ],
+          "long_trend_200": [
+            0.33742,
+            0.360078
+          ],
+          "vol_target_10": [
+            0.37917,
+            0.363913
+          ]
+        },
+        "from_version": "713df15bb5c1b793",
+        "to_version": "1d06e4c277076ad6"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.276009,
+            0.246096
+          ],
+          "long_trend_200": [
+            0.360078,
+            0.381276
+          ],
+          "vol_target_10": [
+            0.363913,
+            0.372628
+          ]
+        },
+        "from_version": "1d06e4c277076ad6",
+        "to_version": "f41f868fd328e716"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.246096,
+            0.240537
+          ],
+          "long_trend_200": [
+            0.381276,
+            0.389655
+          ],
+          "vol_target_10": [
+            0.372628,
+            0.369809
+          ]
+        },
+        "from_version": "f41f868fd328e716",
+        "to_version": "ae55ca6a705c12bd"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.240537,
+            0.237868
+          ],
+          "long_trend_200": [
+            0.389655,
+            0.341625
+          ],
+          "vol_target_10": [
+            0.369809,
+            0.420507
+          ]
+        },
+        "from_version": "ae55ca6a705c12bd",
+        "to_version": "7bd074c00f14660c"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.237868,
+            0.237987
+          ],
+          "long_trend_200": [
+            0.341625,
+            0.346261
+          ],
+          "vol_target_10": [
+            0.420507,
+            0.415752
+          ]
+        },
+        "from_version": "7bd074c00f14660c",
+        "to_version": "69f5c25dbd6e3c33"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.237987,
+            0.234431
+          ],
+          "long_trend_200": [
+            0.346261,
+            0.341482
+          ],
+          "vol_target_10": [
+            0.415752,
+            0.424087
+          ]
+        },
+        "from_version": "69f5c25dbd6e3c33",
+        "to_version": "ef07d4d4c8aef740"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.234431,
+            0.257458
+          ],
+          "long_trend_200": [
+            0.341482,
+            0.347779
+          ],
+          "vol_target_10": [
+            0.424087,
+            0.394763
+          ]
+        },
+        "from_version": "ef07d4d4c8aef740",
+        "to_version": "273ad04de6e8eded"
+      },
+      {
+        "changed_weights": {
+          "B1_buy_hold_50_50": [
+            0.257458,
+            0.263825
+          ],
+          "long_trend_200": [
+            0.347779,
+            0.358901
+          ],
+          "vol_target_10": [
+            0.394763,
+            0.377274
+          ]
+        },
+        "from_version": "273ad04de6e8eded",
+        "to_version": "1559ae5b747d10d4"
+      }
+    ],
+    "verdict": "NO_INCREMENT — learned blend does not beat the fixed equal-weight baseline",
+    "version_count": 74,
+    "versions": [
+      {
+        "applied_days": 8,
+        "train_end": "2020-10-20",
+        "version": "102d1eed82372295",
+        "weights": {
+          "B1_buy_hold_50_50": 0.347728,
+          "long_trend_200": 0.004795,
+          "vol_target_10": 0.647477
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2020-10-30",
+        "version": "e171fc93d8896cc8",
+        "weights": {
+          "B1_buy_hold_50_50": 0.351687,
+          "long_trend_200": 0.005165,
+          "vol_target_10": 0.643148
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2020-11-30",
+        "version": "3d882cbfb4caeacd",
+        "weights": {
+          "B1_buy_hold_50_50": 0.344073,
+          "long_trend_200": 0.005371,
+          "vol_target_10": 0.650556
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2020-12-31",
+        "version": "f871aebd05ead0cf",
+        "weights": {
+          "B1_buy_hold_50_50": 0.335179,
+          "long_trend_200": 0.003725,
+          "vol_target_10": 0.661096
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2021-01-29",
+        "version": "2337822f51df4162",
+        "weights": {
+          "B1_buy_hold_50_50": 0.389831,
+          "long_trend_200": 0.003759,
+          "vol_target_10": 0.60641
+        }
+      },
+      {
+        "applied_days": 23,
+        "train_end": "2021-02-26",
+        "version": "678ee6e6e072e4be",
+        "weights": {
+          "B1_buy_hold_50_50": 0.400883,
+          "long_trend_200": 0.003888,
+          "vol_target_10": 0.595229
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2021-03-31",
+        "version": "8d03eac7fe23d2aa",
+        "weights": {
+          "B1_buy_hold_50_50": 0.362466,
+          "long_trend_200": 0.004461,
+          "vol_target_10": 0.633073
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2021-04-30",
+        "version": "d404f4454a805fa8",
+        "weights": {
+          "B1_buy_hold_50_50": 0.332182,
+          "long_trend_200": 0.003634,
+          "vol_target_10": 0.664184
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2021-05-28",
+        "version": "1e640711eb24d83c",
+        "weights": {
+          "B1_buy_hold_50_50": 0.171754,
+          "long_trend_200": 0.544642,
+          "vol_target_10": 0.283603
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2021-06-30",
+        "version": "4602d879d19fc249",
+        "weights": {
+          "B1_buy_hold_50_50": 0.253987,
+          "long_trend_200": 0.427444,
+          "vol_target_10": 0.318568
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2021-07-30",
+        "version": "98cde6e0f4a3fc3c",
+        "weights": {
+          "B1_buy_hold_50_50": 0.297379,
+          "long_trend_200": 0.369292,
+          "vol_target_10": 0.333329
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2021-08-31",
+        "version": "55eee3a7a4892861",
+        "weights": {
+          "B1_buy_hold_50_50": 0.33792,
+          "long_trend_200": 0.331593,
+          "vol_target_10": 0.330487
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2021-09-30",
+        "version": "04e83d4a64eee55d",
+        "weights": {
+          "B1_buy_hold_50_50": 0.322011,
+          "long_trend_200": 0.336935,
+          "vol_target_10": 0.341054
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2021-10-29",
+        "version": "2f7024d5310582c6",
+        "weights": {
+          "B1_buy_hold_50_50": 0.302366,
+          "long_trend_200": 0.330013,
+          "vol_target_10": 0.367621
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2021-11-30",
+        "version": "1737d6fc9cd2daf4",
+        "weights": {
+          "B1_buy_hold_50_50": 0.300844,
+          "long_trend_200": 0.334062,
+          "vol_target_10": 0.365094
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2021-12-31",
+        "version": "acc59a229adf4402",
+        "weights": {
+          "B1_buy_hold_50_50": 0.280855,
+          "long_trend_200": 0.32251,
+          "vol_target_10": 0.396635
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2022-01-31",
+        "version": "1c3ceeef1f42c663",
+        "weights": {
+          "B1_buy_hold_50_50": 0.260283,
+          "long_trend_200": 0.330896,
+          "vol_target_10": 0.408821
+        }
+      },
+      {
+        "applied_days": 23,
+        "train_end": "2022-02-28",
+        "version": "977aa111bd718b3b",
+        "weights": {
+          "B1_buy_hold_50_50": 0.22586,
+          "long_trend_200": 0.332695,
+          "vol_target_10": 0.441445
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2022-03-31",
+        "version": "e9cc90ec63b1612f",
+        "weights": {
+          "B1_buy_hold_50_50": 0.189049,
+          "long_trend_200": 0.383596,
+          "vol_target_10": 0.427355
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2022-04-29",
+        "version": "fd840d547f15410a",
+        "weights": {
+          "B1_buy_hold_50_50": 0.174125,
+          "long_trend_200": 0.41835,
+          "vol_target_10": 0.407525
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2022-05-31",
+        "version": "05d2b81b5f3b05cd",
+        "weights": {
+          "B1_buy_hold_50_50": 0.123669,
+          "long_trend_200": 0.564904,
+          "vol_target_10": 0.311427
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2022-06-30",
+        "version": "895c06074abbbf66",
+        "weights": {
+          "B1_buy_hold_50_50": 0.079443,
+          "long_trend_200": 0.708163,
+          "vol_target_10": 0.212394
+        }
+      },
+      {
+        "applied_days": 23,
+        "train_end": "2022-07-29",
+        "version": "37dc22a871b4ee3e",
+        "weights": {
+          "B1_buy_hold_50_50": 0.251857,
+          "long_trend_200": 0.004952,
+          "vol_target_10": 0.743191
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2022-08-31",
+        "version": "7e2f834f3fd1b9ab",
+        "weights": {
+          "B1_buy_hold_50_50": 0.26709,
+          "long_trend_200": 0.00442,
+          "vol_target_10": 0.72849
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2022-09-30",
+        "version": "444b68759c1f1672",
+        "weights": {
+          "B1_buy_hold_50_50": 0.293944,
+          "long_trend_200": 0.004493,
+          "vol_target_10": 0.701563
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2022-10-31",
+        "version": "e3d8bc5aca6e1b85",
+        "weights": {
+          "B1_buy_hold_50_50": 0.289182,
+          "long_trend_200": 0.004856,
+          "vol_target_10": 0.705962
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2022-11-30",
+        "version": "91568e096b984dfa",
+        "weights": {
+          "B1_buy_hold_50_50": 0.27264,
+          "long_trend_200": 0.004975,
+          "vol_target_10": 0.722385
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2022-12-30",
+        "version": "eb8afbb234f66cb1",
+        "weights": {
+          "B1_buy_hold_50_50": 0.118131,
+          "long_trend_200": 0.56403,
+          "vol_target_10": 0.317839
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2023-01-31",
+        "version": "f047209cffe7130a",
+        "weights": {
+          "B1_buy_hold_50_50": 0.14999,
+          "long_trend_200": 0.476695,
+          "vol_target_10": 0.373314
+        }
+      },
+      {
+        "applied_days": 23,
+        "train_end": "2023-02-28",
+        "version": "d77067abc230ff1f",
+        "weights": {
+          "B1_buy_hold_50_50": 0.198003,
+          "long_trend_200": 0.357192,
+          "vol_target_10": 0.444804
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2023-03-31",
+        "version": "938b1853e3588b0d",
+        "weights": {
+          "B1_buy_hold_50_50": 0.234496,
+          "long_trend_200": 0.317249,
+          "vol_target_10": 0.448256
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2023-04-28",
+        "version": "fa1c1aec6bfe5690",
+        "weights": {
+          "B1_buy_hold_50_50": 0.255915,
+          "long_trend_200": 0.308968,
+          "vol_target_10": 0.435116
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2023-05-31",
+        "version": "0689bbc4159397f1",
+        "weights": {
+          "B1_buy_hold_50_50": 0.276414,
+          "long_trend_200": 0.315462,
+          "vol_target_10": 0.408123
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2023-06-30",
+        "version": "dec4ca172d949c56",
+        "weights": {
+          "B1_buy_hold_50_50": 0.279614,
+          "long_trend_200": 0.324611,
+          "vol_target_10": 0.395775
+        }
+      },
+      {
+        "applied_days": 23,
+        "train_end": "2023-07-31",
+        "version": "0006a7eaf5de8ec0",
+        "weights": {
+          "B1_buy_hold_50_50": 0.271574,
+          "long_trend_200": 0.328071,
+          "vol_target_10": 0.400355
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2023-08-31",
+        "version": "a03275b75fb43f32",
+        "weights": {
+          "B1_buy_hold_50_50": 0.277095,
+          "long_trend_200": 0.351523,
+          "vol_target_10": 0.371382
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2023-09-29",
+        "version": "6ee9cdb96b420123",
+        "weights": {
+          "B1_buy_hold_50_50": 0.287262,
+          "long_trend_200": 0.343634,
+          "vol_target_10": 0.369104
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2023-10-31",
+        "version": "b0bf69bcd268fa25",
+        "weights": {
+          "B1_buy_hold_50_50": 0.276927,
+          "long_trend_200": 0.346331,
+          "vol_target_10": 0.376741
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2023-11-30",
+        "version": "7e01f1297bd0bf0f",
+        "weights": {
+          "B1_buy_hold_50_50": 0.264099,
+          "long_trend_200": 0.348852,
+          "vol_target_10": 0.387049
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2023-12-29",
+        "version": "bbd402d6c802e8ba",
+        "weights": {
+          "B1_buy_hold_50_50": 0.267337,
+          "long_trend_200": 0.356344,
+          "vol_target_10": 0.376319
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2024-01-31",
+        "version": "e469c16a22aa5b28",
+        "weights": {
+          "B1_buy_hold_50_50": 0.284314,
+          "long_trend_200": 0.343007,
+          "vol_target_10": 0.372679
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2024-02-29",
+        "version": "7ea3c12bd810f076",
+        "weights": {
+          "B1_buy_hold_50_50": 0.297357,
+          "long_trend_200": 0.342972,
+          "vol_target_10": 0.35967
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2024-03-28",
+        "version": "2b7b13e00f77aa70",
+        "weights": {
+          "B1_buy_hold_50_50": 0.284656,
+          "long_trend_200": 0.341634,
+          "vol_target_10": 0.373709
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2024-04-30",
+        "version": "199638b24bfeec9b",
+        "weights": {
+          "B1_buy_hold_50_50": 0.284484,
+          "long_trend_200": 0.340712,
+          "vol_target_10": 0.374804
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2024-05-31",
+        "version": "a993c277715a0538",
+        "weights": {
+          "B1_buy_hold_50_50": 0.287864,
+          "long_trend_200": 0.336358,
+          "vol_target_10": 0.375778
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2024-06-28",
+        "version": "d4ca219320285f7a",
+        "weights": {
+          "B1_buy_hold_50_50": 0.28624,
+          "long_trend_200": 0.340738,
+          "vol_target_10": 0.373021
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2024-07-31",
+        "version": "0ec9a1902211a544",
+        "weights": {
+          "B1_buy_hold_50_50": 0.273604,
+          "long_trend_200": 0.347791,
+          "vol_target_10": 0.378605
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2024-08-30",
+        "version": "2195212d559e1cf8",
+        "weights": {
+          "B1_buy_hold_50_50": 0.261252,
+          "long_trend_200": 0.32337,
+          "vol_target_10": 0.415378
+        }
+      },
+      {
+        "applied_days": 23,
+        "train_end": "2024-09-30",
+        "version": "c98fd7976dc5207d",
+        "weights": {
+          "B1_buy_hold_50_50": 0.256141,
+          "long_trend_200": 0.31403,
+          "vol_target_10": 0.429829
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2024-10-31",
+        "version": "415d195636f5eaa3",
+        "weights": {
+          "B1_buy_hold_50_50": 0.245644,
+          "long_trend_200": 0.302584,
+          "vol_target_10": 0.451772
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2024-11-29",
+        "version": "9249cb1037139b67",
+        "weights": {
+          "B1_buy_hold_50_50": 0.277609,
+          "long_trend_200": 0.330639,
+          "vol_target_10": 0.391752
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2024-12-31",
+        "version": "f4b17010e89109d8",
+        "weights": {
+          "B1_buy_hold_50_50": 0.290289,
+          "long_trend_200": 0.337208,
+          "vol_target_10": 0.372503
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2025-01-31",
+        "version": "5e7e42c28920d515",
+        "weights": {
+          "B1_buy_hold_50_50": 0.274897,
+          "long_trend_200": 0.325003,
+          "vol_target_10": 0.400101
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2025-02-28",
+        "version": "6e8932c3f7e1c2e0",
+        "weights": {
+          "B1_buy_hold_50_50": 0.270227,
+          "long_trend_200": 0.326591,
+          "vol_target_10": 0.403182
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2025-03-31",
+        "version": "0ca9786e1647c597",
+        "weights": {
+          "B1_buy_hold_50_50": 0.248875,
+          "long_trend_200": 0.344747,
+          "vol_target_10": 0.406377
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2025-04-30",
+        "version": "da07b05beb4a5e33",
+        "weights": {
+          "B1_buy_hold_50_50": 0.159736,
+          "long_trend_200": 0.495521,
+          "vol_target_10": 0.344743
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2025-05-30",
+        "version": "2efbe419601c76cc",
+        "weights": {
+          "B1_buy_hold_50_50": 0.145004,
+          "long_trend_200": 0.521235,
+          "vol_target_10": 0.333761
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2025-06-30",
+        "version": "be698ada2b023106",
+        "weights": {
+          "B1_buy_hold_50_50": 0.140248,
+          "long_trend_200": 0.531518,
+          "vol_target_10": 0.328233
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2025-07-31",
+        "version": "cc5290b2f8951bb1",
+        "weights": {
+          "B1_buy_hold_50_50": 0.252051,
+          "long_trend_200": 0.335125,
+          "vol_target_10": 0.412824
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2025-08-29",
+        "version": "b2e91d3842385d54",
+        "weights": {
+          "B1_buy_hold_50_50": 0.30276,
+          "long_trend_200": 0.33165,
+          "vol_target_10": 0.365591
+        }
+      },
+      {
+        "applied_days": 23,
+        "train_end": "2025-09-30",
+        "version": "42a57e8fc30e0ed7",
+        "weights": {
+          "B1_buy_hold_50_50": 0.308379,
+          "long_trend_200": 0.338869,
+          "vol_target_10": 0.352752
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2025-10-31",
+        "version": "1118f844a4df685c",
+        "weights": {
+          "B1_buy_hold_50_50": 0.291842,
+          "long_trend_200": 0.340045,
+          "vol_target_10": 0.368112
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2025-11-28",
+        "version": "b4c9a919fabf539e",
+        "weights": {
+          "B1_buy_hold_50_50": 0.278732,
+          "long_trend_200": 0.332218,
+          "vol_target_10": 0.38905
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2025-12-31",
+        "version": "db27b7ae47f00bd3",
+        "weights": {
+          "B1_buy_hold_50_50": 0.272273,
+          "long_trend_200": 0.33064,
+          "vol_target_10": 0.397087
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2026-01-30",
+        "version": "0f7db78a07fbb83e",
+        "weights": {
+          "B1_buy_hold_50_50": 0.275158,
+          "long_trend_200": 0.329148,
+          "vol_target_10": 0.395695
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2026-02-27",
+        "version": "713df15bb5c1b793",
+        "weights": {
+          "B1_buy_hold_50_50": 0.283409,
+          "long_trend_200": 0.33742,
+          "vol_target_10": 0.37917
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2026-03-31",
+        "version": "1d06e4c277076ad6",
+        "weights": {
+          "B1_buy_hold_50_50": 0.276009,
+          "long_trend_200": 0.360078,
+          "vol_target_10": 0.363913
+        }
+      },
+      {
+        "applied_days": 20,
+        "train_end": "2026-04-30",
+        "version": "f41f868fd328e716",
+        "weights": {
+          "B1_buy_hold_50_50": 0.246096,
+          "long_trend_200": 0.381276,
+          "vol_target_10": 0.372628
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2026-05-29",
+        "version": "ae55ca6a705c12bd",
+        "weights": {
+          "B1_buy_hold_50_50": 0.240537,
+          "long_trend_200": 0.389655,
+          "vol_target_10": 0.369809
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2026-06-30",
+        "version": "7bd074c00f14660c",
+        "weights": {
+          "B1_buy_hold_50_50": 0.237868,
+          "long_trend_200": 0.341625,
+          "vol_target_10": 0.420507
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2026-07-31",
+        "version": "69f5c25dbd6e3c33",
+        "weights": {
+          "B1_buy_hold_50_50": 0.237987,
+          "long_trend_200": 0.346261,
+          "vol_target_10": 0.415752
+        }
+      },
+      {
+        "applied_days": 21,
+        "train_end": "2026-08-31",
+        "version": "ef07d4d4c8aef740",
+        "weights": {
+          "B1_buy_hold_50_50": 0.234431,
+          "long_trend_200": 0.341482,
+          "vol_target_10": 0.424087
+        }
+      },
+      {
+        "applied_days": 22,
+        "train_end": "2026-09-30",
+        "version": "273ad04de6e8eded",
+        "weights": {
+          "B1_buy_hold_50_50": 0.257458,
+          "long_trend_200": 0.347779,
+          "vol_target_10": 0.394763
+        }
+      },
+      {
+        "applied_days": 19,
+        "train_end": "2026-10-30",
+        "version": "1559ae5b747d10d4",
+        "weights": {
+          "B1_buy_hold_50_50": 0.263825,
+          "long_trend_200": 0.358901,
+          "vol_target_10": 0.377274
+        }
+      }
+    ]
+  },
+  "schema": "learning_versions_v1",
+  "status": "CANDIDATE_NOT_IN_PRODUCTION",
+  "train_end": "2026-11-27"
+}

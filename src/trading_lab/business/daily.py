@@ -71,6 +71,7 @@ from trading_lab.business.features import FeatureEngine
 from trading_lab.business.info_fixtures import MockLLMClient
 from trading_lab.business.information import InfoBundle, load_info_events
 from trading_lab.business.mockexec import (
+    FILL_BLOCKED_OVERDRAFT_GUARD,
     MOCK_COMMISSION_PER_FILL,
     RISK_BUDGET_ID,
 )
@@ -557,7 +558,8 @@ class DailyWorkflow:
         outcomes = self._runner.step(
             asof=asof, decision=decision, marks=marks,
             next_opens={s: fill_prices[s] for s in executable})
-        terminal = ("FILLED", "PARTIALLY_FILLED", "REJECTED", "HALT_NEW_RISK")
+        terminal = ("FILLED", "PARTIALLY_FILLED", "REJECTED", "HALT_NEW_RISK",
+                    FILL_BLOCKED_OVERDRAFT_GUARD)
         filled = sum(1 for o in outcomes if o.outcome_state in terminal[:2])
         refused = sum(1 for o in outcomes if o.outcome_state in terminal[2:])
         reasons = [f"{o.outcome_state}:{','.join(o.risk_reasons) or 'broker'}"

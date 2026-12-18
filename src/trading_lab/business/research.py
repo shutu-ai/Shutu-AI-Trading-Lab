@@ -136,13 +136,16 @@ def run_buy_hold(eng: ResearchEngine, *, symbols: Sequence[str],
 
 
 def run_binary_target(eng: ResearchEngine, *, symbol: str, record: CurveRecorder,
-                      warmup: int, signal: Callable[[Sequence[Decimal]], bool],
+                      warmup: int, signal: Callable[[Sequence[Decimal],
+                                                     dt.datetime], bool],
                       ) -> dict[str, object]:
     """Reconcile an all-in/cash signal with actual fills at each decision.
 
     Retry empty entries, liquidity-limited residuals and incomplete exits
     only while the current target warrants it. A cash resize is terminal.
-    """
+    ``signal`` receives the symbol's PIT closes AND the decision stamp
+    (the stamp lets pair rules pull the partner symbol's closes from the
+    same engine — one engine, one execution policy)."""
     target = None
     waits = 0
     below_minimum = 0
@@ -158,7 +161,7 @@ def run_binary_target(eng: ResearchEngine, *, symbol: str, record: CurveRecorder
         cursor = len(eng.events)
         closes = [b.close for b in eng.available_closes(symbol, ts)]
         if len(closes) >= warmup:
-            target = signal(closes)
+            target = signal(closes, ts)
             held = eng.account.positions.get(symbol, Decimal("0"))
             if not target:
                 residual = None
@@ -181,12 +184,25 @@ def run_binary_target(eng: ResearchEngine, *, symbol: str, record: CurveRecorder
 
 
 def run_return_rule(eng: ResearchEngine, *, symbol: str, record: CurveRecorder,
-                    warmup: int, should_hold: Callable[[Sequence[float]], bool],
+                    warmup: int, should_hold: Callable[..., bool],
+                    other_symbol: str | None = None,
                     ) -> dict[str, object]:
-    """The same execution policy for registered factors and compiled rules."""
-    def signal(closes: Sequence[Decimal]) -> bool:
+    """The same execution policy for registered factors and compiled rules.
+
+    ``other_symbol`` (cross-asset confirmation, prereg v2): the hold
+    predicate then receives BOTH the symbol's daily returns and the
+    partner symbol's daily returns, both strictly PIT at the same stamp,
+    both read from the SAME engine — never a second price source."""
+    def signal(closes: Sequence[Decimal], ts: dt.datetime) -> bool:
         prices = list(map(float, closes))
-        return should_hold([b / a - 1.0 for a, b in zip(prices, prices[1:])])
+        rets = [b / a - 1.0 for a, b in zip(prices, prices[1:])]
+        if other_symbol is None:
+            return should_hold(rets)
+        other_closes = eng.available_closes(other_symbol, ts)
+        other_prices = list(map(float, (b.close for b in other_closes)))
+        other_rets = [b / a - 1.0
+                      for a, b in zip(other_prices, other_prices[1:])]
+        return should_hold(rets, other_rets)
 
     return run_binary_target(eng, symbol=symbol, record=record, warmup=warmup,
                              signal=signal)
@@ -206,7 +222,7 @@ def execution_stats(eng: ResearchEngine) -> dict[str, int]:
 def run_ma_cross_full(eng: ResearchEngine, *, symbol: str,
                       short_n: int, long_n: int,
                       record: CurveRecorder) -> dict[str, object]:
-    def above(closes: Sequence[Decimal]) -> bool:
+    def above(closes: Sequence[Decimal], ts: dt.datetime) -> bool:
         return (sum(closes[-short_n:]) / short_n >
                 sum(closes[-long_n:]) / long_n)
 
@@ -471,7 +487,7 @@ def run_long_trend(eng: ResearchEngine, *, symbol: str, ma_n: int = 200,
     turnover by construction)."""
     return run_binary_target(
         eng, symbol=symbol, record=record, warmup=ma_n,
-        signal=lambda closes: closes[-1] > sum(closes[-ma_n:]) / ma_n)
+        signal=lambda closes, ts: closes[-1] > sum(closes[-ma_n:]) / ma_n)
 
 
 def run_vol_target(eng: ResearchEngine, *, symbol: str,
