@@ -13,8 +13,9 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
+from trading_lab.intel.real_llm_adapter import RealLLMRefused
 from trading_lab.intel.schema import ImpactDirection
 from trading_lab.data.bars_r10 import MinuteBarStore
 from trading_lab.security.canonical import canonical_digest
@@ -68,7 +69,8 @@ def run_unified_synthesis(*, events: Iterable[Any], bar_store: MinuteBarStore,
                           llm: Any, asof_utc: dt.datetime,
                           symbols: tuple[str, ...] = ("SPY", "QQQ"),
                           llm_licensed_sources: Iterable[str] | None = None,
-                          market_context: Any = None
+                          market_context: Any = None,
+                          on_bad_reply: Callable[[str], None] | None = None
                           ) -> UnifiedAssessment:
     """``llm_licensed_sources`` (2026-12-09 ruling §6): the FIELD-LEVEL
     transmission-scope manifest is the license authority — sources in
@@ -104,7 +106,14 @@ def run_unified_synthesis(*, events: Iterable[Any], bar_store: MinuteBarStore,
         transmission[event.source_id] = "PROMPTED"
         extra = ({"market_context": market_context}
                  if market_context is not None else {})
-        response = llm.analyze(event, pre_context_bars=pre_context, **extra)
+        try:
+            response = llm.analyze(event, pre_context_bars=pre_context, **extra)
+        except RealLLMRefused as exc:
+            if on_bad_reply is None or exc.reason != "REPLY_UNPARSABLE":
+                raise
+            on_bad_reply(event.event_id)
+            unknowns.append(f"No valid reply for event {event.event_id}")
+            continue
         outcome = response.payload
         outcomes.append(outcome)
         prompted.append(event)
@@ -112,6 +121,9 @@ def run_unified_synthesis(*, events: Iterable[Any], bar_store: MinuteBarStore,
         inferences.extend(outcome.inferences)
         contradictions.extend(outcome.contradicting_evidence)
         unknowns.extend(outcome.unknowns)
+
+    if on_bad_reply is not None and not outcomes:
+        raise RealLLMRefused("REPLY_UNPARSABLE", "no valid outcomes")
 
     # ---- per-asset aggregation with conflict detection ----------------------
     votes: dict[str, dict[str, list[str]]] = {s: {} for s in symbols}

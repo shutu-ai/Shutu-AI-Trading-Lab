@@ -179,6 +179,13 @@ class RealLLMAnalyzer:
             "event": event_block,
             "pre_context_bars": bar_summary,
             "response_contract": {
+                "format": "r10_compact_v1",
+                "limits": (
+                    "Minified JSON, under 450 tokens. Short analysis_id, "
+                    "one sentence rationale. facts: 0-2 items. inferences, "
+                    "contradicting_evidence, unknowns: arrays of 0-2 short "
+                    "strings each. impact_targets: array of symbols. "
+                    "Use [] if absent. Never copy input blocks."),
                 "required_keys": list(_REQUIRED_REPLY_KEYS),
                 "impact_direction": sorted(_DIRECTIONS),
                 "impact_horizon": sorted(_HORIZONS),
@@ -213,13 +220,8 @@ class RealLLMAnalyzer:
         try:
             data = json.loads(text)
         except (ValueError, TypeError) as exc:
-            # reply head in the refusal (model output only, never
-            # credentials) — the runtime heartbeat becomes diagnosable
             raise RealLLMRefused(
-                "REPLY_UNPARSABLE",
-                f"model reply is not JSON ({type(exc).__name__}); head: "
-                f"{text[:160]!r}; the call is booked at the conservative "
-                "estimate") from exc
+                "REPLY_UNPARSABLE", "missing or invalid JSON") from exc
         if not isinstance(data, dict) or \
                 any(key not in data for key in _REQUIRED_REPLY_KEYS):
             missing = [key for key in _REQUIRED_REPLY_KEYS
@@ -237,21 +239,28 @@ class RealLLMAnalyzer:
             raise RealLLMRefused(
                 "REPLY_UNPARSABLE",
                 f"impact_horizon {horizon!r} outside the contract")
-        try:
-            confidence = float(data["confidence"])
-        except (TypeError, ValueError) as exc:
-            raise RealLLMRefused(
-                "REPLY_UNPARSABLE", "confidence is not a float") from exc
+        for key in ("analysis_id", "rationale"):
+            if not isinstance(data[key], str) or not data[key].strip():
+                raise RealLLMRefused("REPLY_UNPARSABLE", f"invalid {key}")
+        for key in ("impact_targets", "inferences", "contradicting_evidence", "unknowns"):
+            if not isinstance(data[key], list) or not all(
+                    isinstance(v, str) and v.strip() for v in data[key]):
+                raise RealLLMRefused("REPLY_UNPARSABLE", f"invalid {key}")
+        if not isinstance(data["facts"], list):
+            raise RealLLMRefused("REPLY_UNPARSABLE", "invalid facts")
+        confidence = data["confidence"]
+        if type(confidence) not in (int, float):
+            raise RealLLMRefused("REPLY_UNPARSABLE", "invalid confidence")
         if not 0.0 <= confidence <= 1.0:
             raise RealLLMRefused(
                 "REPLY_UNPARSABLE",
                 f"confidence {confidence} outside [0, 1]")
         facts: list[dict[str, str]] = []
         for item in data["facts"]:
-            if not isinstance(item, dict) or \
-                    str(item.get("kind", "")) not in _FACT_KINDS or \
-                    not str(item.get("statement", "")).strip() or \
-                    not str(item.get("evidence_ref", "")).strip():
+            if (not isinstance(item, dict)
+                    or not all(isinstance(item.get(k), str) and item[k].strip()
+                               for k in ("kind", "statement", "evidence_ref"))
+                    or item["kind"] not in _FACT_KINDS):
                 raise RealLLMRefused(
                     "REPLY_UNPARSABLE",
                     "a fact item violates the contract "
@@ -260,31 +269,20 @@ class RealLLMAnalyzer:
                           "kind": str(item["kind"]),
                           "evidence_ref": str(item["evidence_ref"])})
 
-        def _as_str_tuple(value: Any) -> tuple[str, ...]:
-            # the model sometimes returns a bare string where the contract
-            # says list — coerce to a one-item tuple (content-preserving)
-            # instead of iterating characters (found on a real call,
-            # 2026-12-08: unknowns "The..." → ["T","h","e"])
-            if isinstance(value, list):
-                return tuple(str(s) for s in value)
-            if isinstance(value, str) and value.strip():
-                return (value.strip(),)
-            return ()
-
         return RealAnalysisRecord(
             analysis_id=str(data["analysis_id"]),
             event_id=str(event.event_id),
             category=_value_of(event.category),
             facts=tuple(facts),
-            inferences=_as_str_tuple(data["inferences"]),
+            inferences=tuple(data["inferences"]),
             rationale=str(data["rationale"]),
             impact_direction=direction,
-            impact_targets=_as_str_tuple(data["impact_targets"]),
+            impact_targets=tuple(data["impact_targets"]),
             impact_horizon=horizon,
-            confidence=confidence,
-            contradicting_evidence=_as_str_tuple(
+            confidence=float(confidence),
+            contradicting_evidence=tuple(
                 data["contradicting_evidence"]),
-            unknowns=_as_str_tuple(data["unknowns"]),
+            unknowns=tuple(data["unknowns"]),
             aftermath_horizon_minutes=30,
             analysis_generated_at=self._now(),
             dataset_class=_value_of(event.dataset_class),
