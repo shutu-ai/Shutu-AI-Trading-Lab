@@ -29,6 +29,7 @@ planes (directive §7 持续运行授权):
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 import json
 import os
 import time
@@ -77,6 +78,7 @@ _LLM_LICENSED_SOURCES = frozenset(TRANSMISSION_SCOPES)
 # §4 批量综合: one synthesis trigger analyzes at most this many fresh
 # events (the backlog is consumed in batches, never one mega-burst)
 _MAX_EVENTS_PER_SYNTHESIS = 8
+_MAX_REPLY_ATTEMPTS = 2  # one retry at a later eligible trigger
 # per-source wire cadence in seconds (2026-12-09 §6 live finding #9): the
 # day caps exist because a feed polled every tick burns them on unchanged
 # content — the runtime honors these between WIRES
@@ -189,6 +191,7 @@ class R10Runtime:
         self._tick_index = 0
         self._last_analysis_at: dt.datetime | None = None
         self._analyzed_events: set[str] = set()
+        self._reply_failures: dict[str, int] = {}
         self._stream_stop: str | None = None
         self._stream: ReconnectingStream | None = None
         self._runner: SessionRunner | None = None
@@ -322,14 +325,15 @@ class R10Runtime:
                         market_context=None):
                 licensed = self._texts.get(
                     (event.source_id, event.source_url))
+                # Check compatibility before invoking a potentially paid call.
+                # A TypeError inside the analyzer must never cause a replay.
+                kwargs = dict(pre_context_bars=pre_context_bars,
+                              licensed_text=licensed, market_context=market_context)
                 try:
-                    return self._inner.analyze(
-                        event, pre_context_bars=pre_context_bars,
-                        licensed_text=licensed,
-                        market_context=market_context)
+                    inspect.signature(self._inner.analyze).bind(event, **kwargs)
                 except TypeError:
-                    return self._inner.analyze(
-                        event, pre_context_bars=pre_context_bars)
+                    return self._inner.analyze(event, pre_context_bars=pre_context_bars)
+                return self._inner.analyze(event, **kwargs)
 
         self._llm = _TextEnriched(inner, texts)
 
@@ -836,6 +840,7 @@ class R10Runtime:
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
             self._analyzed_events = set(state.get("analyzed_events", []))
+            self._reply_failures = state.get("reply_failures", {})
             self._fired_windows = set(state.get("fired_windows", []))
             last = state.get("last_analysis_at")
             self._last_analysis_at = (
@@ -848,6 +853,7 @@ class R10Runtime:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps({
+            "reply_failures": self._reply_failures,
             "analyzed_events": sorted(self._analyzed_events),
             "fired_windows": sorted(self._fired_windows),
             "last_analysis_at": self._last_analysis_at.isoformat()
@@ -1013,13 +1019,11 @@ class R10Runtime:
                     if e.source_id in _LLM_LICENSED_SOURCES
                     and hasattr(e, "event_id")]
         fresh = [e for e in licensed
-                 if e.event_id not in self._analyzed_events]
-        significant = [
-            e for e in licensed
-            if str(getattr(e.category, "value", e.category)) == "MONETARY"
-            and e.credibility == "OFFICIAL_PRIMARY"
-            and e.event_id not in self._analyzed_events
-        ]
+                 if e.event_id not in self._analyzed_events
+                 and self._reply_failures.get(e.event_id, 0) < _MAX_REPLY_ATTEMPTS]
+        significant = any(
+            str(getattr(e.category, "value", e.category)) == "MONETARY"
+            and e.credibility == "OFFICIAL_PRIMARY" for e in fresh)
         # §6 综合研判 (2026-12-09 operator ruling): a scheduled window
         # carries fresh licensed events to the model even with no Fed
         # trigger — a significant monetary event still fires immediately
@@ -1033,12 +1037,15 @@ class R10Runtime:
                 (now - self._last_analysis_at).total_seconds() < \
                 self._llm_min_interval_s:
             return 0
-        if not fresh:
-            self._analyzed_events.update(e.event_id for e in significant)
-            return 0
         # §4 批量综合: consume the backlog in bounded batches — never one
         # mega-burst of per-event calls
         fresh = fresh[:_MAX_EVENTS_PER_SYNTHESIS]
+        refused: list[str] = []
+
+        def record_failure(event_id: str) -> None:
+            refused.append(event_id)
+            self._reply_failures[event_id] = self._reply_failures.get(event_id, 0) + 1
+
         try:
             # C4 (2026-12-10): the runtime's own persisted macro
             # (BLS/BEA) + fundamentals facts join the synthesis context —
@@ -1049,7 +1056,7 @@ class R10Runtime:
             extra = ({"market_context": market_context}
                      if market_context is not None else {})
             assessment = run_unified_synthesis(
-                events=fresh,
+                events=fresh, on_bad_reply=record_failure,
                 bar_store=self._collector.store
                 if self._collector is not None else MinuteBarStore(),
                 llm=self._llm, asof_utc=now, symbols=self._symbols,
@@ -1069,7 +1076,13 @@ class R10Runtime:
             # fired-window state persists across restarts
             self._fired_windows.add(window_key)
         self._last_analysis_at = now
-        self._analyzed_events.update(e.event_id for e in licensed)
+        for outcome in assessment.outcomes:
+            self._analyzed_events.add(outcome.event_id)
+            self._reply_failures.pop(outcome.event_id, None)
+        if refused:
+            self._last_error = f"ANALYSIS_PARTIAL:REPLY_UNPARSABLE:{len(refused)}"
+        elif (self._last_error or "").startswith(("ANALYSIS_PARTIAL:", "ANALYSIS_REFUSED:")):
+            self._last_error = None
         self._save_analysis_state()
         return 1
 

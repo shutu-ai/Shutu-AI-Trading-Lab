@@ -762,3 +762,71 @@ def test_analysis_state_persists_across_restart(tmp_path, monkeypatch) -> None:
     # the store has no NEW events → the restart must trigger ZERO analyses
     report = r2.tick()
     assert report.analyses_triggered == 0
+
+
+@pytest.mark.parametrize("count,recover", [(9, True), (3, False)])
+def test_tick_partial_reply_restart_and_overflow(tmp_path, monkeypatch, count, recover):
+    from apps.llm_gateway.deepseek_client import CostedDeepSeekClient, load_activation
+    from trading_lab.intel.real_llm_adapter import RealLLMAnalyzer
+
+    root = _root(tmp_path, monkeypatch)
+    clock = _Clock(_calendar().session(DAY1).open_utc() + dt.timedelta(minutes=70))
+    calls = []
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("__R10_FAKE_KEY__", "fixture")
+
+    def transport(*, payload, **kwargs):
+        prompt = json.loads(payload["messages"][-1]["content"])
+        assert payload["max_tokens"] == 1024
+        assert prompt["response_contract"]["format"] == "r10_compact_v1"
+        calls.append(prompt["event"]["event_id"])
+        reply = json.dumps(dict(
+            analysis_id="a", rationale="r", facts=[], inferences=[],
+            impact_direction="UNCERTAIN", impact_targets=["SPY"],
+            impact_horizon="DAYS", confidence=0.2,
+            contradicting_evidence=[], unknowns=["u"]))
+        if len(calls) == 4 and not recover:
+            reply = "{"
+        # Even complete-looking JSON must be rejected on length.
+        reason = "length" if len(calls) == 2 else "stop"
+        return {"choices": [{"message": {"content": reply}, "finish_reason": reason}],
+                "usage": {"prompt_tokens": 120,
+                          "completion_tokens": 1024 if reason == "length" else 60}}
+
+    client = CostedDeepSeekClient(
+        load_activation(_activation_file(tmp_path)), transport=transport,
+        credential_env="__R10_FAKE_KEY__", max_output_tokens=1024,
+        call_log_path=log, budget_db_path=tmp_path / "budget.sqlite3")
+
+    def start():
+        return _make_runtime(root, clock, llm=RealLLMAnalyzer(client, now=clock),
+                             fetch_items={"fed_press": [], "gdelt_doc": []})
+
+    runtime = start()
+    for i in range(count + 1):
+        event = fed_press_to_market_event(
+            dict(FED_ITEM, title=f"FOMC statement {i}"),
+            observed_at=clock.now + dt.timedelta(minutes=180 if i == count else 0))
+        runtime._store.append(event)
+    ids = [e.event_id for e in runtime._store.effective_view(clock.now)]
+    assert len(ids) == count
+    assert runtime.tick().analyses_triggered == 1
+    assert calls == ids[:8]
+    assert runtime._analyzed_events == set(ids[:8]) - {ids[1]}
+    assert len(runtime._assessment.outcomes) == len(calls) - 1
+    assert ids[1] in " ".join(runtime._assessment.unknowns)
+    latest = root.resolve("runtime/assessment_latest.json")
+    before = latest.read_bytes()
+    runtime = start()
+    assert runtime.tick().analyses_triggered == 0
+    clock.now += dt.timedelta(minutes=31)
+    assert runtime.tick().analyses_triggered == int(recover)
+    assert calls == ids[:8] + [ids[1]] + ids[8:]
+    assert runtime._analyzed_events == (set(ids) if recover else set(ids) - {ids[1]})
+    assert (latest.read_bytes() != before) == recover
+    clock.now += dt.timedelta(minutes=31)
+    assert start().tick().analyses_triggered == 0
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(rows) == client.calls_made == len(calls) == count + 1
+    assert rows[1]["finish_reason"] == "length"
+    assert sum(Decimal(row["estimated_cost_usd"]) for row in rows) == client.spent_usd

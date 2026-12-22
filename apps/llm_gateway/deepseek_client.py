@@ -287,10 +287,14 @@ class CostedDeepSeekClient:
             raise RuntimeError(
                 f"CREDENTIAL_MISSING:{self._credential_env} is not set in "
                 "the environment (value-blind: never logged)")
+        contract = prompt.get("response_contract")
+        compact = isinstance(contract, Mapping) and contract.get("format") == "r10_compact_v1"
+        # Event-only cache keys cannot represent time-dependent R10 context.
+        cache = None if compact else self._cache
         # licensed-event cache: an already-analyzed event is never re-sent
         # (counts as neither a call nor spend — R2 B3)
-        if self._cache is not None:
-            cached = self._cache.get(prompt, self._activation.model)
+        if cache is not None:
+            cached = cache.get(prompt, self._activation.model)
             if cached is not None:
                 # hit-rate accounting only — never a call, never spend
                 self._append_call_log(
@@ -375,9 +379,15 @@ class CostedDeepSeekClient:
             cost=cost, latency_ms=latency_ms, cache_hit=False,
             finish_reason=str((response.get("choices") or [{}])[0]
                               .get("finish_reason", "")))
+        if compact:
+            # Usage is already booked. Never accept even syntactically valid
+            # JSON from an incomplete generation.
+            choice = (response.get("choices") or [{}])[0]
+            if choice.get("finish_reason") != "stop":
+                return ""
         content = str(response["choices"][0]["message"]["content"])
-        if self._cache is not None:
-            self._cache.put(prompt, self._activation.model, content)
+        if cache is not None:
+            cache.put(prompt, self._activation.model, content)
         return content
 
     def _append_call_log(self, *, started: dt.datetime, prompt_bytes: int,

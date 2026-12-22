@@ -277,3 +277,16 @@ def test_shared_global_ledger_default() -> None:
     the SAME global state dir as the R5-R7 cycles — never a second
     ledger. String assertion only; tests never write the global path."""
     assert GLOBAL_LLM_STATE_DIR == Path(r"C:\shutu\state\llm")
+
+
+@pytest.mark.parametrize("invalid", [
+    {"facts": None}, {"facts": [{"kind": "DERIVED", "statement": 1, "evidence_ref": "x"}]},
+    {"inferences": "text"}, {"unknowns": [None]}, {"impact_targets": [1]},
+    {"confidence": True}, {"confidence": "0.5"}, {"rationale": " "},
+])
+def test_bad_field_refused_once(tmp_path, monkeypatch, invalid):
+    reply = json.dumps({**json.loads(_reply()), **invalid})
+    client, calls = _client(tmp_path, reply, monkeypatch=monkeypatch)
+    with pytest.raises(RealLLMRefused, match="REPLY_UNPARSABLE"):
+        RealLLMAnalyzer(client).analyze(_licensed_event(), pre_context_bars=())
+    assert len(calls) == client.calls_made == 1
