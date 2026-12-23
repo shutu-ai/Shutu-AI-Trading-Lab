@@ -372,10 +372,10 @@ class TestBuildCurrentSupply:
 class TestLoadSupplyFromConfig:
     def test_shipped_file_loads_with_the_documented_shape(self) -> None:
         supply = _supply()
-        assert supply.version == "nyse-2026-current-operator-v1"
+        assert supply.version == "xnys-4.13.4-paper-20261223-v1"
         assert supply.valid_from == dt.date(2026, 1, 1)
-        assert supply.valid_until == dt.date(2026, 12, 31)
-        assert supply.holidays == frozenset(
+        assert supply.valid_until == dt.date(2028, 1, 3)
+        assert {d for d in supply.holidays if d.year == 2026} == frozenset(
             {
                 dt.date(2026, 1, 1), dt.date(2026, 1, 19), dt.date(2026, 2, 16),
                 dt.date(2026, 4, 3), dt.date(2026, 5, 25), dt.date(2026, 6, 19),
@@ -384,9 +384,11 @@ class TestLoadSupplyFromConfig:
             }
         )
         assert supply.half_days == frozenset(
-            {dt.date(2026, 11, 27), dt.date(2026, 12, 24)}
+            {dt.date(2026, 11, 27), dt.date(2026, 12, 24), dt.date(2027, 11, 26)}
         )
-        assert "LICENSE_UNVERIFIED" in supply.source  # stated placeholder
+        assert "Operator approved internal paper use" in supply.source
+        assert "LICENSE_UNVERIFIED" not in supply.source
+        assert "REVIEW_ONLY" not in supply.source
         assert supply.source_url.startswith("https://")
 
     def test_mlk_2026_matches_frozen_v2_fixed_date(self) -> None:
@@ -575,7 +577,7 @@ class TestProbeEndToEnd:
         supply = _supply()
         assert manifest["calendar_supply"]["version"] == supply.version
         assert manifest["calendar_supply"]["hash"] == frozen_supply_hash(supply)
-        assert manifest["license"]["status"] == "LICENSE_UNVERIFIED"
+        assert manifest["license"]["status"] == "OPERATOR_STATED"
         assert manifest["pit"]["level"] == "ASSUMED"
         assert manifest["pit"]["api_verified_claim"] == "NONE"
         assert manifest["admission"]["status"] == "NOT_RESEARCH_ADMITTED"
@@ -683,7 +685,7 @@ class TestProbeEndToEnd:
         # next-open cannot be certified inside the supply
         with pytest.raises(UpdateError) as exc:
             run_update(
-                _config(tmp_path, window=(dt.date(2026, 12, 24), dt.date(2026, 12, 31)))
+                _config(tmp_path, window=(dt.date(2027, 12, 31), dt.date(2028, 1, 3)))
             )
         assert exc.value.reason == "CALENDAR_SUPPLY_BOUNDARY"
         assert not (tmp_path / NAMESPACE_DIRNAME).exists()
@@ -709,7 +711,7 @@ class TestDefaultWindow:
         assert exc.value.reason == "BAD_CLOCK"
 
     def test_stale_supply_refused(self) -> None:
-        later = dt.datetime(2027, 1, 6, 8, 0, tzinfo=ET_TZ)
+        later = dt.datetime(2028, 1, 6, 8, 0, tzinfo=ET_TZ)
         with pytest.raises(UpdateError) as exc:
             resolve_default_window(_calendar(), now_et=later)
         assert exc.value.reason == "CALENDAR_SUPPLY_STALE"
@@ -781,7 +783,7 @@ class TestBudget:
         assert audit["budget"]["structural_cap"] == 6
         assert audit["symbols"]["SPY"]["status"] == "FETCHED"
         assert audit["symbols"]["QQQ"]["status"] == "REFUSED"
-        assert audit["license"]["status"] == "LICENSE_UNVERIFIED"
+        assert audit["license"]["status"] == "OPERATOR_STATED"
         assert audit["admission"]["status"] == "NOT_RESEARCH_ADMITTED"
 
     def test_non_200_stops_immediately(self, tmp_path) -> None:
@@ -853,7 +855,7 @@ class TestConfigRefusals:
 
     def test_window_outside_supply_coverage_refused(self, tmp_path) -> None:
         with pytest.raises(UpdateError) as exc:
-            _config(tmp_path, window=(dt.date(2027, 2, 2), dt.date(2027, 2, 6)))
+            _config(tmp_path, window=(dt.date(2028, 2, 2), dt.date(2028, 2, 6)))
         assert exc.value.reason == "OUTSIDE_CALENDAR_COVERAGE"
 
     def test_non_supply_calendar_refused(self, tmp_path) -> None:
@@ -1095,6 +1097,13 @@ class TestLiveGate:
 
 
 class TestCli:
+    @pytest.fixture(autouse=True)
+    def _fixed_default_window_clock(self, monkeypatch):
+        # Keep tests unrelated to expiry inside the pinned 2026 fixture.
+        cli = _cli()
+        monkeypatch.setattr(cli, "main", functools.partial(
+            cli.main, now_et=dt.datetime(2026, 12, 23, 9, tzinfo=ET_TZ)))
+
     def test_probe_happy_path(self, tmp_path, capsys) -> None:
         cli = _cli()
         code = cli.main(
@@ -1177,7 +1186,7 @@ class TestCli:
             [
                 "--symbol", "SPY", "--symbol", "QQQ",
                 "--output-dir", str(tmp_path),
-                "--start", "2027-02-02", "--end", "2027-02-06",
+                "--start", "2028-02-02", "--end", "2028-02-06",
             ],
             environ={},
         )
@@ -1422,3 +1431,164 @@ class TestContinuousAuthorizationKind:
 
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+XNYS_CANDIDATE = REPO_ROOT / "docs/reviews/xnys-2027.candidate.yaml"
+
+
+def test_generated_xnys_schedule():
+    # Digest from exchange_calendars schedule itself, independently of the
+    # holiday/half-day encoding and this project's ET conversion.
+    import hashlib
+
+    supply = load_supply_from_config(XNYS_CANDIDATE)
+    assert "LICENSE_UNVERIFIED" in supply.source
+    assert "REVIEW_ONLY" in supply.source
+    approved = _supply()
+    assert (approved.valid_from, approved.valid_until, approved.holidays,
+            approved.half_days, approved.source_url) == (
+        supply.valid_from, supply.valid_until, supply.holidays, supply.half_days, supply.source_url)
+    cal = VersionedMarketCalendar.from_supply(approved)
+    rows = []
+    for offset in range(733):
+        day = dt.date(2026, 1, 1) + dt.timedelta(days=offset)
+        session = cal.session(day)
+        rows.append([day.isoformat(), *[
+            instant.isoformat() if instant else None
+            for instant in (session.open_utc(), session.close_utc())]])
+    # Baseline computed from the deployed 62bd3fa supply before rollover.
+    assert hashlib.sha256(json.dumps(rows[:365], separators=(",", ":")).encode()).hexdigest() == (
+        "8190ffd542a1a2721cf923596e48c999075d665cc1e21c35ed4b8c18da829841")
+    assert hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest() == (
+        "24be374e29a56e7d7cb4fba382c4c841ad4fcc581b5e8a0c65fffbdb9bdb752e")
+    assert len(cal.expected_sessions(dt.date(2027, 1, 1), dt.date(2027, 12, 31))) == 251
+    assert [d for d in supply.half_days if d.year == 2027] == [dt.date(2027, 11, 26)]
+    assert cal.session(dt.date(2027, 11, 26)).close_et == dt.time(13)
+    with pytest.raises(CalendarError):
+        cal.session(dt.date(2028, 1, 4))
+
+
+@pytest.fixture
+def rollover_supply(tmp_path):
+    """Offline bridge only. Keep the operator supply and license status intact."""
+    import yaml
+    doc = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    doc.update(version="test-rollover-through-2027-01-05",
+               valid_until="2027-01-05",
+               license_note="LICENSE_UNVERIFIED test fixture only",
+               source_refs=["https://example.invalid/test-calendar"])
+    for key in ("holidays", "half_days"):
+        doc[key] = [day for day in doc[key] if day <= doc["valid_until"]]
+    path = tmp_path / "rollover.yaml"
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("day,next_open", [
+    ("2026-12-24", "2026-12-28"),
+    ("2026-12-31", "2027-01-04"),
+    ("2027-01-04", "2027-01-05"),
+    ("2027-12-31", "2028-01-03"),
+])
+def test_rollover_daily_collection(tmp_path, capsys, day, next_open):
+    from scripts import next_trading_day
+    snap = tmp_path / "snapshot"
+    snap.mkdir()
+    (snap / "collection_manifest.json").write_text(
+        json.dumps({"window": {"end": day}}), encoding="utf-8")
+    cal = ["--calendar-config", str(CONFIG_PATH)]
+    assert next_trading_day.main(cal + ["--snapshot-dir", str(snap)]) == 0
+    assert json.loads(capsys.readouterr().out)["next_session"] == next_open
+    assert next_trading_day.main(cal + ["--last-session-on-or-before", day]) == 0
+    end = json.loads(capsys.readouterr().out)["session"]
+    assert end == day
+    cli = _cli()
+    assert cli.main(cal + [
+        "--symbol", "SPY", "--symbol", "QQQ", "--transport", "probe",
+        "--start", day, "--end", end, "--output-dir", str(tmp_path),
+    ], environ={}) == cli.EXIT_OK
+    manifest = json.loads(_manifest_path(tmp_path).read_text(encoding="utf-8"))
+    assert manifest["license"]["status"] == "OPERATOR_STATED"
+    for symbol in ("SPY", "QQQ"):
+        row, = _rows(tmp_path, symbol)
+        assert row["ts_event_utc"][:10] == day
+        assert row["ts_available_utc"] == next_open + "T14:30:00+00:00"
+
+
+@pytest.mark.parametrize("day,reason", [
+    ("2027-01-04", "CALENDAR_REVIEW_ONLY"),
+    ("2027-01-05", "CALENDAR_SUPPLY_BOUNDARY"),
+    ("2027-01-06", "OUTSIDE_CALENDAR_COVERAGE"),
+])
+def test_unusable_calendar_never_reserves(tmp_path, rollover_supply, monkeypatch,
+                                         capsys, day, reason):
+    from apps.market_gateway import daily_requests
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("expired supply reached the ledger or transport")
+
+    monkeypatch.setattr(daily_requests, "DailyRequestLedger", forbidden)
+    cli = _cli()
+    monkeypatch.setattr(cli, "run_update", forbidden)
+    doc = TestContinuousAuthorizationKind()._continuous_doc(
+        end="2027-01-31", authorization_ref="TEST-ROLLOVER", attested_by="fixture")
+    auth = _auth_record(tmp_path, raw=doc)
+    if reason == "CALENDAR_REVIEW_ONLY":
+        rollover_supply = XNYS_CANDIDATE
+    rc = cli.main([
+        "--calendar-config", str(rollover_supply), "--transport", "live",
+        "--authorization-record", str(auth), "--symbol", "SPY", "--symbol", "QQQ",
+        "--start", day, "--end", day, "--output-dir", str(tmp_path),
+    ], environ=LIVE_ENV)
+    assert rc == cli.EXIT_CONFIG_REFUSED
+    assert reason in capsys.readouterr().out
+    assert not _manifest_path(tmp_path).exists()
+
+
+def test_expired_horizon_does_not_roll_back(rollover_supply, capsys):
+    from scripts import next_trading_day
+    rc = next_trading_day.main(["--calendar-config", str(rollover_supply),
+                                "--last-session-on-or-before", "2027-01-06"])
+    assert rc != 0
+    assert json.loads(capsys.readouterr().out)["error"] == "SESSION_OUTSIDE_CALENDAR_SUPPLY"
+
+
+@pytest.mark.parametrize("start,end,expiry,allowed", [
+    ("2026-12-31", "2026-12-31", "2027-12-31", True),
+    ("2027-01-04", "2027-01-04", "2027-12-31", True),
+    ("2027-12-31", "2027-12-31", "2027-12-31", True),
+    ("2028-01-03", "2028-01-03", "2027-12-31", False),
+    ("2027-01-04", "2027-01-04", "2026-12-31", False),
+    ("2026-12-31", "2027-01-04", "2027-12-31", False),  # four-day span exceeds AUTH-A
+])
+def test_rollover_continuous_scope(tmp_path, monkeypatch, capsys, start, end, expiry, allowed):
+    from dataclasses import replace
+    from apps.market_gateway import daily_requests
+
+    cli = _cli()
+    doc = TestContinuousAuthorizationKind()._continuous_doc(
+        end=expiry, authorization_ref="TEST-ROLLOVER", attested_by="fixture")
+    auth = _auth_record(tmp_path, raw=doc)
+    ledger = daily_requests.DailyRequestLedger
+    opened = []
+
+    def isolated_counter(_path):
+        opened.append(True)
+        return ledger(tmp_path / "test-counter.sqlite3")
+
+    def probe(config, **kwargs):
+        assert allowed
+        return run_update(replace(config, transport="probe", authorization_record=None),
+                          environ={})
+
+    monkeypatch.setattr(daily_requests, "DailyRequestLedger", isolated_counter)
+    monkeypatch.setattr(cli, "run_update", probe)
+    rc = cli.main([
+        "--transport", "live",
+        "--authorization-record", str(auth), "--symbol", "SPY", "--symbol", "QQQ",
+        "--start", start, "--end", end, "--output-dir", str(tmp_path),
+    ], environ=LIVE_ENV)
+    assert rc == (cli.EXIT_OK if allowed else cli.EXIT_AUTHORIZATION_REFUSED)
+    assert bool(opened) == _manifest_path(tmp_path).exists() == allowed
+    if not allowed:
+        assert "AUTHORIZATION_SCOPE_MISMATCH" in capsys.readouterr().out

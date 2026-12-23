@@ -121,6 +121,13 @@ def main(argv=None) -> int:
 
     if args.last_session_on_or_before is not None:
         requested = dt.date.fromisoformat(args.last_session_on_or_before)
+        # Do not silently substitute the final covered trading day
+        # when the requested collection horizon is already expired.
+        if requested > supply.valid_until:
+            print(json.dumps({"error": "SESSION_OUTSIDE_CALENDAR_SUPPLY",
+                              "requested": requested.isoformat(),
+                              "supply_valid_until": supply.valid_until.isoformat()}))
+            return 1
         found = None
         day = requested
         for _ in range(15):   # bounded backward scan; outside-supply
