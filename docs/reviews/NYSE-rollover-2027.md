@@ -1,8 +1,16 @@
 # NYSE cash equities rollover review, 2026-12-23
 
-**Operational calendar extension blocked.** The deployed 62bd3fa configuration
-ends on 2026-12-31 and records LICENSE_UNVERIFIED. This branch leaves it
-and both frozen evidence supplies unchanged.
+## Operator decision and scope
+
+On 2026-12-23 at 17:47 UTC+02 the operator approved storage and unattended
+internal paper use of the independently generated XNYS schedule and deployment
+subject to existing authority, passing checks and an idle post-close window.
+The [operating configuration](../../configs/current_calendar.yaml) uses
+version `xnys-4.13.4-paper-20261223-v1`. Only the version, comments and license
+statement differ from the reviewed candidate. The 2026 UTC session digest
+from 62bd3fa is pinned separately. Both historical evidence supplies remain
+unchanged. Approval does not expand trading, data, budget or redistribution
+rights. The calendar statement is OPERATOR_STATED, not exchange attestation.
 
 ## Generated candidate and provenance
 
@@ -39,10 +47,9 @@ Apache-2.0 permits use of the software. Section 4 requires redistributors
 of the work or derivatives to provide the license, mark modified files,
 preserve applicable notices and carry relevant NOTICE content if supplied.
 No upstream code or binaries are bundled here. This software grant does
-not establish third-party dataset rights. The review still needs a recorded
-operator determination that the independently computed schedule is acceptable
-under the project's licensed-source requirement, with the basis for storage
-and unattended use. Do not infer a separate exchange grant or attestation.
+not establish third-party dataset rights. The operator accepted the independent rule
+calculation for this internal purpose. No additional third-party data grant
+was obtained. The reference candidate remains blocked for live use.
 
 ## Reproduction
 
@@ -77,28 +84,31 @@ close on November 26, no observed closure December 31). The December 24,
 The [ICE website terms](https://www.ice.com/privacy-security-center/terms-of-use)
 identify nyse.com and restrict collection, copying and compilation under
 Permissible Use absent prior written permission. No applicable grant for
-reuse of the website dataset was established. The generator does not use it. The non-sensitive deployment
-snapshot under artifacts/evidence/ops/2026-12-12_auth_renewal records
-AUTH-A/C expiry metadata through 2027-12-31. That alone establishes neither
-calendar reuse rights nor the effective daily record's date scope.
+reuse of the website dataset was established. The generator does not use it.
 
-Before activation, the operator must verify a licensed source covering
-storage and automated internal use, record its scope, reference, source
-URL and retrieval date, and supply reviewed dates through at least the
-first open after the last bar needed. Follow configs/current_calendar.yaml,
-including overlap checks and an accurate license_note. Keep the authorization
-and budget checks independent. Revalidate the effective SPY/QQQ daily scope
-through the collection date via the authorized process. Re-run the supply
-and wrapper tests against the approved version before any separate freeze.
+## Existing daily authority
+
+The sanitized authorization.scope in the COLLECTED update manifests for
+20261218_043002, 20261221_043002 and 20261222_043002 agrees on
+`AUTH-A-CONTINUOUS-20261130`, symbols QQQ and SPY, dates 2026-11-30
+through 2027-12-31 inclusive and budget 6. Each recorded two requests.
+The latest receipt is under
+`updates/20261222_043002/historical_research/update_manifest.json`
+with SHA256 `dedc1ac7de70ddd2762e03d4062cb6ee14025e193ae9f937f96fb4b1ddf6e23a`.
+This is observed execution metadata. The existing record, date, symbol,
+three-day span and per-day budget checks remain binding on every run.
+January 3, 2028 is only a next-open reference outside the data grant.
+No new authorization or change to a signed record is part of this PR.
 
 ## Collection boundary
 
 - December 31 already needs January 4 at 14:30 UTC for next-open PIT.
-  January 4 needs January 5 at 14:30 UTC. A December 31 expiry can
+  January 4 needs January 5 at 14:30 UTC. The prior December 31 expiry could
   certify bars only through December 30.
-- Resolve before the December 31 update. Combining December 31 through
+- Deploy before the December 31 update. Combining December 31 through
   January 4 in one request exceeds the existing three-calendar-day span
   check. Preserve that refusal and the existing request caps.
-- The test suite uses a temporary fixture through January 5, synthetic
+- The test suite uses the operating schedule for collection and scope tests,
+  a shortened fixture for supply expiry, synthetic
   scope records, a temporary counter and fake transport. January 5 itself
   cannot be collected with that fixture. No actual data access is proven.
