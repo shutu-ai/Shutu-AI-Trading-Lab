@@ -108,6 +108,7 @@ __all__ = [
     "parse_authorization_record",
     "resolve_default_window",
     "resolve_update_authorization",
+    "require_certifiable_boundary",
     "run_update",
 ]
 
@@ -684,7 +685,7 @@ def _require_clean_target(config: UpdateConfig) -> None:
         )
 
 
-def _require_certifiable_boundary(calendar: VersionedMarketCalendar, config: UpdateConfig) -> None:
+def require_certifiable_boundary(calendar: VersionedMarketCalendar, config: UpdateConfig) -> None:
     """Pre-flight the availability MODEL for the window's final session:
     its next-open answer must be certifiable INSIDE the supply, otherwise
     the last row's assumed availability would abort mid-run — refuse
@@ -846,7 +847,7 @@ def run_update(
     supply = config.calendar_supply
     supply_hash = frozen_supply_hash(supply)
     calendar = VersionedMarketCalendar.from_supply(supply)
-    _require_certifiable_boundary(calendar, config)
+    require_certifiable_boundary(calendar, config)
     _require_clean_target(config)
     output_dir = Path(config.output_dir)
     received_at = (

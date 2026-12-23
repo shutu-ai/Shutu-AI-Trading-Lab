@@ -63,6 +63,7 @@ from apps.market_gateway.update_session import (  # noqa: E402
     UpdateError,
     UpdateReport,
     load_authorization_record,
+    require_certifiable_boundary,
     resolve_default_window,
     run_update,
 )
@@ -273,6 +274,22 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
                          "values are never read here"})
             return EXIT_BLOCKED_ENV
 
+    try:
+        config = UpdateConfig(
+            symbols=tuple(args.symbol),
+            start=start,
+            end=end,
+            output_dir=Path(args.output_dir),
+            calendar_supply=supply,
+            transport=args.transport,
+            request_budget=args.budget,
+            window_source=window_source,
+            authorization_record=authorization_record,
+        )
+    except (ValueError, UpdateError) as exc:
+        _print_json({"status": "CONFIG_REFUSED", "reason": str(exc)})
+        return EXIT_CONFIG_REFUSED
+
     # R5 §2: AUTH-A per-trading-day counter hardened — SQLite atomic
     # RESERVED-before-run (the reservation is written only after the
     # deterministic checks above; from that point the request budget is
@@ -280,6 +297,13 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
     daily_ledger = None
     if args.transport == "live" and authorization_record is not None \
             and authorization_record.kind == "continuous_trading_days":
+        # A bar needs the next open for its PIT timestamp. Reject an
+        # exhausted calendar before touching the persistent day counter.
+        try:
+            require_certifiable_boundary(calendar, config)
+        except UpdateError as exc:
+            _print_json({"status": "CONFIG_REFUSED", "reason": str(exc)})
+            return EXIT_CONFIG_REFUSED
         from apps.market_gateway.daily_requests import DailyRequestLedger
         daily_ledger = DailyRequestLedger(
             Path(r"C:\shutu\state\market_data\daily_requests.sqlite3"))
@@ -302,22 +326,6 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
               f"cap={per_day})")
     else:
         daily_ledger = None
-
-    try:
-        config = UpdateConfig(
-            symbols=tuple(args.symbol),
-            start=start,
-            end=end,
-            output_dir=Path(args.output_dir),
-            calendar_supply=supply,
-            transport=args.transport,
-            request_budget=args.budget,
-            window_source=window_source,
-            authorization_record=authorization_record,
-        )
-    except (ValueError, UpdateError) as exc:
-        _print_json({"status": "CONFIG_REFUSED", "reason": str(exc)})
-        return EXIT_CONFIG_REFUSED
 
     try:
         report = run_update(config, environ=environ)
