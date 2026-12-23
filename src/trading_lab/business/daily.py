@@ -118,9 +118,9 @@ REASON_COVERED_BLOCKED = "CALENDAR_COVERAGE_BLOCKED"
 
 EVENT_VALIDITY_DAYS = 5   # assessment validity; expiry is checked per cycle
 
-# _decide() result: (decision, regime, info_status, event ids, vol history)
+# _decide() result: (decision, regime, info_status, event ids, vol history, receipt)
 DecideResult = tuple[DecisionOutput, RegimeAssessment, str, list[str],
-                     list[str]]
+                     list[str], dict[str, object]]
 
 
 class DailyWorkflowHalt(RuntimeError):
@@ -407,13 +407,20 @@ class DailyWorkflow:
             return CycleResult(dict(record), True)   # idempotent no-op
 
         blocks = self._drain_pending(asof, session)
-        decision, regime, info_status, event_ids, new_vol = \
+        decision, regime, info_status, event_ids, new_vol, receipt = \
             self._decide(asof, session)
         if override_decision is not None:
             decision = override_decision
+            receipt = {"status": "EXTERNAL_OVERRIDE"}
         record = self._apply_decision(
             asof=asof, session=session, decision=decision, blocks=blocks,
             regime=regime, info_status=info_status, event_ids=event_ids)
+        record["r10_receipt"] = {
+            "cycle_id": record["cycle_id"],
+            "decision_asof": asof.isoformat(),
+            "decision_hash": decision.decision_hash,
+            **receipt,
+        }
         self._record_tracker_session(asof)
         state = self._state
         state["processed_sessions"] = sorted(
@@ -486,10 +493,11 @@ class DailyWorkflow:
         # inputs when wired — gate-preserving (UNCERTAIN→UNKNOWN can
         # neither force a direction nor falsely veto); a missing/stale
         # view bridges NOTHING and the chain runs unchanged
+        receipt: dict[str, object] = {"status": "NOT_CONFIGURED"}
         if self._r10_view_path is not None:
-            from trading_lab.business.r10_bridge import r10_assessments
-            assessments = [*assessments,
-                           *r10_assessments(self._r10_view_path, asof)]
+            from trading_lab.business.r10_bridge import bridge_with_receipt
+            inputs, receipt = bridge_with_receipt(self._r10_view_path, asof)
+            assessments.extend(inputs)
         regime = self._regime.step(
             asof, features, assessments,
             tuple(Decimal(v) for v in vol_history), valid_until=valid_until)
@@ -498,7 +506,7 @@ class DailyWorkflow:
             features=features, regime=regime, info_assessments=assessments,
             valid_until=valid_until)
         return (decision, regime, self._info_status(len(event_ids)),
-                event_ids, vol_history)
+                event_ids, vol_history, receipt)
 
     # -- execution bookkeeping -------------------------------
 
