@@ -446,6 +446,8 @@ class UpdateConfig:
                 f"(version={self.calendar_supply.version!r}) — extend the "
                 "operator-maintained calendar config first",
             )
+        if self.transport == TRANSPORT_LIVE and "REVIEW_ONLY" in self.calendar_supply.source:
+            raise UpdateError("CALENDAR_REVIEW_ONLY", "review supply cannot authorize live collection")
         if self.transport not in (TRANSPORT_PROBE, TRANSPORT_LIVE):
             raise UpdateError(
                 "BAD_TRANSPORT", f"transport must be probe|live, got {self.transport!r}"

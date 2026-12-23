@@ -1431,6 +1431,37 @@ if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))
 
 
+XNYS_CANDIDATE = REPO_ROOT / "docs/reviews/xnys-2027.candidate.yaml"
+
+
+def test_generated_xnys_schedule():
+    # Digest from exchange_calendars schedule itself, independently of the
+    # holiday/half-day encoding and this project's ET conversion.
+    import hashlib
+
+    supply = load_supply_from_config(XNYS_CANDIDATE)
+    assert "LICENSE_UNVERIFIED" in supply.source
+    assert "REVIEW_ONLY" in supply.source
+    cal = VersionedMarketCalendar.from_supply(supply)
+    old = _calendar()
+    rows = []
+    for offset in range(733):
+        day = dt.date(2026, 1, 1) + dt.timedelta(days=offset)
+        session = cal.session(day)
+        if day.year == 2026:
+            assert session == old.session(day)
+        rows.append([day.isoformat(), *[
+            instant.isoformat() if instant else None
+            for instant in (session.open_utc(), session.close_utc())]])
+    assert hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest() == (
+        "24be374e29a56e7d7cb4fba382c4c841ad4fcc581b5e8a0c65fffbdb9bdb752e")
+    assert len(cal.expected_sessions(dt.date(2027, 1, 1), dt.date(2027, 12, 31))) == 251
+    assert [d for d in supply.half_days if d.year == 2027] == [dt.date(2027, 11, 26)]
+    assert cal.session(dt.date(2027, 11, 26)).close_et == dt.time(13)
+    with pytest.raises(CalendarError):
+        cal.session(dt.date(2028, 1, 4))
+
+
 @pytest.fixture
 def rollover_supply(tmp_path):
     """Offline bridge only. Keep the operator supply and license status intact."""
@@ -1450,14 +1481,15 @@ def rollover_supply(tmp_path):
     ("2026-12-24", "2026-12-28"),
     ("2026-12-31", "2027-01-04"),
     ("2027-01-04", "2027-01-05"),
+    ("2027-12-31", "2028-01-03"),
 ])
-def test_rollover_daily_collection(tmp_path, rollover_supply, capsys, day, next_open):
+def test_rollover_daily_collection(tmp_path, capsys, day, next_open):
     from scripts import next_trading_day
     snap = tmp_path / "snapshot"
     snap.mkdir()
     (snap / "collection_manifest.json").write_text(
         json.dumps({"window": {"end": day}}), encoding="utf-8")
-    cal = ["--calendar-config", str(rollover_supply)]
+    cal = ["--calendar-config", str(XNYS_CANDIDATE)]
     assert next_trading_day.main(cal + ["--snapshot-dir", str(snap)]) == 0
     assert json.loads(capsys.readouterr().out)["next_session"] == next_open
     assert next_trading_day.main(cal + ["--last-session-on-or-before", day]) == 0
@@ -1477,10 +1509,11 @@ def test_rollover_daily_collection(tmp_path, rollover_supply, capsys, day, next_
 
 
 @pytest.mark.parametrize("day,reason", [
+    ("2027-01-04", "CALENDAR_REVIEW_ONLY"),
     ("2027-01-05", "CALENDAR_SUPPLY_BOUNDARY"),
     ("2027-01-06", "OUTSIDE_CALENDAR_COVERAGE"),
 ])
-def test_expired_calendar_never_reserves(tmp_path, rollover_supply, monkeypatch,
+def test_unusable_calendar_never_reserves(tmp_path, rollover_supply, monkeypatch,
                                          capsys, day, reason):
     from apps.market_gateway import daily_requests
 
@@ -1493,6 +1526,8 @@ def test_expired_calendar_never_reserves(tmp_path, rollover_supply, monkeypatch,
     doc = TestContinuousAuthorizationKind()._continuous_doc(
         end="2027-01-31", authorization_ref="TEST-ROLLOVER", attested_by="fixture")
     auth = _auth_record(tmp_path, raw=doc)
+    if reason == "CALENDAR_REVIEW_ONLY":
+        rollover_supply = XNYS_CANDIDATE
     rc = cli.main([
         "--calendar-config", str(rollover_supply), "--transport", "live",
         "--authorization-record", str(auth), "--symbol", "SPY", "--symbol", "QQQ",
