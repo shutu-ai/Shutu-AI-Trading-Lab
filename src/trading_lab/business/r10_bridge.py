@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -95,6 +96,13 @@ def r10_assessments(view_path: Path, asof: dt.datetime,
     """Read the R10 fused view and return bridged assessments usable at
     ``asof``. An empty list means "no usable R10 input" — never an
     all-clear."""
+    return bridge_with_receipt(view_path, asof, calendar)[0]
+
+
+def bridge_with_receipt(
+    view_path: Path, asof: dt.datetime, calendar: Any = None,
+) -> tuple[list[InformationAssessment], dict[str, object]]:
+    """Describe the exact read. Admission does not imply a veto or trade."""
     if asof.tzinfo is None:
         raise ValueError("asof must be timezone-aware")
     try:
@@ -102,12 +110,14 @@ def r10_assessments(view_path: Path, asof: dt.datetime,
         assessment_id = str(doc["assessment_id"])
         impacts = doc["asset_impacts"]
         locked_at = _parse_utc(doc["locked_at"])
+    except FileNotFoundError:
+        return [], {"status": "MISSING"}
     except (OSError, ValueError, KeyError, TypeError):
-        return []
-    if locked_at is None or locked_at > asof:
-        return []
-    if not isinstance(impacts, list):
-        return []
+        return [], {"status": "INVALID_OR_UNREADABLE"}
+    if locked_at is None or not isinstance(impacts, list):
+        return [], {"status": "INVALID"}
+    if locked_at > asof:
+        return [], {"status": "FUTURE"}
     max_validity = locked_at + dt.timedelta(hours=_MAX_VALIDITY_HOURS)
     if calendar is not None:
         next_open = _next_session_open(locked_at, calendar)
@@ -116,7 +126,9 @@ def r10_assessments(view_path: Path, asof: dt.datetime,
     else:
         valid_until = max_validity
     if asof >= valid_until:
-        return []
+        return [], {"status": "EXPIRED"}
+    evidence = []
+    zero_votes = False
     bridged: list[InformationAssessment] = []
     for impact in impacts:
         if not isinstance(impact, Mapping):
@@ -130,6 +142,7 @@ def r10_assessments(view_path: Path, asof: dt.datetime,
         except (TypeError, ValueError):
             continue
         if direction is InformationDirection.NEUTRAL and confidence <= 0.0:
+            zero_votes = True
             continue   # zero votes — no assessment happened; bridge nothing
         bridged.append(InformationAssessment(
             assessment_id=f"{assessment_id}-{asset}",
@@ -148,7 +161,20 @@ def r10_assessments(view_path: Path, asof: dt.datetime,
             assessed_at=locked_at,
             status=InformationStatus.ASSESSED,
         ))
-    return bridged
+        # Preserve legacy clamping and inputs. Only attest canonical
+        # fused IDs and positive, in-range impacts for the daily universe.
+        if (re.fullmatch(r"[0-9a-f]{64}", assessment_id)
+                and asset in ("SPY", "QQQ") and 0 < confidence <= 1):
+            evidence.append({"assessment_id": bridged[-1].assessment_id,
+                             "asset": asset, "direction": direction.value,
+                             "confidence": confidence})
+    if evidence:
+        return bridged, {"status": "ACCEPTED", "assessment_id": assessment_id,
+                         "locked_at": locked_at.isoformat(),
+                         "impacts": evidence}
+    if bridged:
+        return bridged, {"status": "BRIDGED_UNVERIFIED"}
+    return [], {"status": "ZERO_VOTES" if zero_votes else "NO_USABLE_IMPACTS"}
 
 
 __all__ = ["r10_assessments", "ANALYZER_ID"]

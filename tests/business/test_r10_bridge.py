@@ -24,7 +24,7 @@ from trading_lab.business.models import (
     InformationDirection,
     InformationUncertainty,
 )
-from trading_lab.business.r10_bridge import r10_assessments
+from trading_lab.business.r10_bridge import bridge_with_receipt, r10_assessments
 
 UTC = dt.timezone.utc
 
@@ -148,3 +148,29 @@ def test_bridge_calendar_bounds_validity_to_next_open(
     assert got
     for a in got:
         assert a.valid_until == dt.datetime(2026, 12, 10, 14, 30, tzinfo=UTC)
+
+@pytest.mark.parametrize("identifier,confidence", [
+    ("private text", 0.9), ("c" * 64, 1.5), ("c" * 64, 0.0),
+])
+def test_receipt_never_certifies_unverified_inputs(tmp_path, identifier, confidence):
+    view = tmp_path / "latest.json"
+    locked = dt.datetime(2026, 12, 3, 14, 30, tzinfo=UTC)
+    _view(view, [{"asset": "SPY", "direction": "BEARISH",
+                  "confidence": confidence}], locked.isoformat(), identifier)
+    inputs, receipt = bridge_with_receipt(view, locked)
+    assert len(inputs) == 1  # preserve even legacy zero/clamped inputs
+    assert receipt == {"status": "BRIDGED_UNVERIFIED"}
+
+
+def test_receipt_24h_boundary_filters_zero_votes(tmp_path):
+    view = tmp_path / "latest.json"
+    locked = dt.datetime(2026, 12, 3, 14, 30, tzinfo=UTC)
+    _view(view, [_IMPACTS[0], dict(_IMPACTS[2], asset="QQQ")],
+          locked.isoformat(), "d" * 64)
+    end = locked + dt.timedelta(hours=24)
+    inputs, receipt = bridge_with_receipt(view, end - dt.timedelta(seconds=1))
+    assert len(inputs) == 1
+    assert receipt["impacts"] == [{"assessment_id": "d" * 64 + "-SPY",
+                                   "asset": "SPY", "direction": "UNKNOWN",
+                                   "confidence": 0.2}]
+    assert bridge_with_receipt(view, end) == ([], {"status": "EXPIRED"})
