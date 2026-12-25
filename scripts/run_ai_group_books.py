@@ -206,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         "chosen_strategy": rec_b.get("chosen_strategy"),
         "target": rec_b.get("target"),
         "equity": rec_b.get("equity"),
+        "r10_receipt": rec_b.get("r10_receipt"),
         "r10_view": ("WIRED" if r10_view is not None
                      else "FILE_MISSING_DEGRADED"),
         "ledger_ok": close_b.get("ledger", {}).get("ok"),
@@ -261,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
             "chosen_strategy": rec_c.get("chosen_strategy"),
             "target": rec_c.get("target"),
             "equity": rec_c.get("equity"),
+            "r10_receipt": rec_c.get("r10_receipt"),
             "blend_provenance": provenance,
             "r10_view": ("WIRED" if r10_view is not None
                          else "FILE_MISSING_DEGRADED"),

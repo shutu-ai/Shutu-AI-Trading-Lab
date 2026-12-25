@@ -134,7 +134,7 @@ def _sessions() -> list[dt.date]:
 def _bearish_view(path: Path, locked: dt.datetime) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
-        "assessment_id": "r10-cli-bear",
+        "assessment_id": "a" * 64,
         "locked_at": locked.isoformat(),
         "asset_impacts": [
             {"asset": "SPY", "direction": "BEARISH", "confidence": 0.9,
@@ -188,6 +188,21 @@ def test_cli_wires_r10_view_into_real_decision(tmp_path, snapshot):
         wired_recs.append(sum_wired["record"])
         plain_recs.append(sum_plain["record"])
 
+    live = wired_recs[live_index]
+    receipt = live["r10_receipt"]
+    assert receipt["cycle_id"] == live["cycle_id"]
+    assert receipt["decision_asof"] == live["asof_utc"]
+    assert receipt["decision_hash"]
+    assert receipt["status"] == "ACCEPTED"
+    assert receipt["assessment_id"] == "a" * 64
+    assert receipt["locked_at"] == "2026-12-03T13:30:00+00:00"
+    assert receipt["impacts"] == [{
+        "assessment_id": "a" * 64 + "-SPY", "asset": "SPY",
+        "direction": "BEARISH", "confidence": 0.9}]
+    assert "fed_press" not in json.dumps(receipt)
+    assert plain_recs[live_index]["r10_receipt"]["status"] == "NOT_CONFIGURED"
+    assert wired_recs[0]["r10_receipt"]["status"] == "FUTURE"
+    assert wired_recs[4]["r10_receipt"]["status"] == "EXPIRED"
     assert plain_recs[live_index]["chosen_strategy"] == "ma_cross_trend", \
         "precondition: the plain chain proposes equity at the live session"
     assert wired_recs[live_index]["chosen_strategy"] == "cash_baseline", \
@@ -208,3 +223,31 @@ def test_cli_missing_view_degrades_honestly(tmp_path, snapshot):
     assert rc == 0, out
     assert "INFO_VETO" not in json.dumps(summary["record"])
     assert summary["r10_view"]["status"] == "FILE_MISSING_DEGRADED"
+    assert summary["record"]["r10_receipt"]["status"] == "MISSING"
+
+
+def test_no_input_equivalence_and_replay(tmp_path, snapshot):
+    asof = dt.datetime(2026, 12, 4, 14, 30, tzinfo=UTC)
+    view = _bearish_view(tmp_path / "r10" / "assessment_latest.json",
+                         asof - dt.timedelta(hours=24))
+    def run(name, out, *args):
+        rc, summary, log = _run_cli(snapshot, asof, tmp_path / name,
+                                    tmp_path / out, *args)
+        assert rc == 0, log
+        return summary["record"]
+
+    args = ("--r10-view-path", str(view))
+    expired = run("wired", "first", *args)
+    plain = run("plain", "second")
+    doc = json.loads(view.read_text("utf-8"))
+    doc["locked_at"] = asof.isoformat()
+    view.write_text(json.dumps(doc), encoding="utf-8")
+    assert run("wired", "replayed", *args) == expired
+    doc["asset_impacts"][0].update(direction="NEUTRAL", confidence=0)
+    view.write_text(json.dumps(doc), encoding="utf-8")
+    zero = run("zero", "third", *args)
+    receipts = [r.pop("r10_receipt") for r in (expired, plain, zero)]
+    assert [r["status"] for r in receipts] == [
+        "EXPIRED", "NOT_CONFIGURED", "ZERO_VOTES"]
+    assert len({r["decision_hash"] for r in receipts}) == 1
+    assert expired == plain == zero

@@ -50,7 +50,7 @@ def snapshot(tmp_path: Path) -> Path:
 def _view(path: Path, locked: dt.datetime, direction: str = "BEARISH") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
-        "assessment_id": "r10-group-test",
+        "assessment_id": "b" * 64,
         "locked_at": locked.isoformat(),
         "asset_impacts": [
             {"asset": "SPY", "direction": direction, "confidence": 0.9,
@@ -97,6 +97,7 @@ def test_group_b_flips_on_bearish_view_and_discloses_wiring(
     live_out = _summary_for(tmp_path, asofs, 3)
     b = live_out["accounts"][gab.GROUP_B]
     assert b["r10_view"] == "WIRED"
+    assert b["r10_receipt"]["status"] == "ACCEPTED"
     assert b["chosen_strategy"] == "cash_baseline", \
         "the BEARISH view veto-blocks equity in the GROUP B book too"
     assert b["ledger_ok"] is True
@@ -134,6 +135,7 @@ def test_group_c_blends_b_and_d_targets_with_recorded_provenance(
     out = _summary_for(tmp_path, asofs, live_index)
     c = out["accounts"][gab.GROUP_C]
     assert c["decision_status"] in ("PENDING", "NO_TRADE")
+    assert c["r10_receipt"]["status"] == "EXTERNAL_OVERRIDE"
     prov = c["blend_provenance"]
     assert prov["alpha"] == "0.5"
     assert prov["group_b"] is not None and prov["group_d"] is not None
@@ -251,6 +253,8 @@ def test_b_book_name_flag_writes_a_named_book_without_group_c(
     assert not (state_root / "group_c_ai_adaptive").exists()
     last = _summary_for(tmp_path, asofs, -1)
     assert "group_b_no_ai" in last["accounts"]
+    twin = last["accounts"]["group_b_no_ai"]
+    assert twin["r10_receipt"]["status"] == "NOT_CONFIGURED"
     assert "group_c_ai_adaptive" not in last["accounts"]
     assert last["accounts"]["group_b_no_ai"]["r10_view"] == \
         "FILE_MISSING_DEGRADED", \
