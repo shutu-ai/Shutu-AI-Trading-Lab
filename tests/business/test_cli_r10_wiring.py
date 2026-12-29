@@ -188,6 +188,9 @@ def test_cli_wires_r10_view_into_real_decision(tmp_path, snapshot):
         wired_recs.append(sum_wired["record"])
         plain_recs.append(sum_plain["record"])
 
+    for folder, status in (("out_wired", "ACCEPTED"), ("out_plain", "NOT_CONFIGURED")):
+        html = tmp_path / folder / str(live_index) / "report.html"
+        assert f"<td>{status}</td>" in html.read_text(encoding="utf-8")
     live = wired_recs[live_index]
     receipt = live["r10_receipt"]
     assert receipt["cycle_id"] == live["cycle_id"]

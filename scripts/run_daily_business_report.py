@@ -51,6 +51,7 @@ if str(REPO_ROOT) not in sys.path:
 if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from trading_lab.business.daily_report import r10_admission  # noqa: E402
 from trading_lab.data.calendar import MarketCalendar  # noqa: E402
 
 LOGGER = logging.getLogger("e4_report")
@@ -188,6 +189,7 @@ def collect_daily_chain(production_root: Path, report_date: dt.date) -> dict[str
         out["record_source"] = "顶层 summary.json"
     elif record is not None:
         out["record_source"] = "sessions/<date>/summary.json"
+    out["bridge"] = collect_bridge_check(record)
     out["record"] = _record_digest(record) if isinstance(record, dict) else missing(
         "cycle 记录缺失（无 sessions/* summary 且顶层无 record）"
     )
@@ -722,26 +724,14 @@ def collect_next_plan(chain: dict[str, Any], health: dict[str, Any],
 
 def collect_bridge_check(record: Any) -> dict[str, Any]:
     bridge_path = REPO_ROOT / "src" / "trading_lab" / "business" / "r10_bridge.py"
-    matched: list[str] = []
-
-    def walk(node: Any, prefix: str) -> None:
-        if isinstance(node, dict):
-            for key, value in node.items():
-                path = f"{prefix}.{key}" if prefix else str(key)
-                low = str(key).lower()
-                if "assessment" in low or "r10" in low:
-                    matched.append(path)
-                walk(value, path)
-        elif isinstance(node, list):
-            for index, value in enumerate(node[:20]):
-                walk(value, f"{prefix}[{index}]")
-
-    walk(record, "record")
+    admission = r10_admission(record if isinstance(record, dict) else {})
     return {
         "bridge_module": str(bridge_path) if bridge_path.is_file() else missing("r10_bridge.py 不存在"),
-        "record_keys_scanned": True,
-        "assessment_fields_in_record": matched if matched else [],
-        "reached_production": bool(matched),
+        "record_keys_scanned": False,
+        "assessment_fields_in_record": (
+            ["record.r10_receipt.assessment_id"] if admission["reached_production"] else []
+        ),
+        **admission,
     }
 
 
@@ -950,6 +940,7 @@ def _render_s5(s: dict[str, Any]) -> list[str]:
 def _render_s6(s: dict[str, Any]) -> list[str]:
     llm = s.get("llm", {})
     bridge = s.get("bridge", {})
+    status = bridge.get("status", "UNKNOWN")
     lines = [
         "",
         f"- LLM 调用总账（llm_calls.jsonl）：总调用 {mv(llm.get('total_calls'))} 次，"
@@ -963,11 +954,17 @@ def _render_s6(s: dict[str, Any]) -> list[str]:
     transmission = s.get("llm_transmission", missing("无"))
     lines.append(f"- 评估到 LLM 的传输证据：{mv(transmission)}（来源：assessment_latest.json）")
     lines.append(f"- 桥接模块（C3，gate-preserving）：{mv(bridge.get('bridge_module'))}")
-    reached = bridge.get("reached_production")
-    lines.append(
-        f"- 是否已影响生产决策：扫描生产 cycle record 全部键后匹配到 R10/assessment 字段 {len(bridge.get('assessment_fields_in_record', [])) if not is_missing(bridge.get('assessment_fields_in_record')) else 'MISSING'} 个"
-        f" → {'已到达（见匹配字段）' if reached else '未到达：R10 评估目前未进入生产决策链（ops 激活未执行，桥接代码已存在但生产记录不含评估字段）'}"
-    )
+    lines.append(f"- 主链 R10 输入准入：{status}（仅依据本周期收据）")
+    if bridge.get("reason"):
+        lines.append(f"- 核验说明：{bridge['reason']}")
+    if bridge.get("cycle_id"):
+        lines.append(f"- 周期 {bridge['cycle_id']} · 决策时间 {bridge['decision_asof']} · "
+                     f"决策哈希 {bridge['decision_hash']}")
+    if status == "ACCEPTED" and bridge.get("reached_production") is True:
+        lines.append(f"- 评估 {bridge['assessment_id']} · 锁定时间 {bridge['locked_at']}")
+        for impact in bridge["impacts"]:
+            lines.append(f"- {impact['asset']} {impact['direction']} · 置信度 {impact['confidence']}")
+    lines.append("- 准入仅说明评估进入决策输入，无法据此认定决策改变、成交或收益变化。")
     return lines
 
 
@@ -1121,7 +1118,7 @@ def build_report(sources: ReportSources, report_date: dt.date, now_utc: str,
             },
             "s6_ai_influence": {
                 "llm": collect_llm(sources.state_root, report_date, honesty),
-                "bridge": collect_bridge_check(record),
+                "bridge": chain.get("bridge") or collect_bridge_check(None),
                 "llm_transmission": view.get("llm_transmission_evidence"),
             },
             "s7_research_learning": collect_learning(sources.state_root, cycle_dir),
