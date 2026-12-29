@@ -125,7 +125,10 @@ def _parse_asof(raw: str) -> dt.datetime | None:
 def _cycle_to_report_shape(record: dict[str, object]) -> dict[str, object]:
     """Map a DailyWorkflow cycle record onto the daily_report CYCLE_KEYS
     contract (field names differ slightly between the two modules)."""
+    from trading_lab.business.daily_report import r10_admission
+
     return {
+        "r10_status": r10_admission(record)["status"],
         "asof_utc": record.get("asof_utc"),
         "regime": record.get("regime"),
         "chosen": record.get("chosen_strategy_id") or record.get("chosen"),

@@ -27,6 +27,7 @@ the same bytes.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
@@ -35,10 +36,12 @@ __all__ = [
     "CYCLE_KEYS",
     "RUN_META_KEYS",
     "render_daily_report",
+    "r10_admission",
 ]
 
 #: documented cycle-mapping contract (all keys optional; missing -> "—")
 CYCLE_KEYS = (
+    "r10_status",   # verified input status only
     "asof_utc",     # decision clock (datetime or ISO string)
     "regime",       # market-state label(s)
     "chosen",       # chosen strategy id ("" / None -> NO_TRADE-like dash)
@@ -125,6 +128,62 @@ def _honesty_banner(run_meta: Mapping[str, object]) -> str:
 </div>"""
 
 
+def _instant(value: object) -> dt.datetime | None:
+    try:
+        parsed = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed.astimezone(dt.timezone.utc) if parsed.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def r10_admission(record: Mapping[str, object]) -> dict[str, object]:
+    """Check only the receipt attached to this decision. Never infer causality."""
+    unknown = {"status": "UNKNOWN", "reached_production": None}
+    receipt = record.get("r10_receipt")
+    if not isinstance(receipt, dict):
+        return {**unknown, "reason": "NO_RECEIPT"}
+    target = record.get("target")
+    digest = target.get("decision_hash") if isinstance(target, dict) else None
+    cycle = record.get("cycle_id")
+    asof = _instant(record.get("asof_utc"))
+    if (not isinstance(cycle, str) or not cycle.strip()
+            or cycle != receipt.get("cycle_id") or asof is None
+            or asof != _instant(receipt.get("decision_asof"))
+            or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)
+            or digest != receipt.get("decision_hash")):
+        return {**unknown, "reason": "UNVERIFIED_LINK"}
+    status = receipt.get("status")
+    linked = {"cycle_id": cycle, "decision_asof": asof.isoformat(),
+              "decision_hash": digest, "status": status}
+    if status == "BRIDGED_UNVERIFIED":
+        return {**linked, "reached_production": None}
+    if status in ("EXPIRED", "FUTURE", "NOT_CONFIGURED", "EXTERNAL_OVERRIDE",
+                  "MISSING", "INVALID", "INVALID_OR_UNREADABLE", "ZERO_VOTES",
+                  "NO_USABLE_IMPACTS"):
+        return {**linked, "reached_production": False, "reason": status}
+    aid = receipt.get("assessment_id")
+    locked = _instant(receipt.get("locked_at"))
+    impacts = receipt.get("impacts")
+    invalid = {**unknown, "reason": "INVALID_RECEIPT"}
+    if (status != "ACCEPTED" or not isinstance(aid, str)
+            or not re.fullmatch("[0-9a-f]{64}", aid) or locked is None
+            or not dt.timedelta(0) <= asof - locked < dt.timedelta(hours=24)
+            or not isinstance(impacts, list) or not impacts):
+        return invalid
+    safe = []
+    for item in impacts:
+        if not isinstance(item, dict):
+            return invalid
+        asset, confidence = item.get("asset"), item.get("confidence")
+        if (asset not in ("SPY", "QQQ") or item.get("assessment_id") != f"{aid}-{asset}"
+                or item.get("direction") not in ("BULLISH", "BEARISH", "NEUTRAL", "UNKNOWN")
+                or type(confidence) not in (int, float) or not 0 < confidence <= 1):
+            return invalid
+        safe.append({k: item[k] for k in ("assessment_id", "asset", "direction", "confidence")})
+    return {**linked, "reached_production": True, "assessment_id": aid,
+            "locked_at": locked.isoformat(), "impacts": safe}
+
+
 def _cycle_row(cycle: Mapping[str, object]) -> str:
     action = _fmt_cell(cycle.get("action"))
     return (
@@ -139,19 +198,20 @@ def _cycle_row(cycle: Mapping[str, object]) -> str:
         f"<td>{_esc(_fmt_cell(cycle.get('positions')))}</td>"
         f"<td class='num'>{_esc(_fmt_cell(cycle.get('equity')))}</td>"
         f"<td>{_esc(_fmt_cell(cycle.get('rationale')))}</td>"
+        f"<td>{_esc(_fmt_cell(cycle.get('r10_status', 'UNKNOWN')))}</td>"
         f"</tr>")
 
 
 def _cycles_table(cycles: Sequence[Mapping[str, object]]) -> str:
     if not cycles:
-        body = (f"<tr><td colspan='10'>本日无决策周期 "
+        body = (f"<tr><td colspan='11'>本日无决策周期 "
                 f"{_DASH} NO_INFORMATION / 覆盖不足时如实留空</td></tr>")
     else:
         body = "".join(_cycle_row(c) for c in cycles)
     return (f"<div class='scroll'><table>"
             f"<tr><th>asof</th><th>regime</th><th>chosen</th><th>target</th>"
             f"<th>action</th><th>风险理由</th><th>cash</th><th>positions</th>"
-            f"<th>equity</th><th>rationale</th></tr>"
+            f"<th>equity</th><th>rationale</th><th>R10 输入准入（不表示决策改变）</th></tr>"
             f"{body}</table></div>")
 
 

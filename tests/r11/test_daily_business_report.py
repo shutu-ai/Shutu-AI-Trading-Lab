@@ -27,6 +27,7 @@ from scripts.run_daily_business_report import (
     SECTION_TITLES,
     ReportSources,
     build_report,
+    main,
     is_missing,
     render_markdown,
 )
@@ -236,7 +237,7 @@ def test_report_contains_all_nine_sections(report: dict) -> None:
     assert report["schema"] == REPORT_SCHEMA
     assert "MOCK_ACCOUNT_ONLY" in md
     assert "PENDING_NEXT_SESSION_OPEN" in md
-    assert "未到达：R10 评估目前未进入生产决策链" in md
+    assert "主链 R10 输入准入：UNKNOWN" in md
 
 
 def test_missing_sources_reported_as_missing(tmp_path: Path) -> None:
@@ -318,3 +319,81 @@ def test_derived_fields_are_labelled_as_reconstruction(report: dict) -> None:
     books = report["sections"]["s5_strategy_pnl_risk"]["books"]["vol_target_10"]
     assert books["derivation_note"].startswith("推算（重构）")
     assert books["equity_points"] == 2
+
+
+@pytest.mark.parametrize("status,expected,reached", [
+    ("ACCEPTED", "ACCEPTED", True),
+    ("EXPIRED", "EXPIRED", False),
+    ("NOT_CONFIGURED", "NOT_CONFIGURED", False),
+    ("EXTERNAL_OVERRIDE", "EXTERNAL_OVERRIDE", False),
+    ("BRIDGED_UNVERIFIED", "BRIDGED_UNVERIFIED", None),
+    ("absent", "UNKNOWN", None),
+    ("cycle_id", "UNKNOWN", None),
+    ("decision_hash", "UNKNOWN", None),
+    ("decision_asof", "UNKNOWN", None),
+    ("no_target", "UNKNOWN", None),
+    ("zero", "UNKNOWN", None),
+    ("late", "UNKNOWN", None),
+])
+def test_e4_receipt_cli(sources, status, expected, reached):
+    cycle = sources.production_root / "daily_cycle_20261210_043002"
+    path = cycle / "sessions" / "2026-12-08" / "summary.json"
+    record = json.loads(path.read_text(encoding="utf-8"))["record"]
+    aid = "b" * 64
+    receipt = {
+        "cycle_id": record["cycle_id"], "decision_asof": "2026-12-08T14:30:00Z",
+        "decision_hash": record["target"]["decision_hash"], "status": "ACCEPTED",
+        "assessment_id": aid, "locked_at": "2026-12-08T13:00:00Z",
+        "impacts": [{"asset": asset, "direction": "BEARISH", "confidence": 0.55,
+                     "assessment_id": f"{aid}-{asset}", "private": "never-echo"}
+                    for asset in ("SPY", "QQQ")],
+    }
+    # Same hash on a separate book and unrelated assessment keys prove nothing.
+    _write(cycle / "groups" / "2026-12-08" / "2026-12-08" / "group_summary.json",
+           {"accounts": {"group_b_ai_fixed": {"r10_receipt": receipt}}})
+    record["target"]["assessment_hint"] = "WIRED"
+    if status in ("cycle_id", "decision_hash", "decision_asof"):
+        receipt[status] = {"cycle_id": "other", "decision_hash": "c" * 64,
+                           "decision_asof": "2026-12-08T14:30:01Z"}[status]
+    elif status == "no_target":
+        record["target"] = None
+    elif status == "late":
+        receipt["locked_at"] = "2026-12-08T14:30:01Z"
+    elif status == "zero":
+        receipt["impacts"][0]["confidence"] = 0
+    elif status != "ACCEPTED":
+        receipt = {k: receipt[k] for k in ("cycle_id", "decision_asof", "decision_hash")}
+        receipt["status"] = status
+    if status != "absent":
+        record["r10_receipt"] = receipt
+    _write(path, {"record": record})
+    assert main(["--date", REPORT_DATE, "--now-utc", NOW, "--no-schedule-query",
+                 "--production-root", str(sources.production_root),
+                 "--shadow-root", str(sources.shadow_root),
+                 "--r10-state-root", str(sources.r10_state_root),
+                 "--state-root", str(sources.state_root),
+                 "--cockpit-dir", str(sources.cockpit_dir),
+                 "--out-dir", str(sources.evidence_dir)]) == 0
+    base = sources.evidence_dir / f"e4_daily_business_report_{REPORT_DATE}"
+    raw = base.with_suffix(".json").read_text(encoding="utf-8")
+    md = base.with_suffix(".md").read_text(encoding="utf-8")
+    bridge = json.loads(raw)["sections"]["s6_ai_influence"]["bridge"]
+    assert bridge["status"] == expected
+    assert bridge["reached_production"] is reached
+    assert f"主链 R10 输入准入：{expected}" in md
+    assert "never-echo" not in raw + md
+    assert "ops 激活未执行" not in md
+    if reached:
+        assert bridge["assessment_id"] == aid
+        assert bridge["decision_hash"] == "aa" * 32
+        assert "SPY BEARISH" in md and "QQQ BEARISH" in md
+    else:
+        assert "assessment_id" not in bridge
+
+
+def test_legacy_scan_cannot_certify_admission(report):
+    report["sections"]["s6_ai_influence"]["bridge"] = {
+        "record_keys_scanned": True, "assessment_fields_in_record": ["record.r10_view"],
+        "reached_production": True,
+    }
+    assert "主链 R10 输入准入：UNKNOWN" in render_markdown(report)
